@@ -1,3 +1,9 @@
+## [8.36.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.35.0...v8.36.0) (2026-11-28)
+
+### 🚀 Features
+
+* **chunk:** a content node's process_<type> job is now queued once, when its last chunk is done, after the library claims the run with a token carried in the job payload with the content's language; a second queue request with no chunk change adds nothing; adds ChunkService.findChunks and FinalisationRunCypher (guard, markStarted) so a content repository writes a run's results only while the run's token still holds; a worker cron closes, every 10 minutes, runs whose job died and content left in progress for over 2 hours with every chunk done, marking it failed; the chunk processor sets the job's language in CLS; generate-rbac-paths takes --dir more than once and reads every folder given ([ae80390](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/ae80390007552ff85d686258bc2d5cdc243c975d))
+
 ## [8.35.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.34.3...v8.35.0) (2026-11-28)
 
 ### 🚀 Features
