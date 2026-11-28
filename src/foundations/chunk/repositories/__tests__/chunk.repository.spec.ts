@@ -33,6 +33,8 @@ const createMockNeo4jService = () => ({
   readOne: vi.fn(),
   readMany: vi.fn(),
   read: vi.fn(),
+  writeScalars: vi.fn(),
+  readScalars: vi.fn(),
   initQuery: vi.fn(),
 });
 
@@ -881,6 +883,153 @@ describe("ChunkRepository", () => {
 
         expect(neo4jService.writeOne).toHaveBeenCalled();
       }
+    });
+  });
+
+  describe("claimFinalisationRun", () => {
+    it("takes the node's write lock before it checks the run and the chunks", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeScalars.mockResolvedValue([TEST_IDS.contentId]);
+
+      const claimed = await repository.claimFinalisationRun({
+        id: TEST_IDS.contentId,
+        nodeType: "Article",
+        runToken: "token-1",
+      });
+
+      expect(claimed).toBe(true);
+      expect(mockQuery.queryParams).toEqual(
+        expect.objectContaining({
+          id: TEST_IDS.contentId,
+          runToken: "token-1",
+          pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
+        }),
+      );
+      const cypher = mockQuery.query;
+      expect(cypher).toContain("MATCH (content:Article {id: $id})");
+      expect(cypher).toContain("(content)-[:BELONGS_TO]->(:Company {id: $companyId})");
+      const lock = cypher.indexOf("SET content.finalisationRunLock = datetime()");
+      const check = cypher.indexOf("WHERE content.finalisationRunToken IS NULL");
+      const write = cypher.indexOf("SET content.finalisationRunToken = $runToken");
+      expect(lock).toBeGreaterThan(-1);
+      expect(lock).toBeLessThan(check);
+      expect(check).toBeLessThan(write);
+      expect(cypher).toContain("WHERE chunk.aiStatus IN $pendingStatus");
+    });
+
+    it("returns false when no row matches (lost claim)", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.writeScalars.mockResolvedValue([]);
+
+      await expect(
+        repository.claimFinalisationRun({ id: TEST_IDS.contentId, nodeType: "Article", runToken: "token-1" }),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe("findStaleFinalisationRuns", () => {
+    it("selects open, fully chunked content of the CLS company, by token age or last write", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.readScalars.mockImplementation((async (params: {
+        map: (row: Record<string, unknown>) => unknown;
+      }) => [params.map({ id: "n-1", runToken: "t-1" }), params.map({ id: "n-2", runToken: null })]) as never);
+
+      const rows = await repository.findStaleFinalisationRuns({
+        nodeType: "Article",
+        tokenStaleBefore: "2026-11-28T11:45:00.000Z",
+        untokenedStaleBefore: "2026-11-28T10:00:00.000Z",
+      });
+
+      expect(rows).toEqual([
+        { id: "n-1", runToken: "t-1" },
+        { id: "n-2", runToken: null },
+      ]);
+      expect(mockQuery.query).toContain("(content:Article)-[:BELONGS_TO]->(:Company {id: $companyId})");
+      expect(mockQuery.query).toContain("content.aiStatus IN $openStatus");
+      expect(mockQuery.query).toContain("finalisationRunEnqueuedAt < datetime($tokenStaleBefore)");
+      expect(mockQuery.query).toContain("content.updatedAt < datetime($untokenedStaleBefore)");
+      expect(mockQuery.queryParams).toEqual(
+        expect.objectContaining({
+          openStatus: [AiStatus.InProgress, AiStatus.Summarising],
+          pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
+        }),
+      );
+    });
+  });
+
+  describe("closeFinalisationRun", () => {
+    it("locks, re-checks the run, then fails it and removes the run state", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeScalars.mockResolvedValue(["n-1"]);
+
+      const closed = await repository.closeFinalisationRun({
+        id: "n-1",
+        nodeType: "Article",
+        runToken: "t-1",
+        untokenedStaleBefore: "2026-11-28T10:00:00.000Z",
+      });
+
+      expect(closed).toBe(true);
+      const cypher = mockQuery.query;
+      const lock = cypher.indexOf("SET content.finalisationRunLock = datetime()");
+      const check = cypher.indexOf("WHERE content.aiStatus IN $openStatus");
+      const write = cypher.indexOf("SET content.aiStatus = $failed");
+      expect(lock).toBeGreaterThan(-1);
+      expect(lock).toBeLessThan(check);
+      expect(check).toBeLessThan(write);
+      expect(cypher).toContain("content.finalisationRunToken = $runToken");
+      expect(cypher).toContain("REMOVE content.finalisationRunToken");
+      expect(mockQuery.queryParams).toEqual(
+        expect.objectContaining({ id: "n-1", runToken: "t-1", failed: AiStatus.Failed }),
+      );
+    });
+
+    it("returns false when the re-check matches nothing (run moved on)", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.writeScalars.mockResolvedValue([]);
+
+      await expect(
+        repository.closeFinalisationRun({
+          id: "n-1",
+          nodeType: "Article",
+          runToken: null,
+          untokenedStaleBefore: "2026-11-28T10:00:00.000Z",
+        }),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe("releaseFinalisationRun", () => {
+    it("removes only the named token, only before a worker started the run", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+
+      await repository.releaseFinalisationRun({ id: TEST_IDS.contentId, nodeType: "Article", runToken: "token-1" });
+
+      const cypher = mockQuery.query;
+      expect(mockQuery.queryParams).toEqual(expect.objectContaining({ id: TEST_IDS.contentId, runToken: "token-1" }));
+      expect(cypher.indexOf("SET content.finalisationRunLock = datetime()")).toBeLessThan(
+        cypher.indexOf("WHERE content.finalisationRunToken = $runToken"),
+      );
+      expect(cypher).toContain("content.finalisationRunStartedAt IS NULL");
+      expect(cypher).toContain("REMOVE content.finalisationRunToken");
+      expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
+    });
+  });
+
+  describe("clearFinalisationRun", () => {
+    it("removes the run token so the next claim can win", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+
+      await repository.clearFinalisationRun({ id: TEST_IDS.contentId, nodeType: "Article" });
+
+      expect(mockQuery.query).toContain("MATCH (content:Article {id: $id})");
+      expect(mockQuery.query).toContain("REMOVE content.finalisationRunToken");
+      expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
     });
   });
 

@@ -9,6 +9,7 @@ import { KeyConceptModule } from "../keyconcept/keyconcept.module";
 import { S3Module } from "../s3/s3.module";
 import { TokenUsageModule } from "../tokenusage/tokenusage.module";
 import { ChunkController } from "./controllers/chunk.controller";
+import { ChunkFinalisationRunSweepCronService } from "./crons/chunk.finalisation-run.sweep.cron.service";
 import { ChunkDescriptor } from "./entities/chunk.entity";
 import { ChunkEmbeddingProcessor } from "./processors/chunk.embedding.processor";
 import { ChunkProcessor } from "./processors/chunk.processor";
@@ -43,6 +44,7 @@ import { ChunkService } from "./services/chunk.service";
     ChunkStatusRepository,
     createWorkerProvider(ChunkProcessor),
     createWorkerProvider(ChunkEmbeddingProcessor),
+    createWorkerProvider(ChunkFinalisationRunSweepCronService),
   ],
   exports: [ChunkService, ChunkRepository, ChunkStatusRepository],
   imports: [

@@ -72,6 +72,7 @@ export class ChunkProcessor extends WorkerHost {
     await this.clsService.run(async () => {
       this.clsService.set("companyId", job.data.companyId);
       this.clsService.set("userId", job.data.userId);
+      if (job.data.language) this.clsService.set("language", job.data.language);
 
       // Platform content (how-tos, handbook pages) is queued with no company:
       // a platform administrator belongs to none. There is no plan to gate it
@@ -104,6 +105,7 @@ export class ChunkProcessor extends WorkerHost {
         id: job.data.contentId,
         type: job.data.contentType,
         finalise: job.data.finalise !== false,
+        language: job.data.language,
       });
     });
   }

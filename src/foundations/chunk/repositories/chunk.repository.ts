@@ -837,6 +837,178 @@ export class ChunkRepository implements OnModuleInit {
     await this.neo4j.writeOne(query);
   }
 
+  /**
+   * Claims the finalisation run of a content node before its `process_<type>` job is added.
+   *
+   * One statement: the first `SET` takes the node's write lock, then the state is checked. Of two
+   * claims at the same moment (two last chunks finishing together) the second waits, reads the
+   * winner's token and matches nothing. The run is free when no token is held (re-armed by
+   * `clearFinalisationRun`) and no chunk of the node is still pending or in progress.
+   *
+   * Scoped to `$companyId` when the caller has one; platform content (no company) is matched by id.
+   * Returns true when this caller won the claim.
+   */
+  async claimFinalisationRun(params: { id: string; nodeType: string; runToken: string }): Promise<boolean> {
+    const query = this.neo4j.initQuery();
+
+    query.queryParams = {
+      ...query.queryParams,
+      id: params.id,
+      runToken: params.runToken,
+      pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
+    };
+
+    query.query += `
+      MATCH (content:${params.nodeType} {id: $id})
+      WHERE $companyId IS NULL
+        OR EXISTS { MATCH (content)-[:BELONGS_TO]->(:Company {id: $companyId}) }
+      SET content.finalisationRunLock = datetime()
+      WITH content
+      WHERE content.finalisationRunToken IS NULL
+        AND NOT EXISTS {
+          MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
+          WHERE chunk.aiStatus IN $pendingStatus
+        }
+      SET content.finalisationRunToken = $runToken,
+        content.finalisationRunEnqueuedAt = datetime()
+      REMOVE content.finalisationRunStartedAt
+      RETURN content.id AS id
+    `;
+
+    const rows = await this.neo4j.writeScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => row.id,
+    });
+    return rows.length > 0;
+  }
+
+  /**
+   * Gives a claim back when its job could not be added: only the run `runToken` names, and only
+   * before a worker started it, so the node never keeps a token no job will ever end.
+   */
+  async releaseFinalisationRun(params: { id: string; nodeType: string; runToken: string }): Promise<void> {
+    const query = this.neo4j.initQuery();
+    query.queryParams = { ...query.queryParams, id: params.id, runToken: params.runToken };
+    query.query += `
+      MATCH (content:${params.nodeType} {id: $id})
+      SET content.finalisationRunLock = datetime()
+      WITH content
+      WHERE content.finalisationRunToken = $runToken
+        AND content.finalisationRunStartedAt IS NULL
+      REMOVE content.finalisationRunToken, content.finalisationRunEnqueuedAt
+    `;
+    await this.neo4j.writeOne(query);
+  }
+
+  /**
+   * Re-arms `claimFinalisationRun` for a content node whose chunks are being (re)built or
+   * re-graphed. Any run still holding the old token is superseded: its token-checked writes
+   * (`FinalisationRunCypher.guard`) match nothing from here on.
+   */
+  async clearFinalisationRun(params: { id: string; nodeType: string }): Promise<void> {
+    const query = this.neo4j.initQuery();
+    query.queryParams = { ...query.queryParams, id: params.id };
+    query.query += `
+      MATCH (content:${params.nodeType} {id: $id})
+      SET content.finalisationRunLock = datetime()
+      REMOVE content.finalisationRunToken, content.finalisationRunEnqueuedAt, content.finalisationRunStartedAt
+    `;
+    await this.neo4j.writeOne(query);
+  }
+
+  /**
+   * Content nodes of the CLS company whose finalisation looks stuck: aiStatus still open
+   * (`in_progress` / `summarising`), every chunk done, and either a run token claimed before
+   * `tokenStaleBefore`, or no token at all (a job queued before run tokens existed, or a claim that
+   * was never taken) with no write since `untokenedStaleBefore`. The caller decides, per node,
+   * whether the run's job is really gone before closing it with `closeFinalisationRun`.
+   */
+  async findStaleFinalisationRuns(params: {
+    nodeType: string;
+    tokenStaleBefore: string;
+    untokenedStaleBefore: string;
+  }): Promise<{ id: string; runToken: string | null }[]> {
+    const query = this.neo4j.initQuery();
+    query.queryParams = {
+      ...query.queryParams,
+      openStatus: [AiStatus.InProgress, AiStatus.Summarising],
+      pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
+      tokenStaleBefore: params.tokenStaleBefore,
+      untokenedStaleBefore: params.untokenedStaleBefore,
+    };
+    query.query += `
+      MATCH (content:${params.nodeType})-[:BELONGS_TO]->(:Company {id: $companyId})
+      WHERE content.aiStatus IN $openStatus
+        AND NOT EXISTS {
+          MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
+          WHERE chunk.aiStatus IN $pendingStatus
+        }
+        AND (
+          (content.finalisationRunToken IS NOT NULL AND content.finalisationRunEnqueuedAt < datetime($tokenStaleBefore))
+          OR (content.finalisationRunToken IS NULL AND content.updatedAt < datetime($untokenedStaleBefore))
+        )
+      RETURN content.id AS id, content.finalisationRunToken AS runToken
+    `;
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({ id: String(row.id), runToken: row.runToken == null ? null : String(row.runToken) }),
+    });
+  }
+
+  /**
+   * Closes a finalisation run whose job is gone: aiStatus `failed`, run state removed. One
+   * lock-then-check statement that re-checks what `findStaleFinalisationRuns` selected, so a run
+   * that moved on in between (completed, re-claimed, re-chunked) is left alone. `runToken: null`
+   * closes only a node that still holds no token and has not been written since
+   * `untokenedStaleBefore`. Returns true when the run was closed; a closed node is no longer open,
+   * so a second sweep changes nothing.
+   */
+  async closeFinalisationRun(params: {
+    id: string;
+    nodeType: string;
+    runToken: string | null;
+    untokenedStaleBefore: string;
+  }): Promise<boolean> {
+    const query = this.neo4j.initQuery();
+    query.queryParams = {
+      ...query.queryParams,
+      id: params.id,
+      runToken: params.runToken,
+      untokenedStaleBefore: params.untokenedStaleBefore,
+      openStatus: [AiStatus.InProgress, AiStatus.Summarising],
+      pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
+      failed: AiStatus.Failed,
+    };
+    query.query += `
+      MATCH (content:${params.nodeType} {id: $id})-[:BELONGS_TO]->(:Company {id: $companyId})
+      SET content.finalisationRunLock = datetime()
+      WITH content
+      WHERE content.aiStatus IN $openStatus
+        AND NOT EXISTS {
+          MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
+          WHERE chunk.aiStatus IN $pendingStatus
+        }
+        AND (
+          ($runToken IS NOT NULL AND content.finalisationRunToken = $runToken)
+          OR ($runToken IS NULL AND content.finalisationRunToken IS NULL
+            AND content.updatedAt < datetime($untokenedStaleBefore))
+        )
+      SET content.aiStatus = $failed,
+        content.updatedAt = datetime(),
+        content.finalisationRunSweptAt = datetime()
+      REMOVE content.finalisationRunToken, content.finalisationRunEnqueuedAt, content.finalisationRunStartedAt
+      RETURN content.id AS id
+    `;
+    const rows = await this.neo4j.writeScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => row.id,
+    });
+    return rows.length > 0;
+  }
+
   async getChunksInProgress(params: { id: string; nodeType: string }): Promise<Chunk[]> {
     const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 

@@ -95,6 +95,8 @@ describe("ChunkService", () => {
   const createMockChunkRepository = () => ({
     findChunkById: vi.fn(),
     findChunks: vi.fn(),
+    findStaleFinalisationRuns: vi.fn().mockResolvedValue([]),
+    closeFinalisationRun: vi.fn().mockResolvedValue(true),
     findParentName: vi.fn(),
     createChunk: vi.fn(),
     deleteChunksByNodeType: vi.fn(),
@@ -102,6 +104,9 @@ describe("ChunkService", () => {
     updateDates: vi.fn(),
     enrichContentAndEmbedBatch: vi.fn(),
     clearFinalisationClaim: vi.fn(),
+    claimFinalisationRun: vi.fn().mockResolvedValue(true),
+    releaseFinalisationRun: vi.fn(),
+    clearFinalisationRun: vi.fn(),
   });
 
   const createMockAtomicFactService = () => ({
@@ -125,10 +130,14 @@ describe("ChunkService", () => {
   });
 
   const createMockConfigService = () => ({
-    get: vi.fn().mockReturnValue({
-      process: { content: "process-content", unknown: "process-unknown" },
-      notifications: {},
-    }),
+    get: vi.fn((key: string) =>
+      key === "contentTypes"
+        ? { types: ["Content", "Unfinalised"] }
+        : {
+            process: { content: "process-content", unknown: "process-unknown" },
+            notifications: {},
+          },
+    ),
   });
 
   beforeEach(async () => {
@@ -137,6 +146,7 @@ describe("ChunkService", () => {
 
     mockQueue = {
       add: vi.fn(),
+      getJob: vi.fn().mockResolvedValue(undefined),
     };
 
     const mockModuleRef = {
@@ -238,6 +248,13 @@ describe("ChunkService", () => {
         nodeType: "content",
       });
       expect(result).toBe(expectedChunks);
+      expect(chunkRepository.clearFinalisationRun).toHaveBeenCalledWith({
+        id: TEST_IDS.contentId,
+        nodeType: "content",
+      });
+      expect(chunkRepository.clearFinalisationRun.mock.invocationCallOrder[0]).toBeLessThan(
+        chunkRepository.createChunk.mock.invocationCallOrder[0],
+      );
     });
 
     // The create path returns whatever findChunks hydrates, and findChunks is lean by
@@ -302,6 +319,18 @@ describe("ChunkService", () => {
       // Assert
       expect(chunkRepository.createChunk).not.toHaveBeenCalled();
       expect(result).toEqual([]);
+    });
+  });
+
+  describe("findChunks", () => {
+    it("delegates to the repository", async () => {
+      const chunks = [{ id: "chunk-1" }] as Chunk[];
+      chunkRepository.findChunks.mockResolvedValue(chunks);
+
+      const result = await service.findChunks({ id: TEST_IDS.contentId, nodeType: "Article" });
+
+      expect(chunkRepository.findChunks).toHaveBeenCalledWith({ id: TEST_IDS.contentId, nodeType: "Article" });
+      expect(result).toBe(chunks);
     });
   });
 
@@ -521,12 +550,17 @@ describe("ChunkService", () => {
       // Assert
       // No jobId, deliberately — a stable one makes BullMQ drop every add after the first,
       // including the last chunk's, which is the one that actually finalises the content.
-      // Duplicate jobs are rejected by ChunkRepository.claimContentFinalisation instead.
-      expect(mockQueue.add).toHaveBeenCalledWith("process-content", {
-        id: TEST_IDS.contentId,
-        companyId: TEST_IDS.companyId,
-        userId: TEST_IDS.userId,
-      });
+      // Duplicate enqueues are rejected by ChunkRepository.claimFinalisationRun instead.
+      expect(mockQueue.add).toHaveBeenCalledWith(
+        "process-content",
+        {
+          id: TEST_IDS.contentId,
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+          runToken: expect.any(String),
+        },
+        { jobId: expect.any(String) },
+      );
     });
 
     // The GraphCreator now emits a `dates` array (default `[]`). generateGraph
@@ -616,11 +650,45 @@ describe("ChunkService", () => {
         companyId: TEST_IDS.companyId,
         userId: TEST_IDS.userId,
       });
-      expect(mockQueue.add).toHaveBeenCalledWith("process-content", {
-        id: TEST_IDS.contentId,
+      expect(mockQueue.add).toHaveBeenCalledWith(
+        "process-content",
+        {
+          id: TEST_IDS.contentId,
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+          runToken: expect.any(String),
+        },
+        { jobId: expect.any(String) },
+      );
+    });
+
+    it("re-arms the finalisation run once the chunk is InProgress, and forwards the language", async () => {
+      const mockChunk = { id: TEST_IDS.chunkId, content: "Test content" } as Chunk;
+      chunkRepository.findChunkById.mockResolvedValue(mockChunk);
+      graphCreatorService.generateGraph.mockResolvedValue(mockChunkAnalysis);
+      clsService.get.mockReturnValue(TEST_IDS.companyId);
+      const finalise = vi.spyOn(service, "enqueueContentFinalisation");
+
+      await service.generateGraph({
         companyId: TEST_IDS.companyId,
         userId: TEST_IDS.userId,
+        chunkId: TEST_IDS.chunkId,
+        id: TEST_IDS.contentId,
+        type: "content",
+        language: "fr",
       });
+
+      expect(chunkRepository.clearFinalisationRun).toHaveBeenCalledWith({
+        id: TEST_IDS.contentId,
+        nodeType: "content",
+      });
+      const inProgressOrder = chunkRepository.updateStatus.mock.invocationCallOrder[0];
+      expect(chunkRepository.updateStatus.mock.calls[0][0]).toEqual({
+        id: TEST_IDS.chunkId,
+        aiStatus: AiStatus.InProgress,
+      });
+      expect(inProgressOrder).toBeLessThan(chunkRepository.clearFinalisationRun.mock.invocationCallOrder[0]);
+      expect(finalise).toHaveBeenCalledWith(expect.objectContaining({ language: "fr" }));
     });
 
     it("generateGraph with finalise false graphs the chunk and queues no finalisation", async () => {
@@ -641,6 +709,7 @@ describe("ChunkService", () => {
 
       expect(chunkRepository.updateStatus).toHaveBeenCalledWith({ id: TEST_IDS.chunkId, aiStatus: AiStatus.Completed });
       expect(finalise).not.toHaveBeenCalled();
+      expect(chunkRepository.clearFinalisationRun).not.toHaveBeenCalled();
       expect(mockQueue.add).not.toHaveBeenCalled();
     });
 
@@ -671,7 +740,7 @@ describe("ChunkService", () => {
   });
 
   describe("enqueueContentFinalisation", () => {
-    it("queues the content type's process job on that type's queue, with no jobId", async () => {
+    it("queues the content type's process job on that type's queue, with the run token as jobId", async () => {
       await service.enqueueContentFinalisation({
         id: TEST_IDS.contentId,
         type: "content",
@@ -680,10 +749,76 @@ describe("ChunkService", () => {
       });
 
       expect(moduleRef.get).toHaveBeenCalledWith(getQueueToken("content"), { strict: false });
-      expect(mockQueue.add).toHaveBeenCalledWith("process-content", {
+      expect(mockQueue.add).toHaveBeenCalledWith(
+        "process-content",
+        {
+          id: TEST_IDS.contentId,
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+          runToken: expect.any(String),
+        },
+        { jobId: expect.any(String) },
+      );
+    });
+
+    it("claims the run before adding the job, and the job carries the run token and the language", async () => {
+      await service.enqueueContentFinalisation({
         id: TEST_IDS.contentId,
+        type: "content",
         companyId: TEST_IDS.companyId,
         userId: TEST_IDS.userId,
+        language: "fr",
+      });
+
+      const [claim] = chunkRepository.claimFinalisationRun.mock.calls[0];
+      expect(claim).toEqual({ id: TEST_IDS.contentId, nodeType: "content", runToken: expect.any(String) });
+      expect(mockQueue.add).toHaveBeenCalledWith(
+        "process-content",
+        {
+          id: TEST_IDS.contentId,
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+          language: "fr",
+          runToken: claim.runToken,
+        },
+        { jobId: claim.runToken },
+      );
+      expect(chunkRepository.claimFinalisationRun.mock.invocationCallOrder[0]).toBeLessThan(
+        mockQueue.add.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("adds no job when the claim is lost (chunks still pending, or a run already holds the node)", async () => {
+      chunkRepository.claimFinalisationRun.mockResolvedValue(false);
+
+      await service.enqueueContentFinalisation({
+        id: TEST_IDS.contentId,
+        type: "content",
+        companyId: TEST_IDS.companyId,
+        userId: TEST_IDS.userId,
+      });
+
+      expect(mockQueue.add).not.toHaveBeenCalled();
+      expect(chunkRepository.releaseFinalisationRun).not.toHaveBeenCalled();
+    });
+
+    it("gives the claim back and rethrows when the job cannot be added", async () => {
+      mockQueue.add.mockRejectedValue(new Error("redis down"));
+
+      await expect(
+        service.enqueueContentFinalisation({
+          id: TEST_IDS.contentId,
+          type: "content",
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+        }),
+      ).rejects.toThrow("redis down");
+
+      const [claim] = chunkRepository.claimFinalisationRun.mock.calls[0];
+      expect(chunkRepository.releaseFinalisationRun).toHaveBeenCalledWith({
+        id: TEST_IDS.contentId,
+        nodeType: "content",
+        runToken: claim.runToken,
       });
     });
 
@@ -697,6 +832,88 @@ describe("ChunkService", () => {
         }),
       ).rejects.toThrow(/No job name registered for content type "Missing"/);
       expect(mockQueue.add).not.toHaveBeenCalled();
+      expect(chunkRepository.claimFinalisationRun).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("sweepStaleFinalisationRuns", () => {
+    const NOW = new Date("2026-11-28T12:00:00.000Z");
+
+    it("selects stale runs only for content types with a finalisation job, with both thresholds", async () => {
+      await service.sweepStaleFinalisationRuns({ now: NOW });
+
+      expect(chunkRepository.findStaleFinalisationRuns).toHaveBeenCalledTimes(1);
+      expect(chunkRepository.findStaleFinalisationRuns).toHaveBeenCalledWith({
+        nodeType: "Content",
+        tokenStaleBefore: "2026-11-28T11:45:00.000Z",
+        untokenedStaleBefore: "2026-11-28T10:00:00.000Z",
+      });
+    });
+
+    it("closes a run whose job is gone from the queue", async () => {
+      chunkRepository.findStaleFinalisationRuns.mockResolvedValue([{ id: "n-1", runToken: "t-1" }]);
+
+      await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 1 });
+
+      expect(mockQueue.getJob).toHaveBeenCalledWith("t-1");
+      expect(chunkRepository.closeFinalisationRun).toHaveBeenCalledWith({
+        id: "n-1",
+        nodeType: "Content",
+        runToken: "t-1",
+        untokenedStaleBefore: "2026-11-28T10:00:00.000Z",
+      });
+    });
+
+    it("closes a run whose job ended failed or completed without closing it", async () => {
+      chunkRepository.findStaleFinalisationRuns.mockResolvedValue([
+        { id: "n-1", runToken: "t-1" },
+        { id: "n-2", runToken: "t-2" },
+      ]);
+      mockQueue.getJob
+        .mockResolvedValueOnce({ getState: vi.fn().mockResolvedValue("failed") })
+        .mockResolvedValueOnce({ getState: vi.fn().mockResolvedValue("completed") });
+
+      await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 2 });
+    });
+
+    it.each(["waiting", "active", "delayed", "prioritized", "waiting-children"])(
+      "leaves a run whose job is still %s",
+      async (state) => {
+        chunkRepository.findStaleFinalisationRuns.mockResolvedValue([{ id: "n-1", runToken: "t-1" }]);
+        mockQueue.getJob.mockResolvedValue({ getState: vi.fn().mockResolvedValue(state) });
+
+        await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 0 });
+        expect(chunkRepository.closeFinalisationRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it("closes open content with no run token without asking the queue", async () => {
+      chunkRepository.findStaleFinalisationRuns.mockResolvedValue([{ id: "n-1", runToken: null }]);
+
+      await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 1 });
+
+      expect(mockQueue.getJob).not.toHaveBeenCalled();
+      expect(chunkRepository.closeFinalisationRun).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "n-1", runToken: null }),
+      );
+    });
+
+    it("does not count a run the close re-check left alone", async () => {
+      chunkRepository.findStaleFinalisationRuns.mockResolvedValue([{ id: "n-1", runToken: null }]);
+      chunkRepository.closeFinalisationRun.mockResolvedValue(false);
+
+      await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 0 });
+    });
+
+    it("logs one node's failure and still closes the next", async () => {
+      chunkRepository.findStaleFinalisationRuns.mockResolvedValue([
+        { id: "n-1", runToken: null },
+        { id: "n-2", runToken: null },
+      ]);
+      chunkRepository.closeFinalisationRun.mockRejectedValueOnce(new Error("lock timeout"));
+
+      await expect(service.sweepStaleFinalisationRuns({ now: NOW })).resolves.toEqual({ closed: 1 });
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("Content n-1 failed: lock timeout"));
     });
   });
 
@@ -746,6 +963,19 @@ describe("ChunkService", () => {
         userId: TEST_IDS.userId,
         finalise: false,
       });
+    });
+
+    it("carries the content language in each job when given", async () => {
+      await service.enqueueChunkProcessing({
+        chunkIds: ["ch-1"],
+        id: TEST_IDS.contentId,
+        type: "ScopedItem",
+        companyId: TEST_IDS.companyId,
+        userId: TEST_IDS.userId,
+        language: "es",
+      });
+
+      expect(mockQueue.add).toHaveBeenCalledWith("process_chunk", expect.objectContaining({ language: "es" }));
     });
 
     it("adds nothing for an empty list", async () => {

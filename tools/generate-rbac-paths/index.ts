@@ -2,6 +2,7 @@
 import { Command } from "commander";
 import * as fs from "fs";
 import * as path from "path";
+import { EntityInfo, RelationshipInfo, scanDescriptorFolders } from "./scan";
 
 const DEFAULT_SKIP_ENTITIES = [
   "Entity", "Auth", "AuthCode", "Push", "S3", "OneTimeToken",
@@ -9,83 +10,17 @@ const DEFAULT_SKIP_ENTITIES = [
   "Audit", "Notification", "Webhook",
 ];
 
-interface RelationshipInfo {
-  targetEntity: string;
-  direction: "in" | "out";
-  relationship: string;
-  fieldName: string;
-}
-
-interface EntityInfo {
-  name: string;
-  labelName: string;
-  relationships: RelationshipInfo[];
-}
-
 const program = new Command();
 
 program
   .name("generate-rbac-paths")
   .description("Generate MODULE_USER_PATHS map from entity descriptors")
-  .option("--dir <path>", "Directory of compiled descriptors", "dist/features")
+  .option("--dir <path>", "Directory of compiled descriptors (repeat for several)", (value: string, previous: string[]) => [...previous, value], [])
   .option("--output <path>", "Output file path", "src/features/rbac/module-relationships.map.ts")
   .option("--skip <names>", "Comma-separated entity names to skip", "")
   .option("--max-depth <n>", "BFS max depth", "4")
   .option("--module-id-map <path>", "Path to labelName→UUID JSON map (required for UUID-keyed output)", "")
   .parse();
-
-function scanDescriptors(dir: string, skipEntities: string[]): EntityInfo[] {
-  const entities: EntityInfo[] = [];
-  const files = getAllFiles(dir, ".js");
-
-  for (const file of files) {
-    try {
-      const mod = require(path.resolve(file));
-      for (const exportName of Object.keys(mod)) {
-        const exported = mod[exportName];
-        if (exported?.model?.labelName && exported?.relationships) {
-          const labelName = exported.model.labelName;
-          if (skipEntities.includes(labelName)) continue;
-
-          const relationships: RelationshipInfo[] = [];
-          for (const [key, rel] of Object.entries(exported.relationships)) {
-            const r = rel as any;
-            if (r?.model?.labelName) {
-              relationships.push({
-                targetEntity: r.model.labelName,
-                direction: r.direction ?? "out",
-                relationship: r.relationship ?? key.toUpperCase(),
-                fieldName: key,
-              });
-            }
-          }
-
-          entities.push({ name: labelName, labelName, relationships });
-        }
-      }
-    } catch {
-      // Skip files that can't be loaded
-    }
-  }
-
-  return entities;
-}
-
-function getAllFiles(dir: string, ext: string): string[] {
-  const results: string[] = [];
-  if (!fs.existsSync(dir)) return results;
-
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...getAllFiles(fullPath, ext));
-    } else if (entry.name.endsWith(ext)) {
-      results.push(fullPath);
-    }
-  }
-  return results;
-}
 
 function buildGraph(entities: EntityInfo[]): Map<string, RelationshipInfo[]> {
   const graph = new Map<string, RelationshipInfo[]>();
@@ -137,7 +72,7 @@ function bfsToUser(
 
 async function main() {
   const options = program.opts();
-  const dir = options.dir as string;
+  const dirs: string[] = options.dir.length ? options.dir : ["dist/features"];
   const output = options.output as string;
   const maxDepth = parseInt(options.maxDepth as string, 10);
   const extraSkip = (options.skip as string)
@@ -155,13 +90,13 @@ async function main() {
 
   console.info("\nRBAC Path Generation CLI");
   console.info("========================\n");
-  console.info(`Scanning: ${dir}`);
+  console.info(`Scanning: ${dirs.join(", ")}`);
   console.info(`Output: ${output}`);
   console.info(`Max depth: ${maxDepth}`);
   console.info(`Module id map: ${moduleIdMapPath}`);
   console.info(`Skip entities: ${skipEntities.join(", ")}\n`);
 
-  const entities = scanDescriptors(dir, skipEntities);
+  const entities = scanDescriptorFolders(dirs, skipEntities);
   console.info(`Found ${entities.length} entities\n`);
 
   const graph = buildGraph(entities);

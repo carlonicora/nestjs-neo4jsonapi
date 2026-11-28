@@ -17,7 +17,7 @@ describe("ChunkProcessor", () => {
       config as any,
       creditValidator as any,
     );
-    return { processor, chunkService };
+    return { processor, chunkService, cls };
   };
 
   const job = (data: Record<string, unknown>) =>
@@ -46,6 +46,23 @@ describe("ChunkProcessor", () => {
       type: "ScopedItem",
       finalise: true,
     });
+  });
+
+  it("puts the payload's language in CLS and forwards it to the content's finalisation", async () => {
+    const { processor, chunkService, cls } = build();
+
+    await processor.process(job({ language: "fr" }));
+
+    expect(cls.set).toHaveBeenCalledWith("language", "fr");
+    expect(chunkService.generateGraph).toHaveBeenCalledWith(expect.objectContaining({ language: "fr" }));
+  });
+
+  it("leaves the CLS language alone when the payload carries none", async () => {
+    const { processor, cls } = build();
+
+    await processor.process(job({}));
+
+    expect(cls.set).not.toHaveBeenCalledWith("language", expect.anything());
   });
 
   it("forwards finalise: false from the job payload", async () => {

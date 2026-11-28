@@ -29,9 +29,23 @@ import { KeyConceptRepository } from "../../keyconcept/repositories/keyconcept.r
 import { KeyConceptService } from "../../keyconcept/services/keyconcept.service";
 import { JsonApiSingleDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 
+/**
+ * A claimed finalisation run whose BullMQ job is no longer waiting or running after this long is
+ * closed by the sweep. The job's liveness is checked first, so this is only a grace period.
+ */
+export const FINALISATION_RUN_TOKEN_STALE_AFTER_MS = 15 * 60 * 1000;
+/**
+ * Open content with every chunk done and no run token (a job queued before run tokens existed, or
+ * a claim never taken) is closed by the sweep once nothing has written it for this long. Generous,
+ * so a very long chunking pass is never mistaken for a dead run.
+ */
+export const FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+const LIVE_JOB_STATES = new Set(["waiting", "active", "delayed", "prioritized", "waiting-children"]);
+
 @Injectable()
 export class ChunkService {
   private readonly jobNames: ConfigJobNamesInterface;
+  private readonly contentTypes: string[];
   private readonly embeddingContext: ConfigEmbeddingContextInterface;
 
   constructor(
@@ -49,6 +63,7 @@ export class ChunkService {
   ) {
     this.jobNames = configService.get("jobNames", { infer: true }) ?? { process: {}, notifications: {} };
     this.embeddingContext = configService.get("embeddingContext", { infer: true }) ?? {};
+    this.contentTypes = configService.get("contentTypes", { infer: true })?.types ?? [];
   }
 
   private isDeadlockError(error: any): boolean {
@@ -158,6 +173,10 @@ export class ChunkService {
       id: params.id,
       nodeType: params.nodeType,
     });
+    await this.chunkRepository.clearFinalisationRun({
+      id: params.id,
+      nodeType: params.nodeType,
+    });
 
     let previousChunkId = undefined;
     let position = 0;
@@ -181,6 +200,14 @@ export class ChunkService {
       id: params.id,
       nodeType: params.nodeType,
     });
+  }
+
+  /**
+   * The chunks of a content node, in order and without their embedding vectors: what a
+   * content type's finalisation worker summarises.
+   */
+  async findChunks(params: { id: string; nodeType: string }): Promise<Chunk[]> {
+    return this.chunkRepository.findChunks({ id: params.id, nodeType: params.nodeType });
   }
 
   async deleteChunks(params: { id: string; nodeType: string }): Promise<void> {
@@ -213,6 +240,8 @@ export class ChunkService {
      * Defaults to `true`.
      */
     finalise?: boolean;
+    /** The content's language, carried on to the content's `process_<type>` job. */
+    language?: string;
   }): Promise<void> {
     this.tracer.startSpan("Graph Creation", {
       attributes: {
@@ -245,6 +274,13 @@ export class ChunkService {
     });
 
     this.tracer.addSpanEvent("Update Chunk Status");
+
+    // Re-graphing a chunk changes what the content's summary must cover, so a finalisation run
+    // claimed before this point is superseded and the claim is re-armed. Done AFTER the chunk is
+    // InProgress: from here no claim can win until this chunk completes and enqueues its own.
+    if (params.finalise !== false) {
+      await this.chunkRepository.clearFinalisationRun({ id: params.id, nodeType: params.type });
+    }
 
     const chunkAnalysis: ChunkAnalysisInterface = await this.retryGraphGenerationWithFallback(
       () =>
@@ -373,20 +409,31 @@ export class ChunkService {
       type: params.type,
       companyId: params.companyId,
       userId: params.userId,
+      language: params.language,
     });
   }
 
   /**
-   * Queues the content type's `process_<type>` job (summary, communities, status) for a
-   * content node. `generateGraph` calls it after every chunk; a caller that keeps chunks
-   * out of the graph (`AiStatus.NotGraphed`) calls it once, directly, so the node still
-   * gets finalised.
+   * Claims and queues the content type's `process_<type>` job (summary, communities, status) for a
+   * content node. `generateGraph` calls it after every chunk; a caller that keeps chunks out of the
+   * graph (`AiStatus.NotGraphed`) calls it once, directly, so the node still gets finalised.
+   *
+   * The run is claimed before the job is added (`ChunkRepository.claimFinalisationRun`): a single
+   * lock-then-check statement that wins only once every chunk is done and no run holds the node.
+   * So a document of N chunks gets ONE job, not N, and duplicate enqueues add nothing. The payload
+   * carries the run token: every result write of the run names it, so a run superseded by a
+   * re-chunk or a re-graph writes nothing. If the job cannot be added, the claim is given back.
+   *
+   * The BullMQ jobId is the run token: unique per run, so it never swallows a later run's add (a
+   * per-content jobId did, and wedged documents in `in_progress`, measured 2026-08-12), and it lets
+   * `sweepStaleFinalisationRuns` ask the queue whether the run's job is still alive.
    */
   async enqueueContentFinalisation(params: {
     id: string;
     type: string;
     companyId: string;
     userId: string;
+    language?: string;
   }): Promise<void> {
     const nextJobType = this.jobNames.process[params.type] ?? this.jobNames.process[params.type.toLowerCase()];
 
@@ -398,26 +445,93 @@ export class ChunkService {
 
     const queue = this.selectQueue(params.type);
 
-    // DELIBERATELY no deterministic jobId here. One finalise job per chunk looks wasteful, and
-    // a stable `finalise:<type>:<id>` does collapse the fan-out — but it silently breaks the
-    // pipeline, because BullMQ drops an add() whose jobId already exists in ANY state:
-    //
-    //   chunk 1 completes → job enqueued → runs at once → chunks still pending, declines the
-    //   claim, returns, and sits in the completed set → chunks 2..N add the same id → all
-    //   ignored → the LAST chunk's enqueue, the one that would finalise, never happens.
-    //
-    // Measured 2026-08-12: 63 of 68 documents wedged in `in_progress` with zero pending chunks
-    // and no claim. `removeOnComplete` narrows the window but does not close it — an ACTIVE
-    // job's id is taken too, so the early-returning job can still swallow the last chunk's add.
-    //
-    // Duplicate jobs are harmless now: `ChunkRepository.claimContentFinalisation` rejects all
-    // but one in a single Cypher round-trip. What made run 4 expensive was duplicates running
-    // the FULL pipeline, not their number — the claim fixes that, the jobId never had to.
-    await queue.add(nextJobType, {
+    const runToken = randomUUID();
+    const claimed = await this.chunkRepository.claimFinalisationRun({
       id: params.id,
-      companyId: params.companyId,
-      userId: params.userId,
+      nodeType: params.type,
+      runToken,
     });
+    if (!claimed) {
+      this.logger.debug(`Finalisation of ${params.type} ${params.id} not claimed (chunks pending or run held)`);
+      return;
+    }
+
+    try {
+      await queue.add(
+        nextJobType,
+        {
+          id: params.id,
+          companyId: params.companyId,
+          userId: params.userId,
+          language: params.language,
+          runToken,
+        },
+        { jobId: runToken },
+      );
+    } catch (error) {
+      await this.chunkRepository.releaseFinalisationRun({ id: params.id, nodeType: params.type, runToken });
+      throw error;
+    }
+  }
+
+  /**
+   * Closes the finalisation runs of the CLS company whose job died, so content never stays
+   * `in_progress` / `summarising` forever. Called once per company by the
+   * `ChunkFinalisationRunSweepCronService`; works on every label in `contentTypes.types` that has
+   * a `process_<type>` job.
+   *
+   * A run with a token is closed only when the queue no longer holds its job in a live state
+   * (the jobId is the token). A node with no token (a job queued before run tokens, or a claim
+   * never taken) is closed once unwritten for `FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS`. Each
+   * node is isolated: one failure is logged and the rest go on. Idempotent: a closed node is
+   * `failed`, so the next sweep no longer selects it.
+   */
+  async sweepStaleFinalisationRuns(params: { now: Date }): Promise<{ closed: number }> {
+    const tokenStaleBefore = new Date(params.now.getTime() - FINALISATION_RUN_TOKEN_STALE_AFTER_MS).toISOString();
+    const untokenedStaleBefore = new Date(
+      params.now.getTime() - FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS,
+    ).toISOString();
+    let closed = 0;
+
+    for (const nodeType of this.contentTypes) {
+      if (!(this.jobNames.process[nodeType] ?? this.jobNames.process[nodeType.toLowerCase()])) continue;
+
+      const stale = await this.chunkRepository.findStaleFinalisationRuns({
+        nodeType,
+        tokenStaleBefore,
+        untokenedStaleBefore,
+      });
+
+      for (const run of stale) {
+        try {
+          if (run.runToken && (await this.isFinalisationJobAlive({ nodeType, runToken: run.runToken }))) continue;
+          const done = await this.chunkRepository.closeFinalisationRun({
+            id: run.id,
+            nodeType,
+            runToken: run.runToken,
+            untokenedStaleBefore,
+          });
+          if (done) {
+            closed++;
+            this.logger.warn(
+              `[chunk-finalisation-run-sweep] closed ${nodeType} ${run.id} (${run.runToken ? "job gone" : "no run token"})`,
+            );
+          }
+        } catch (error) {
+          this.logger.error(
+            `[chunk-finalisation-run-sweep] closing ${nodeType} ${run.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+
+    return { closed };
+  }
+
+  private async isFinalisationJobAlive(params: { nodeType: string; runToken: string }): Promise<boolean> {
+    const job = await this.selectQueue(params.nodeType).getJob(params.runToken);
+    if (!job) return false;
+    return LIVE_JOB_STATES.has(await job.getState());
   }
 
   /**
@@ -433,6 +547,7 @@ export class ChunkService {
     companyId: string;
     userId: string;
     finalise?: boolean;
+    language?: string;
   }): Promise<void> {
     if (params.chunkIds.length === 0) return;
 
@@ -446,6 +561,7 @@ export class ChunkService {
         contentType: params.type,
         companyId: params.companyId,
         userId: params.userId,
+        ...(params.language ? { language: params.language } : {}),
         ...(params.finalise === false ? { finalise: false } : {}),
       });
     }
