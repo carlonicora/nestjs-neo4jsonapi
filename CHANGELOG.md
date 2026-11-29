@@ -1,3 +1,9 @@
+## [8.37.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.36.0...v8.37.0) (2026-11-29)
+
+### 🚀 Features
+
+* **llm:** image generation now works with image-only models on OpenRouter; when a model refuses modalities ["image","text"], ImageLLMService retries with ["image"], and when it refuses chat/completions it calls POST /images (Flux 3, Qwen Image, Krea, Muse), remembering per model which format worked so later calls skip the refused ones; the expected first refusal is logged as a step, not as an upstream error ([0a6753a](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/0a6753a5401c84420921711a3cfc592431a9548f))
+
 ## [8.36.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.35.0...v8.36.0) (2026-11-28)
 
 ### 🚀 Features
