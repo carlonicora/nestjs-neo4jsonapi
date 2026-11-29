@@ -381,6 +381,144 @@ describe("ImageLLMService", () => {
       expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(5);
     });
   });
+  describe("wire format fallback", () => {
+    const modalitiesRefusal = () =>
+      errorResponse(
+        404,
+        JSON.stringify({
+          error: { message: "No endpoints found that support the requested output modalities: image, text", code: 404 },
+        }),
+      );
+    const chatEndpointRefusal = (model: string) =>
+      errorResponse(
+        404,
+        JSON.stringify({
+          error: {
+            message: `${model} is an image generation model and cannot be used with the chat/completions endpoint. Use the /api/v1/images endpoint instead.`,
+            code: 404,
+          },
+        }),
+      );
+    const imagesEndpointResponse = (b64 = "BBB", mediaType: string | null = "image/webp") => ({
+      created: 1,
+      data: [{ b64_json: b64, ...(mediaType ? { media_type: mediaType } : {}) }],
+      usage: { prompt_tokens: 6, completion_tokens: 4175, cost: 0.009 },
+    });
+
+    it("retries with modalities [image] when the model refuses [image, text], and remembers it", async () => {
+      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "microsoft/mai-image-2.7-flash" })]);
+      fetchMock
+        .mockResolvedValueOnce(modalitiesRefusal())
+        .mockResolvedValueOnce(okResponse(imageResponse()))
+        .mockResolvedValueOnce(okResponse(imageResponse()));
+
+      const first = await service.generate({ prompt: "p", aspectRatio: "16:9" });
+      await service.generate({ prompt: "p" });
+
+      expect(first.imageBase64).toBe("data:image/png;base64,AAA");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).modalities).toEqual(["image", "text"]);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        model: "microsoft/mai-image-2.7-flash",
+        modalities: ["image"],
+        messages: [{ role: "user", content: "p" }],
+        image_config: { aspect_ratio: "16:9" },
+      });
+      // Second generation goes straight to the remembered format.
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).modalities).toEqual(["image"]);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+      // An expected format refusal is not reported as an upstream failure.
+      expect(Logger.prototype.error).not.toHaveBeenCalled();
+    });
+
+    it("moves to POST /images when the model refuses chat/completions, and parses its answer", async () => {
+      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "meta/muse-image" })]);
+      fetchMock
+        .mockResolvedValueOnce(chatEndpointRefusal("meta/muse-image"))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
+
+      const result = await service.generate({ prompt: "a ruined tower", aspectRatio: "16:9" });
+
+      const [endpoint, init] = fetchMock.mock.calls[1];
+      expect(endpoint).toBe("https://openrouter.ai/api/v1/images");
+      expect(JSON.parse(init.body)).toEqual({
+        model: "meta/muse-image",
+        prompt: "a ruined tower",
+        aspect_ratio: "16:9",
+      });
+      expect(result).toEqual({
+        imageBase64: "data:image/webp;base64,BBB",
+        mimeType: "image/webp",
+        tokenUsage: { input: 6, output: 4175 },
+        cost: 0.009,
+        rates: { inputCostPer1MTokens: 0.25, outputCostPer1MTokens: 30 },
+      });
+    });
+
+    it("walks image-only modalities then the images endpoint when both chat formats are refused", async () => {
+      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
+      fetchMock
+        .mockResolvedValueOnce(modalitiesRefusal())
+        .mockResolvedValueOnce(chatEndpointRefusal("x/model"))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse()))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
+
+      await service.generate({ prompt: "p" });
+      await service.generate({ prompt: "p" });
+
+      expect(fetchMock.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+        "https://openrouter.ai/api/v1/chat/completions",
+        "https://openrouter.ai/api/v1/chat/completions",
+        "https://openrouter.ai/api/v1/images",
+        "https://openrouter.ai/api/v1/images",
+      ]);
+    });
+
+    it("omits aspect_ratio on the images endpoint when none is passed, and defaults the mime type to png", async () => {
+      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
+      fetchMock
+        .mockResolvedValueOnce(chatEndpointRefusal("x/model"))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse("CCC", null)));
+
+      const result = await service.generate({ prompt: "p" });
+
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("aspect_ratio");
+      expect(result.imageBase64).toBe("data:image/png;base64,CCC");
+    });
+
+    it("rejects when the images endpoint answers without an image", async () => {
+      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
+      fetchMock.mockResolvedValueOnce(chatEndpointRefusal("x/model")).mockResolvedValueOnce(okResponse({ data: [] }));
+
+      await expect(service.generate({ prompt: "p" })).rejects.toThrow("Image generation returned no image");
+    });
+
+    it("keeps one remembered format per model, so another model starts from the default again", async () => {
+      const muse = makeCandidate({ model: "meta/muse-image" });
+      const gemini = makeCandidate();
+      modelService.getCandidatesForType.mockReturnValue([muse]);
+      fetchMock
+        .mockResolvedValueOnce(chatEndpointRefusal("meta/muse-image"))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
+      await service.generate({ prompt: "p" });
+
+      modelService.getCandidatesForType.mockReturnValue([gemini]);
+      fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
+      await service.generate({ prompt: "p" });
+
+      expect(fetchMock.mock.calls[2][0]).toBe("https://openrouter.ai/api/v1/chat/completions");
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).modalities).toEqual(["image", "text"]);
+    });
+
+    it("does not switch format on a 404 that is not a format refusal", async () => {
+      fetchMock.mockResolvedValueOnce(errorResponse(404, '{"error":{"message":"No endpoint found for model"}}'));
+
+      await expect(service.generate({ prompt: "p" })).rejects.toThrow("HTTP 404");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(Logger.prototype.error).toHaveBeenCalled();
+    });
+  });
+
   describe("venice provider", () => {
     /** The env link, switched onto Venice's native image protocol. */
     const veniceCandidate = (overrides: Partial<ResolvedAiCandidate> = {}): ResolvedAiCandidate =>

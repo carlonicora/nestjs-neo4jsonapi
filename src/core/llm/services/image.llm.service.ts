@@ -85,6 +85,57 @@ interface VeniceImageResponse {
   error?: unknown;
 }
 
+/**
+ * Minimal shape of an OpenRouter `POST /images` response — the endpoint that
+ * dedicated image-generation models (Flux, Qwen Image, Krea, Muse…) answer on
+ * instead of chat/completions. `b64_json` is RAW base64, no `data:` prefix.
+ */
+interface ImagesEndpointResponse {
+  data?: { b64_json?: unknown; media_type?: unknown }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+  error?: unknown;
+}
+
+/**
+ * How an OpenAI-compatible connection is asked for an image. Models differ and
+ * the provider says which one it wants only by refusing the others:
+ *   - `chat-image-text` — chat/completions with `modalities: ["image","text"]`
+ *     (Gemini, GPT image chat models). The default, tried first.
+ *   - `chat-image` — chat/completions with `modalities: ["image"]` (image-only
+ *     models such as Flux 2, Seedream, Recraft, MAI Image).
+ *   - `images` — the dedicated `POST {url}/images` endpoint (models that refuse
+ *     chat/completions altogether).
+ */
+type ImageWireFormat = "chat-image-text" | "chat-image" | "images";
+
+/**
+ * An upstream non-2xx answer. The message keeps the historical
+ * `HTTP <status> — <body>` shape (rate-limit detection matches on it); status
+ * and body are kept apart so the format fallback can read them precisely.
+ */
+class ImageUpstreamError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`HTTP ${status} — ${body}`);
+  }
+}
+
+/**
+ * What an upstream error refused about the request's FORMAT, or undefined when
+ * it is any other failure. Matches OpenRouter's 404 refusal texts:
+ *   - "<model> is an image generation model and cannot be used with the
+ *     chat/completions endpoint. Use the /api/v1/images endpoint instead."
+ *   - "No endpoints found that support the requested output modalities: image, text"
+ */
+function refusedWireFormat(error: unknown): "chat-endpoint" | "modalities" | undefined {
+  if (!(error instanceof ImageUpstreamError) || error.status !== 404) return undefined;
+  if (error.body.includes("cannot be used with the chat/completions endpoint")) return "chat-endpoint";
+  if (error.body.includes("support the requested output modalities")) return "modalities";
+  return undefined;
+}
+
 /** Venice `format` values, and the MIME type each one produces. */
 const VENICE_FORMAT_MIME: Record<string, string> = {
   png: "image/png",
@@ -111,7 +162,9 @@ const VENICE_DEFAULT_FORMAT = "webp";
  *   - everything else — the OpenRouter chat-completions contract:
  *     `modalities: ["image","text"]` plus an optional `image_config`, with the
  *     image handed back as a data URL at
- *     `choices[0].message.images[0].image_url.url`.
+ *     `choices[0].message.images[0].image_url.url`. A model that refuses that
+ *     format is retried with `modalities: ["image"]`, then on `POST {url}/images`,
+ *     and the accepted format is remembered per model (`ImageWireFormat`).
  *
  * Configuration resolves through the "image" AI-connection chain
  * (`ModelService.getCandidatesForType`): database-configured `AiConnection`
@@ -128,6 +181,14 @@ export class ImageLLMService {
   private readonly MAX_RETRIES = 5;
   private readonly INITIAL_DELAY_MS = 1000;
   private readonly CALL_TIMEOUT_MS = 120000; // 120 second timeout for image generation calls
+
+  /**
+   * The wire format each model turned out to need, keyed by endpoint base and
+   * model. Learnt from the provider's refusals, so switching IMAGE_MODEL (or an
+   * image AI connection) needs no extra configuration: only the first call to a
+   * model pays for the refused attempts, which are rejected before generation.
+   */
+  private readonly wireFormats = new Map<string, ImageWireFormat>();
 
   constructor(private readonly modelService: ModelService) {}
 
@@ -258,34 +319,133 @@ export class ImageLLMService {
 
     if (!response.ok) {
       const bodyText = (await response.text().catch(() => "")).slice(0, 500);
-      this.logger.error(`image-generation: UPSTREAM ERROR — status=${response.status} body=${bodyText}`);
-      throw new Error(`HTTP ${response.status} — ${bodyText}`);
+      const error = new ImageUpstreamError(response.status, bodyText);
+      // A format refusal is expected on a model's first call and is retried in
+      // the next format at once (callOpenAiCompatible logs that step), so it is
+      // not reported as an upstream failure.
+      if (!refusedWireFormat(error)) {
+        this.logger.error(`image-generation: UPSTREAM ERROR — status=${response.status} body=${bodyText}`);
+      }
+      throw error;
     }
 
     return { json: (await response.json().catch(() => ({}))) as T, headers: response.headers };
   }
 
-  /** One chat-completions round-trip (OpenRouter and OpenAI-compatible kin). */
-  private async callCandidate(
+  /**
+   * One image request to an OpenAI-compatible connection (OpenRouter and kin),
+   * in whichever wire format the model accepts.
+   *
+   * Starts from the format remembered for this model (or `chat-image-text`),
+   * and steps to the next format only when the provider refuses the request
+   * BECAUSE of its format — see `nextWireFormat`. Every other failure (rate
+   * limit, 5xx, moderation, missing image) propagates unchanged, so the retry
+   * and failover in `generate` behave exactly as before. The format is
+   * remembered only once a call succeeds with it.
+   */
+  private async callOpenAiCompatible(
     candidate: ResolvedAiCandidate,
     params: ImageGenerationParams,
-  ): Promise<ImageChatCompletionResponse> {
+  ): Promise<Omit<ImageGenerationResult, "rates">> {
+    const key = `${candidate.url}|${candidate.model}`;
+    let format: ImageWireFormat = this.wireFormats.get(key) ?? "chat-image-text";
+
+    for (;;) {
+      try {
+        const result = await this.callWithWireFormat(candidate, params, format);
+        this.wireFormats.set(key, format);
+        return result;
+      } catch (error) {
+        const next = this.nextWireFormat(format, error);
+        if (!next) throw error;
+        this.logger.log(`image-generation: ${candidate.model} refused the ${format} format, retrying as ${next}`);
+        format = next;
+      }
+    }
+  }
+
+  /**
+   * The format to try after `format` was refused with `error`, or undefined
+   * when the refusal is not about the format (or no format is left). Formats
+   * only ever move forward, so the loop in `callOpenAiCompatible` ends.
+   */
+  private nextWireFormat(format: ImageWireFormat, error: unknown): ImageWireFormat | undefined {
+    const refused = refusedWireFormat(error);
+    if (refused === "chat-endpoint" && format !== "images") return "images";
+    if (refused === "modalities" && format === "chat-image-text") return "chat-image";
+    return undefined;
+  }
+
+  /** One round-trip in a single wire format. */
+  private async callWithWireFormat(
+    candidate: ResolvedAiCandidate,
+    params: ImageGenerationParams,
+    format: ImageWireFormat,
+  ): Promise<Omit<ImageGenerationResult, "rates">> {
+    if (format === "images") {
+      // Dedicated image endpoint: a top-level prompt and a top-level
+      // aspect_ratio, omitted when unset so the provider default applies.
+      const { json } = await this.postJson<ImagesEndpointResponse>({
+        endpoint: this.endpointFor(candidate, "/images"),
+        apiKey: candidate.apiKey,
+        body: {
+          model: candidate.model,
+          prompt: params.prompt,
+          ...(params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {}),
+        },
+      });
+      return this.parseImagesEndpointResult(json);
+    }
+
     // OpenRouter-documented image-output body: `modalities` opts the response
     // into image parts, `image_config` carries provider-specific generation
     // options (aspect_ratio among them) and is omitted entirely when unset.
-    const body = {
-      model: candidate.model,
-      modalities: ["image", "text"],
-      messages: [{ role: "user", content: params.prompt }],
-      ...(params.aspectRatio ? { image_config: { aspect_ratio: params.aspectRatio } } : {}),
-    };
-
     const { json } = await this.postJson<ImageChatCompletionResponse>({
       endpoint: this.endpointFor(candidate, "/chat/completions"),
       apiKey: candidate.apiKey,
-      body,
+      body: {
+        model: candidate.model,
+        modalities: format === "chat-image" ? ["image"] : ["image", "text"],
+        messages: [{ role: "user", content: params.prompt }],
+        ...(params.aspectRatio ? { image_config: { aspect_ratio: params.aspectRatio } } : {}),
+      },
     });
-    return json;
+    return this.parseChatCompletionsResult(json);
+  }
+
+  /** A provider-reported charge, guarded to a finite number. */
+  private costOf(usage: { cost?: number } | undefined): number | undefined {
+    // OpenRouter always reports the actual charge; other providers may not.
+    // Guarded to a finite number so a malformed value degrades to token-based
+    // pricing instead of poisoning the caller's cost override.
+    return typeof usage?.cost === "number" && Number.isFinite(usage.cost) ? usage.cost : undefined;
+  }
+
+  /**
+   * Turns a `POST /images` response into the service's result shape. The
+   * endpoint answers RAW base64 plus its media type, so the data URL this
+   * service's contract promises is re-assembled here.
+   *
+   * @throws {ContentModerationError} when the refusal names a safety reason.
+   */
+  private parseImagesEndpointResult(json: ImagesEndpointResponse): Omit<ImageGenerationResult, "rates"> {
+    const image = json.data?.[0];
+    const base64 = image?.b64_json;
+    if (typeof base64 !== "string" || base64.length === 0) {
+      this.throwForRefusal(JSON.stringify(json.error ?? ""), json);
+    }
+
+    const mimeType = typeof image?.media_type === "string" && image.media_type ? image.media_type : "image/png";
+
+    return {
+      imageBase64: `data:${mimeType};base64,${base64}`,
+      mimeType,
+      tokenUsage: {
+        input: json.usage?.prompt_tokens ?? 0,
+        output: json.usage?.completion_tokens ?? 0,
+      },
+      cost: this.costOf(json.usage),
+    };
   }
 
   /**
@@ -317,10 +477,7 @@ export class ImageLLMService {
         input: json.usage?.prompt_tokens ?? 0,
         output: json.usage?.completion_tokens ?? 0,
       },
-      // OpenRouter always reports the actual charge; other providers may not.
-      // Guarded to a finite number so a malformed value degrades to token-based
-      // pricing instead of poisoning the caller's cost override.
-      cost: typeof json.usage?.cost === "number" && Number.isFinite(json.usage.cost) ? json.usage.cost : undefined,
+      cost: this.costOf(json.usage),
     };
   }
 
@@ -493,7 +650,7 @@ export class ImageLLMService {
           const { json, headers } = await this.callVeniceCandidate(serving, params);
           return this.parseVeniceResult(json, headers, serving);
         }
-        return this.parseChatCompletionsResult(await this.callCandidate(serving, params));
+        return this.callOpenAiCompatible(serving, params);
       },
       // Cooldown the rate-limited connection so the NEXT attempt (and the next
       // request) resolves past it. Best-effort by contract: notify never throws.
