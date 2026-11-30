@@ -1,3 +1,9 @@
+## [8.38.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.37.0...v8.38.0) (2026-11-30)
+
+### 🚀 Features
+
+* **push:** PushService.sendNotificationToUser sends a web push to every subscription of one user, does nothing when the user has none, and works in worker jobs because it reads the subscriptions by user id, not from the current user ([c2422af](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/c2422afd768ae6d3af3e58ad91ec5be7046b6f34))
+
 ## [8.37.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.36.0...v8.37.0) (2026-11-29)
 
 ### 🚀 Features
