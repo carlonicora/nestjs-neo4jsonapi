@@ -1,3 +1,9 @@
+## [8.39.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.38.0...v8.39.0) (2026-11-30)
+
+### 🚀 Features
+
+* **agents:** the step-by-step Assistant (OperatorService) now gets the compact description of every record type the user can read in its system prompt and skips describe_entity for those types; UPFRONT_CATALOG_MAX_TOKENS rises from 12,000 to 45,000 for the Assistant and the responder lookup, measured with no loss of answer quality up to 41,000; above the limit the Assistant gets a map of every type and relationship (DescribeEntityTool.renderMap), and a read, search or traverse on a type not described yet returns that type's description with its first result, where it used to be refused; describe_entity accepts several types in one call; filters on search_entities and traverse also accept a field mapped to an object of operator and value, and the filters and sort arguments now describe their format to the model ([af4139e](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/af4139e17eaf265927bf4d7271e0087b3f99c4aa))
+
 ## [8.38.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.37.0...v8.38.0) (2026-11-30)
 
 ### 🚀 Features
