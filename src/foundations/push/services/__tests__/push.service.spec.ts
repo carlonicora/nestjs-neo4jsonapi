@@ -335,4 +335,85 @@ describe("PushService", () => {
       expect(pushRepository.findByUserId).toHaveBeenCalledWith({ userId: "user-1" });
     });
   });
+
+  describe("sendNotificationToUser", () => {
+    const userParams = {
+      userId: "user-123",
+      title: "Test Title",
+      message: "Test Message",
+      url: "https://example.com/notification",
+    };
+
+    it("should read the user's subscriptions and send the notification to each", async () => {
+      // Arrange
+      const secondPush: Push = {
+        ...MOCK_PUSH_ENTITY,
+        id: "push-456",
+        endpoint: "https://push.example.com/subscription/456",
+      };
+      pushRepository.findByUserId.mockResolvedValue([MOCK_PUSH_ENTITY, secondPush]);
+
+      // Act
+      await service.sendNotificationToUser(userParams);
+
+      // Assert
+      expect(pushRepository.findByUserId).toHaveBeenCalledWith({ userId: userParams.userId });
+      expect(vi.mocked(webPush).sendNotification).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(webPush).sendNotification).toHaveBeenCalledWith(
+        MOCK_PUSH_ENTITY.subscription,
+        JSON.stringify({ title: userParams.title, message: userParams.message, url: userParams.url }),
+      );
+    });
+
+    it.each([
+      ["an empty list", []],
+      ["null", null],
+    ])("should send nothing when the user's subscriptions are %s", async (_label, subscriptions) => {
+      // Arrange
+      pushRepository.findByUserId.mockResolvedValue(subscriptions as any);
+
+      // Act
+      await expect(service.sendNotificationToUser(userParams)).resolves.toBeUndefined();
+
+      // Assert
+      expect(pushRepository.findByUserId).toHaveBeenCalledWith({ userId: userParams.userId });
+      expect(vi.mocked(webPush).sendNotification).not.toHaveBeenCalled();
+    });
+
+    it("should prune a gone subscription like sendNotification does", async () => {
+      // Arrange
+      pushRepository.findByUserId.mockResolvedValue([MOCK_PUSH_ENTITY]);
+      vi.mocked(webPush).sendNotification.mockRejectedValue(Object.assign(new Error("Gone"), { statusCode: 410 }));
+
+      // Act
+      await service.sendNotificationToUser(userParams);
+
+      // Assert
+      expect(pushRepository.deleteByEndpoint).toHaveBeenCalledWith({
+        endpoint: MOCK_PUSH_ENTITY.subscription.endpoint,
+      });
+    });
+
+    it("should neither read subscriptions nor send when the service is inactive", async () => {
+      // Arrange - create inactive service
+      vi.clearAllMocks();
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          PushService,
+          { provide: PushRepository, useValue: createMockPushRepository() },
+          { provide: ConfigService, useValue: createMockConfigService(null) },
+        ],
+      }).compile();
+
+      const inactiveService = module.get<PushService>(PushService);
+      const inactiveRepo = module.get(PushRepository) as MockedObject<PushRepository>;
+
+      // Act
+      await inactiveService.sendNotificationToUser(userParams);
+
+      // Assert
+      expect(inactiveRepo.findByUserId).not.toHaveBeenCalled();
+      expect(vi.mocked(webPush).sendNotification).not.toHaveBeenCalled();
+    });
+  });
 });

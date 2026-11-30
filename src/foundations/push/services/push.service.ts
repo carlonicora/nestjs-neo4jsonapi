@@ -42,6 +42,25 @@ export class PushService {
     return this.pushRepository.findByUserId({ userId: params.userId });
   }
 
+  /**
+   * Sends a web push to every subscription of one user. Does nothing when the
+   * user has no subscriptions. Safe in a worker / automated-job context: the
+   * subscription read is keyed on `userId` only, not on the current user.
+   */
+  async sendNotificationToUser(params: { userId: string; title: string; message: string; url: string }): Promise<void> {
+    if (!this._isActive) return;
+
+    const pushSubscriptions = await this.pushRepository.findByUserId({ userId: params.userId });
+    if (!pushSubscriptions?.length) return;
+
+    await this.sendNotification({
+      pushSubscriptions: pushSubscriptions,
+      title: params.title,
+      message: params.message,
+      url: params.url,
+    });
+  }
+
   async sendNotification(params: {
     pushSubscriptions: Push[];
     title: string;
