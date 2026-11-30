@@ -30,6 +30,51 @@ export interface UserContext {
    * only recorded describe_entity calls count.
    */
   preDescribedTypes?: ReadonlySet<string>;
+  /**
+   * Set by a caller that gave the model the type map without fields: a
+   * read_entity, search_entities or traverse call on a type not yet described
+   * runs instead of being refused, and its result carries that type's
+   * description once (`schema`). `seen` is shared by the tools of one run and
+   * holds the types already handed out this way. Absent = an undescribed type
+   * is refused, as before.
+   */
+  describeOnFirstUse?: { seen: Set<string> };
+}
+
+/** True when `type` was described in this run: given up front, or by a recorded describe_entity call (single or several types). */
+export function isTypeDescribed(ctx: UserContext, recorder: ToolCallRecord[], type: string): boolean {
+  if (ctx.preDescribedTypes?.has(type)) return true;
+  return recorder.some((call) => {
+    if (call.tool !== "describe_entity") return false;
+    const input = call.input as { type?: unknown; types?: unknown };
+    return input.type === type || (Array.isArray(input.types) && input.types.includes(type));
+  });
+}
+
+/**
+ * The describe-first decision of the read tools for one type.
+ * - "described": go ahead.
+ * - "first-use": go ahead and attach the type's description to the result
+ *   (the caller opted in with `describeOnFirstUse`; the type is now marked seen).
+ * - "refuse": the type was never described and the caller keeps the gate.
+ */
+export function describeGate(
+  ctx: UserContext,
+  recorder: ToolCallRecord[],
+  type: string,
+): "described" | "first-use" | "refuse" {
+  if (isTypeDescribed(ctx, recorder, type)) return "described";
+  if (!ctx.describeOnFirstUse) return "refuse";
+  if (ctx.describeOnFirstUse.seen.has(type)) return "described";
+  ctx.describeOnFirstUse.seen.add(type);
+  return "first-use";
+}
+
+/** Adds a first-use description to a tool result object; anything else is returned as is. */
+export function withFirstUseSchema<T>(result: T, schema: string | undefined): T {
+  if (!schema || !result || typeof result !== "object" || Array.isArray(result)) return result;
+  if ("schema" in (result as Record<string, unknown>)) return result;
+  return { ...(result as Record<string, unknown>), schema } as T;
 }
 
 /**

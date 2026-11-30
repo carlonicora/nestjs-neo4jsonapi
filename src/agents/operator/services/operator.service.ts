@@ -22,6 +22,7 @@ import { TokenUsageType } from "../../../foundations/tokenusage/enums/tokenusage
 import { sanitiseMentionLinks } from "../../common/inline-entity-links";
 import { buildScopeAttribution } from "../../common/usage-attribution";
 import { parseBlockNoteDocument } from "../../graph/services/richtext.write";
+import { DescribeEntityTool, UPFRONT_CATALOG_MAX_TOKENS } from "../../graph/tools/describe-entity.tool";
 import type { ToolCallRecord } from "../../graph/tools/tool.factory";
 import type { EntityReference } from "../../responder/interfaces/entity.reference.interface";
 import { OperatorCitation, OperatorContext, OperatorContextState } from "../contexts/operator.context";
@@ -35,6 +36,7 @@ import {
   type OperatorToolCallRecord,
   type OperatorToolDefinition,
 } from "../interfaces/operator.tool.interface";
+import { renderOperatorCatalogPrompt, renderOperatorMapPrompt } from "../prompts/operator.catalog.prompt";
 import {
   OPERATOR_SKILLS_LIST_FRAMING,
   renderLoadedSkillResult,
@@ -211,6 +213,9 @@ export class OperatorService {
     @Inject(OPERATOR_CAPABILITY_SELECTOR)
     private readonly capabilitySelector?: OperatorCapabilitySelector,
     @Optional() private readonly loadSkillTool?: LoadSkillTool,
+    // Renders the up-front type catalog. Last and optional like the skill
+    // parameters: without it the run describes types on demand, as before.
+    @Optional() private readonly describeEntityTool?: DescribeEntityTool,
   ) {
     const prompts = this.configService.get<ConfigPromptsInterface>("prompts");
     this.systemPrompt = prompts?.operator ?? defaultOperatorSystemPrompt;
@@ -421,6 +426,28 @@ export class OperatorService {
     // the records new to each pass into checkpointed state. The array identity
     // is shared with the tool closures: push into it, never reassign it.
     const recorder: ToolCallRecord[] = [];
+
+    // The compact description of every type the user can read, given up front
+    // when it fits the size limit: the run then spends no step on
+    // describe_entity, and the read tools skip their describe-first gate for
+    // those types. It depends on the user's modules only, so it sits right
+    // after the main prompt, ahead of the per-turn blocks, where the provider
+    // cache can reuse it. Above the limit the run describes on demand.
+    const catalog = this.describeEntityTool?.renderCatalog(ctx);
+    const upfront = !!catalog && catalog.types.length > 0 && catalog.approxTokens <= UPFRONT_CATALOG_MAX_TOKENS;
+    // Over the limit the run gets the map instead: every type and relationship,
+    // no fields. It still describes a type on demand to learn its fields.
+    const map = !upfront && catalog && catalog.types.length > 0 ? this.describeEntityTool?.renderMap(ctx) : undefined;
+    const catalogPrompt = upfront
+      ? renderOperatorCatalogPrompt(catalog.text)
+      : map && map.approxTokens <= UPFRONT_CATALOG_MAX_TOKENS
+        ? renderOperatorMapPrompt(map.text)
+        : null;
+    if (upfront) ctx = { ...ctx, preDescribedTypes: new Set(catalog.types) };
+    // With the map, a read on a type not described yet runs and carries that
+    // type's description, instead of being refused.
+    else if (catalogPrompt) ctx = { ...ctx, describeOnFirstUse: { seen: new Set<string>() } };
+
     const selection = await this.selectCapabilities(this.toolRegistry.build(ctx, recorder), ctx, recorder, skills);
     const definitions = selection.tools;
     const toolMap = new Map<string, OperatorToolDefinition>(definitions.map((d) => [d.tool.name, d]));
@@ -445,6 +472,7 @@ export class OperatorService {
         const response = await this.llm.callStep({
           systemPrompts: [
             this.systemPrompt,
+            ...(catalogPrompt ? [catalogPrompt] : []),
             ...(seedPrompt ? [seedPrompt] : []),
             ...(skillsPrompt ? [skillsPrompt] : []),
             ...(linksOn ? [OPERATOR_INLINE_LINKS_INSTRUCTION] : []),

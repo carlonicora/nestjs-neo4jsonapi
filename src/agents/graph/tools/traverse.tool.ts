@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
-import { ToolFactory, ToolCallRecord, UserContext } from "./tool.factory";
+import { describeGate, ToolFactory, ToolCallRecord, UserContext, withFirstUseSchema } from "./tool.factory";
 import { ToolFieldFormatterService } from "../services/field-formatting";
 import { materialiseBridge } from "../services/materialise-bridge";
 import { GraphCatalogService } from "../services/graph.catalog.service";
@@ -60,6 +60,15 @@ const FILTER_VALUE_JSON_SCHEMA = {
   ],
 };
 
+/** Operator-map value of the map form: { "<op>": <value> }, e.g. { "gte": 2023 }. */
+const FILTER_OPERATOR_MAP_JSON_SCHEMA = {
+  type: "object",
+  description: 'One entry per operator: { "<op>": <value> }. For "isNull" and "isNotNull" the value is true.',
+  propertyNames: { enum: [...FILTER_OPERATORS] },
+  additionalProperties: { anyOf: [FILTER_VALUE_JSON_SCHEMA, { type: "null" }] },
+  minProperties: 1,
+};
+
 /**
  * JSON Schema of `filters` on the MCP wire. The Zod input schemas accept `any`
  * (coerceFilters owns the contract), so without this the client sees `{}` and
@@ -67,7 +76,7 @@ const FILTER_VALUE_JSON_SCHEMA = {
  */
 export const filtersJsonSchema: Record<string, unknown> = {
   description:
-    'Filters. Either an array of { field, op, value } or the map form { "<field>": <value> }, where a scalar value means "eq" and an array value means "in". Use "like" for a substring match.',
+    'Filters. Either an array of { field, op, value } or the map form { "<field>": <value> }, where a scalar value means "eq", an array value means "in" and an object of operators ({ "<op>": <value> }) applies each of them. Use "like" for a substring match.',
   oneOf: [
     {
       type: "array",
@@ -87,11 +96,25 @@ export const filtersJsonSchema: Record<string, unknown> = {
     },
     {
       type: "object",
-      description: 'Map form: { "<field>": <value> }. A scalar means "eq", an array means "in".',
-      additionalProperties: FILTER_VALUE_JSON_SCHEMA,
+      description:
+        'Map form: { "<field>": <value> }. A scalar means "eq", an array means "in"; an object of operators ({ "<field>": { "<op>": <value> } }) applies each operator to the field.',
+      additionalProperties: { anyOf: [FILTER_VALUE_JSON_SCHEMA, FILTER_OPERATOR_MAP_JSON_SCHEMA] },
     },
   ],
 };
+
+/**
+ * What the model reads on the `filters` argument of search_entities and
+ * traverse. Without it the argument is untyped and the model has to guess the
+ * shape. No curly brace: a description may be rendered through a prompt
+ * templater.
+ */
+export const FILTERS_ARGUMENT_DESCRIPTION =
+  "Conditions on the fields of the listed records. A JSON array with one object per condition, each holding three keys: field (a filterable field of the listed type), op (one of the operators that field accepts) and value. Leave value out for isNull and isNotNull; give an array for in. like matches a substring: pass the bare text, with no wildcard characters. A plain object keyed by field name is accepted too: a scalar value means eq, an array value means in.";
+
+/** What the model reads on the `sort` argument of search_entities and traverse. No curly brace, like the filters one. */
+export const SORT_ARGUMENT_DESCRIPTION =
+  "Order of the listed records. A JSON array with one object per sort key, each holding two keys: field (a sortable field of the listed type) and direction (asc or desc, asc when left out).";
 
 /** The sort directions, matched case-insensitively ("DESC" is "desc"). */
 export const SORT_DIRECTIONS = ["asc", "desc"] as const;
@@ -146,8 +169,8 @@ const inputSchema = z
     fromType: z.string(),
     fromId: z.string(),
     relationship: z.string().describe("Traversal name from the graph map."),
-    filters: z.any().optional(),
-    sort: z.any().optional(),
+    filters: z.any().optional().describe(FILTERS_ARGUMENT_DESCRIPTION),
+    sort: z.any().optional().describe(SORT_ARGUMENT_DESCRIPTION),
     limit: z.number().int().optional(),
   })
   .strict();
@@ -276,6 +299,8 @@ function invalidFilterShape(item: unknown): { error: string } {
  *   {field:"number", op:"eq", value:"1"}    — single object
  *   {number:"1", year:["2023","2024"]}      — map form: scalar → eq, array → in
  *   [{number:"1"}]                          — array of maps
+ *   {year:{gte:2023, lte:2024}}             — operator map: one filter per operator
+ *   {deletedAt:{isNull:true}}               — operator map, valueless operator
  * Anything else — an unknown operator, an item mixing the two shapes, a value
  * that is neither a scalar nor a homogeneous array — is an error, never
  * dropped: a silently discarded filter runs the search unfiltered.
@@ -306,12 +331,47 @@ export function coerceFilters(raw: unknown): FilterCoercionResult {
     const entries = Object.entries(rec);
     if (!entries.length) return invalidFilterShape(item);
     for (const [field, v] of entries) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const fromOperators = coerceOperatorMap(field, v as Record<string, unknown>);
+        if (!fromOperators) return invalidFilterShape(item);
+        out.push(...fromOperators);
+        continue;
+      }
       const value = coerceFilterValue(v);
       if (value === undefined) return invalidFilterShape(item);
       out.push({ field, op: Array.isArray(value) ? "in" : "eq", value });
     }
   }
   return { filters: out };
+}
+
+const VALUELESS_OPERATORS: ReadonlySet<string> = new Set(["isNull", "isNotNull"]);
+
+/**
+ * The operator-map value of the map form: { gte: 2023, lte: 2024 } on a field
+ * is one filter per entry. Every key must be a filter operator and every value
+ * must fit it, otherwise the whole item is invalid (`undefined`): a partly
+ * understood filter would run the search with fewer conditions than asked.
+ * A valueless operator takes `true` (or nothing); `false` is rejected, never
+ * read as the opposite operator.
+ */
+function coerceOperatorMap(field: string, operators: Record<string, unknown>): NormalisedFilter[] | undefined {
+  const entries = Object.entries(operators);
+  if (!entries.length) return undefined;
+  const out: NormalisedFilter[] = [];
+  for (const [rawOp, rawValue] of entries) {
+    const op = FilterOpEnum.safeParse(rawOp);
+    if (!op.success) return undefined;
+    if (VALUELESS_OPERATORS.has(op.data)) {
+      if (rawValue != null && rawValue !== true) return undefined;
+      out.push({ field, op: op.data, value: undefined });
+      continue;
+    }
+    const value = coerceFilterValue(rawValue);
+    if (value === undefined) return undefined;
+    out.push({ field, op: op.data, value });
+  }
+  return out;
 }
 
 /** One related record and the catalog entity it is projected with. */
@@ -348,6 +408,8 @@ export class TraverseTool {
     const coercedSort = coerceSort(input.sort);
     const sort = "error" in coercedSort ? [] : coercedSort.sort;
     const localMaterialised: Array<{ relName: string; count: number }> = [];
+    // Set when this call is the first on an undescribed type and the caller opted into describe-on-first-use.
+    let firstUseSchema: string | undefined;
 
     const result = await this.factory.capture(
       {
@@ -363,10 +425,9 @@ export class TraverseTool {
         if ("error" in coercedSort) return { error: coercedSort.error };
         const source = this.factory.resolveEntity(input.fromType, ctx);
         if ("error" in source) return source;
-        const sourceDescribed =
-          ctx.preDescribedTypes?.has(source.type) ||
-          recorder.some((c) => c.tool === "describe_entity" && (c.input as { type?: string }).type === input.fromType);
-        if (!sourceDescribed) {
+        const gate = describeGate(ctx, recorder, source.type);
+        if (gate === "first-use") firstUseSchema = renderEntitySchema(source, this.factory.resolveService(source.type));
+        if (gate === "refuse") {
           return {
             error: `You must call describe_entity({ type: "${input.fromType}" }) before traversing from ${input.fromType}. The schema is included below — either call describe_entity({ type: "${input.fromType}" }) to record the contract and retry this traverse, or proceed using the listed relationships. Never stop on this error.`,
             schema: renderEntitySchema(source, this.factory.resolveService(source.type)),
@@ -467,7 +528,7 @@ export class TraverseTool {
     if (localMaterialised.length && recorder.length) {
       recorder[recorder.length - 1].materialised = localMaterialised;
     }
-    return result;
+    return withFirstUseSchema(result, firstUseSchema);
   }
 
   /**

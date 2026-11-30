@@ -15,7 +15,7 @@ import { buildScopeAttribution } from "../../common/usage-attribution";
 import { GraphCatalogService } from "../../graph/services/graph.catalog.service";
 import { ToolFactory, ToolCallRecord, UserContext } from "../../graph/tools/tool.factory";
 import { ResolveEntityTool } from "../../graph/tools/resolve-entity.tool";
-import { DescribeEntityTool } from "../../graph/tools/describe-entity.tool";
+import { DescribeEntityTool, UPFRONT_CATALOG_MAX_TOKENS } from "../../graph/tools/describe-entity.tool";
 import { SearchEntitiesTool } from "../../graph/tools/search-entities.tool";
 import { ReadEntityTool } from "../../graph/tools/read-entity.tool";
 import { TraverseTool } from "../../graph/tools/traverse.tool";
@@ -73,14 +73,8 @@ Steps to take now:
 
 Proceed now. Do not refuse, do not ask the user to clarify, do not apologise.`;
 
-/**
- * Size limit, in approximate tokens (characters / 4), of the compact catalog
- * the lookup puts in its system prompt. A user whose readable types render
- * within it gets every description up front and no describe-first gate on
- * those types; above it the lookup keeps the one-line type index, describes
- * on demand and keeps the gate. A library constant, not a setting.
- */
-export const UPFRONT_CATALOG_MAX_TOKENS = 12_000;
+// Moved to the describe_entity tool, which renders the catalog; re-exported so existing imports keep working.
+export { UPFRONT_CATALOG_MAX_TOKENS };
 
 /**
  * @deprecated No effect since the traversal guard became a detector: a turn

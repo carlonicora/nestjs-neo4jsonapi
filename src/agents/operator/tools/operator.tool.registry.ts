@@ -60,6 +60,12 @@ export class OperatorToolRegistry {
       // their ScopeGuard checks can see which root this turn is confined to.
       scopeId: ctx.scopeId,
       scopeType: ctx.scopeType,
+      // Set by the operator when it put these types' descriptions in its system
+      // prompt: the read tools then skip their describe-first gate for them.
+      ...(ctx.preDescribedTypes ? { preDescribedTypes: ctx.preDescribedTypes } : {}),
+      // Set by the operator when it gave the type map without fields: the read
+      // tools then run on an undescribed type and attach its description once.
+      ...(ctx.describeOnFirstUse ? { describeOnFirstUse: ctx.describeOnFirstUse } : {}),
     };
 
     const definitions: OperatorToolDefinition[] = [

@@ -40,6 +40,64 @@ describe("DescribeEntityTool", () => {
   };
   const tool = new DescribeEntityTool(factory);
 
+  it("renderMap lists every readable type and relationship, sorted, with no fields", () => {
+    const entities: Record<string, any> = {
+      orders: {
+        type: "orders",
+        description: "An order.",
+        fields: [{ name: "total", type: "number", description: "Total.", filterable: true, sortable: true }],
+        relationships: [
+          { name: "lines", targetType: "order-lines", cardinality: "many", description: "Its lines." },
+          { name: "account", targetType: "accounts", cardinality: "one", description: "Who placed it." },
+        ],
+        bridge: { materialiseTo: ["account"] },
+      },
+      accounts: {
+        type: "accounts",
+        description: "A customer or supplier.",
+        fields: [{ name: "name", type: "string", description: "Display name.", filterable: true, sortable: true }],
+        relationships: [{ name: "related", targetType: "*", cardinality: "many", description: "Linked records." }],
+      },
+    };
+    const mapFactory: any = {
+      accessibleTypes: () => ["orders", "missing", "accounts"],
+      resolveEntity: (t: string) => entities[t] ?? { error: "not available" },
+      resolveService: () => undefined,
+    };
+    const ctx = { companyId: "c", userId: "u", userModuleIds: ["m"] };
+    const out = new DescribeEntityTool(mapFactory).renderMap(ctx);
+
+    expect(out.types).toEqual(["accounts", "orders"]);
+    expect(out.text).toBe(
+      [
+        "Types:",
+        "- accounts: A customer or supplier.",
+        "- orders: An order. (bridge, materialiseTo: account)",
+        "",
+        "Relationships (type.relationship -> target type):",
+        "- accounts.related -> * (many)",
+        "- orders.account -> accounts (one)",
+        "- orders.lines -> order-lines (many)",
+      ].join("\n"),
+    );
+    expect(out.approxTokens).toBe(Math.ceil(out.text.length / 4));
+    expect(out.text).not.toContain("Display name");
+    expect(new DescribeEntityTool(mapFactory).renderMap(ctx).text).toBe(out.text);
+  });
+
+  it("renderMap is empty when the user can read no type", () => {
+    const none: any = {
+      accessibleTypes: () => [],
+      resolveEntity: () => ({ error: "x" }),
+      resolveService: () => undefined,
+    };
+    expect(new DescribeEntityTool(none).renderMap({ companyId: "c", userId: "u", userModuleIds: [] })).toEqual({
+      text: "",
+      types: [],
+      approxTokens: 0,
+    });
+  });
+
   it("buildDescription returns entity detail stripped of internal cypher fields", async () => {
     const out = tool.buildDescription("accounts", {
       companyId: "c",

@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
-import { ToolFactory, ToolCallRecord, UserContext } from "./tool.factory";
+import { describeGate, ToolFactory, ToolCallRecord, UserContext, withFirstUseSchema } from "./tool.factory";
 import { renderEntitySchema } from "./describe-entity.tool";
 import { filterFieldsMessage } from "./filter-fields.message";
 import { CatalogEntity, CatalogField } from "../interfaces/graph.catalog.interface";
@@ -16,10 +16,12 @@ import {
   coerceFilters,
   coerceSort,
   filterOperatorError,
+  FILTERS_ARGUMENT_DESCRIPTION,
   MAX_LIST_LIMIT,
   NormalisedFilter,
   NormalisedSort,
   serviceFilterCapabilities,
+  SORT_ARGUMENT_DESCRIPTION,
   truncationNote,
 } from "./traverse.tool";
 
@@ -33,8 +35,8 @@ export interface SearchEntitiesApplied {
 const inputSchema = z
   .object({
     type: z.string().describe("Entity type name."),
-    filters: z.any().optional(),
-    sort: z.any().optional(),
+    filters: z.any().optional().describe(FILTERS_ARGUMENT_DESCRIPTION),
+    sort: z.any().optional().describe(SORT_ARGUMENT_DESCRIPTION),
     limit: z.number().int().optional(),
   })
   .strict();
@@ -72,6 +74,8 @@ export class SearchEntitiesTool {
     const coercedSort = coerceSort(input.sort);
     const sort = "error" in coercedSort ? [] : coercedSort.sort;
     const localMaterialised: Array<{ relName: string; count: number }> = [];
+    // Set when this call is the first on an undescribed type and the caller opted into describe-on-first-use.
+    let firstUseSchema: string | undefined;
     let searchWarnings: string[] = [];
 
     const result = await this.factory.capture(
@@ -88,10 +92,9 @@ export class SearchEntitiesTool {
         if ("error" in coercedSort) return { error: coercedSort.error };
         const entity = this.factory.resolveEntity(input.type, ctx);
         if ("error" in entity) return entity;
-        const described =
-          ctx.preDescribedTypes?.has(entity.type) ||
-          recorder.some((c) => c.tool === "describe_entity" && (c.input as { type?: string }).type === input.type);
-        if (!described) {
+        const gate = describeGate(ctx, recorder, entity.type);
+        if (gate === "first-use") firstUseSchema = renderEntitySchema(entity, this.factory.resolveService(entity.type));
+        if (gate === "refuse") {
           return {
             error: `You must call describe_entity({ type: "${input.type}" }) before searching ${input.type}. The schema is included below — either call describe_entity({ type: "${input.type}" }) to record the contract and retry this search, or proceed using the listed fields and relationships. Never stop on this error.`,
             schema: renderEntitySchema(entity, this.factory.resolveService(entity.type)),
@@ -187,7 +190,7 @@ export class SearchEntitiesTool {
     if (localMaterialised.length && recorder.length) {
       recorder[recorder.length - 1].materialised = localMaterialised;
     }
-    return result;
+    return withFirstUseSchema(result, firstUseSchema);
   }
 
   /**

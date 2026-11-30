@@ -8,11 +8,43 @@ import { EntityDescription, renderCompactDescriptions } from "../services/compac
 import type { CatalogEntity, CatalogField } from "../interfaces/graph.catalog.interface";
 import type { ExternalFilterCapability } from "../../../common/interfaces/external.entity.source.interface";
 
+/**
+ * Size limit, in approximate tokens (characters / 4), of the compact catalog
+ * an agent puts in its system prompt (the responder lookup and the operator).
+ * A user whose readable types render within it gets every description up
+ * front and no describe-first gate on those types; above it the agent
+ * describes on demand and keeps the gate. A library constant, not a setting.
+ * Measured on the operator up to a 41,000-token catalog (96 types) with no
+ * loss of answer quality; the largest app catalog today is about 34,000.
+ */
+export const UPFRONT_CATALOG_MAX_TOKENS = 45_000;
+
 const inputSchema = z.object({
   type: z.string().describe("Entity type name from the graph map."),
 });
 
 export { inputSchema as describeEntityInputSchema };
+
+/**
+ * Input of the model-facing tool: one type, or several described together in
+ * one call. The MCP tool keeps the single-type {@link describeEntityInputSchema}.
+ */
+const toolInputSchema = z.object({
+  type: z.string().optional().describe("Entity type name from the graph map. Use this for one type."),
+  types: z
+    .array(z.string())
+    .optional()
+    .describe("Several entity type names from the graph map, described together in one call."),
+});
+
+/** What `describe_entity` returns for several types: one text covering all of them. */
+export interface DescribeEntitiesResult {
+  types: string[];
+  /** `renderCompactDescriptions(descriptions, { standalone: true })`. */
+  schema: string;
+  /** Per requested type that is unknown or not readable: the factory's error text. */
+  errors?: Record<string, string>;
+}
 
 /**
  * The filter operators a field accepts. When the service declares capabilities
@@ -141,9 +173,44 @@ export class DescribeEntityTool {
     return new DynamicStructuredTool({
       name: "describe_entity",
       description: "Returns the described fields and relationships for an entity type.",
-      schema: inputSchema,
-      func: async (input) => JSON.stringify(await this.invoke(input, ctx, recorder)),
+      schema: toolInputSchema,
+      func: async (input) => {
+        const names = [...new Set([...(input.type ? [input.type] : []), ...(input.types ?? [])])];
+        if (names.length === 1) return JSON.stringify(await this.invoke({ type: names[0] }, ctx, recorder));
+        return JSON.stringify(await this.invokeMany(names, ctx, recorder));
+      },
     });
+  }
+
+  /**
+   * Several types in one call: one compact text covering every readable type
+   * asked for, and the error of each one that is not. Recorded as a single
+   * describe_entity call whose input lists the types that were described, so
+   * the describe-first gate of the read tools sees each of them.
+   */
+  async invokeMany(
+    names: string[],
+    ctx: UserContext,
+    recorder: ToolCallRecord[],
+  ): Promise<DescribeEntitiesResult | { error: string }> {
+    if (!names.length) return { error: "Give the type to describe in type, or several in types." };
+    const descriptions: EntityDescription[] = [];
+    const errors: Record<string, string> = {};
+    for (const name of names) {
+      const description = this.buildDescription(name, ctx);
+      if ("error" in description) errors[name] = description.error;
+      else descriptions.push(description);
+    }
+    const types = descriptions.map((d) => d.type);
+    return this.factory.capture(
+      { tool: "describe_entity", input: { types } },
+      async () => ({
+        types,
+        schema: descriptions.length ? renderCompactDescriptions(descriptions, { standalone: true }) : "",
+        ...(Object.keys(errors).length ? { errors } : {}),
+      }),
+      recorder,
+    );
   }
 
   /** The structured description of `type` for this user, or the factory's error object. */
@@ -169,6 +236,40 @@ export class DescribeEntityTool {
       if (!("error" in description)) descriptions.push(description);
     }
     const text = descriptions.length ? renderCompactDescriptions(descriptions, { standalone: false }) : "";
+    return { text, types: descriptions.map((d) => d.type), approxTokens: Math.ceil(text.length / 4) };
+  }
+
+  /**
+   * The map of every type this user can read, for a caller whose full catalog
+   * ({@link renderCatalog}) is over its size limit: one line per type with its
+   * description, then one line per relationship with its target type and
+   * cardinality. No fields. Types and relationships are sorted by name, so the
+   * text depends only on `ctx.userModuleIds`. `approxTokens` is
+   * `Math.ceil(text.length / 4)`.
+   */
+  renderMap(ctx: UserContext): { text: string; types: string[]; approxTokens: number } {
+    const descriptions: EntityDescription[] = [];
+    for (const type of [...this.factory.accessibleTypes(ctx)].sort()) {
+      const description = this.buildDescription(type, ctx);
+      if (!("error" in description)) descriptions.push(description);
+    }
+    if (!descriptions.length) return { text: "", types: [], approxTokens: 0 };
+    const typeLines = descriptions.map((d) => {
+      const bridge = d.bridge ? " (bridge, materialiseTo: " + d.bridge.materialiseTo.join(", ") + ")" : "";
+      return "- " + d.type + ": " + d.description + bridge;
+    });
+    const relationshipLines = descriptions.flatMap((d) =>
+      [...d.relationships]
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .map((r) => "- " + d.type + "." + r.name + " -> " + r.targetType + " (" + r.cardinality + ")"),
+    );
+    const text = [
+      "Types:",
+      ...typeLines,
+      "",
+      "Relationships (type.relationship -> target type):",
+      ...relationshipLines,
+    ].join("\n");
     return { text, types: descriptions.map((d) => d.type), approxTokens: Math.ceil(text.length / 4) };
   }
 

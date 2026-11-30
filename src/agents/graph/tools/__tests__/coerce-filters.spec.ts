@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { coerceFilters, coerceSort, FILTER_OPERATORS } from "../traverse.tool";
+import {
+  coerceFilters,
+  coerceSort,
+  FILTER_OPERATORS,
+  FILTERS_ARGUMENT_DESCRIPTION,
+  SORT_ARGUMENT_DESCRIPTION,
+  traverseInputSchema,
+} from "../traverse.tool";
+import { searchEntitiesInputSchema } from "../search-entities.tool";
 
 describe("coerceFilters", () => {
   it("returns no filters for a missing value", () => {
@@ -43,10 +51,46 @@ describe("coerceFilters", () => {
     });
   });
 
-  it("rejects a map form object value instead of stringifying it", () => {
-    const out = coerceFilters({ year: { gte: 2023 } });
-    expect("error" in out).toBe(true);
-    expect((out as { error: string }).error).toContain("{ field, op, value }");
+  it("reads a map form object of operators as one filter per operator", () => {
+    expect(coerceFilters({ year: { gte: 2023, lte: 2024 } })).toEqual({
+      filters: [
+        { field: "year", op: "gte", value: 2023 },
+        { field: "year", op: "lte", value: 2024 },
+      ],
+    });
+    expect(coerceFilters({ isFound: { eq: false } })).toEqual({
+      filters: [{ field: "isFound", op: "eq", value: false }],
+    });
+    expect(coerceFilters([{ status: { in: ["open", "active"] }, name: "x" }])).toEqual({
+      filters: [
+        { field: "status", op: "in", value: ["open", "active"] },
+        { field: "name", op: "eq", value: "x" },
+      ],
+    });
+  });
+
+  it("reads a valueless operator in an operator object", () => {
+    expect(coerceFilters({ deletedAt: { isNull: true } })).toEqual({
+      filters: [{ field: "deletedAt", op: "isNull", value: undefined }],
+    });
+    expect(coerceFilters({ deletedAt: { isNotNull: null } })).toEqual({
+      filters: [{ field: "deletedAt", op: "isNotNull", value: undefined }],
+    });
+  });
+
+  it("rejects an operator object it cannot read in full, instead of dropping part of it", () => {
+    for (const raw of [
+      { year: { gte: 2023, between: 2024 } },
+      { year: { from: 2023 } },
+      { year: {} },
+      { year: { gte: { value: 2023 } } },
+      { deletedAt: { isNull: false } },
+      { year: { eq: null } },
+    ]) {
+      const out = coerceFilters(raw);
+      expect("error" in out).toBe(true);
+      expect((out as { error: string }).error).toContain("{ field, op, value }");
+    }
   });
 
   it("rejects an unknown operator with the allowed list", () => {
@@ -143,6 +187,24 @@ describe("coerceSort", () => {
       "   ",
     ]) {
       expect(errorOf(coerceSort(raw))).toContain("{ field, direction }");
+    }
+  });
+});
+
+describe("filters and sort argument descriptions", () => {
+  it("describe the filters and sort arguments of traverse and search_entities", () => {
+    for (const schema of [traverseInputSchema, searchEntitiesInputSchema]) {
+      expect(schema.shape.filters.description).toBe(FILTERS_ARGUMENT_DESCRIPTION);
+      expect(schema.shape.sort.description).toBe(SORT_ARGUMENT_DESCRIPTION);
+    }
+  });
+
+  it("name every filter operator rule without a curly brace or a backtick", () => {
+    for (const text of [FILTERS_ARGUMENT_DESCRIPTION, SORT_ARGUMENT_DESCRIPTION]) {
+      expect(text).not.toMatch(/[{}\x60]/);
+    }
+    for (const word of ["field", "op", "value", "isNull", "isNotNull", "like"]) {
+      expect(FILTERS_ARGUMENT_DESCRIPTION).toContain(word);
     }
   });
 });

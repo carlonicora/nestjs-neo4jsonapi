@@ -288,6 +288,38 @@ describe("OperatorToolRegistry", () => {
     }
   });
 
+  it("hands the pre-described types of the turn to the graph tools, and none when the turn has none", () => {
+    const seen: any[] = [];
+    const spyTool = (name: string) =>
+      ({
+        build: (toolCtx: any, _recorder: ToolCallRecord[]) => {
+          seen.push(toolCtx);
+          return new DynamicStructuredTool({ name, description: name, schema: z.object({}), func: async () => "{}" });
+        },
+      }) as any;
+    const contextualiser = { run: vi.fn().mockResolvedValue({ notebook: [] }) } as any;
+    const drift = { search: vi.fn().mockResolvedValue({ answer: "" }) } as any;
+    const registry = new OperatorToolRegistry(
+      spyTool("resolve_entity"),
+      spyTool("describe_entity"),
+      spyTool("search_entities"),
+      spyTool("read_entity"),
+      spyTool("traverse"),
+      new SearchDocumentsTool(factory, contextualiser, scopeGuard),
+      new SearchCommunitiesTool(factory, drift),
+      new OperatorTestActionTool(factory),
+    );
+
+    const preDescribedTypes = new Set(["things"]);
+    registry.build({ ...ctx, preDescribedTypes }, []);
+    expect(seen).toHaveLength(5);
+    for (const toolCtx of seen) expect(toolCtx.preDescribedTypes).toBe(preDescribedTypes);
+
+    seen.length = 0;
+    registry.build(ctx, []);
+    for (const toolCtx of seen) expect("preDescribedTypes" in toolCtx).toBe(false);
+  });
+
   it("builds OPERATOR_TOOLS contributions per turn with the ctx and recorder, appended after the built-ins", () => {
     const contributedDefinition: OperatorToolDefinition = {
       tool: new DynamicStructuredTool({

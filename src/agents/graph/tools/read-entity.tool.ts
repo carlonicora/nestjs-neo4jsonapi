@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
-import { ToolFactory, ToolCallRecord, UserContext } from "./tool.factory";
+import { describeGate, ToolFactory, ToolCallRecord, UserContext, withFirstUseSchema } from "./tool.factory";
 import { renderEntitySchema } from "./describe-entity.tool";
 import { generatedFieldsIn, ToolFieldFormatterService } from "../services/field-formatting";
 import { materialiseBridge } from "../services/materialise-bridge";
@@ -56,6 +56,8 @@ export class ReadEntityTool {
     readIds?: Set<string>,
   ): Promise<unknown> {
     const localMaterialised: Array<{ relName: string; count: number }> = [];
+    // Set when this call is the first on an undescribed type and the caller opted into describe-on-first-use.
+    let firstUseSchema: string | undefined;
     // Linked records the include returned, across all relationships — feeds
     // ToolCallRecord.walkedEdge for the graph node's traversal detector.
     let linkedRecords = 0;
@@ -64,10 +66,9 @@ export class ReadEntityTool {
       async () => {
         const entity = this.factory.resolveEntity(input.type, ctx);
         if ("error" in entity) return entity;
-        const described =
-          ctx.preDescribedTypes?.has(entity.type) ||
-          recorder.some((c) => c.tool === "describe_entity" && (c.input as { type?: string }).type === input.type);
-        if (!described) {
+        const gate = describeGate(ctx, recorder, entity.type);
+        if (gate === "first-use") firstUseSchema = renderEntitySchema(entity, this.factory.resolveService(entity.type));
+        if (gate === "refuse") {
           return {
             error: `You must call describe_entity({ type: "${input.type}" }) before reading a ${input.type} record. The schema is included below — either call describe_entity({ type: "${input.type}" }) to record the contract and retry this read, or proceed using the listed fields and relationships. Never stop on this error.`,
             schema: renderEntitySchema(entity, this.factory.resolveService(entity.type)),
@@ -251,7 +252,7 @@ export class ReadEntityTool {
     if (linkedRecords > 0 && recorder.length) {
       recorder[recorder.length - 1].walkedEdge = true;
     }
-    return result;
+    return withFirstUseSchema(result, firstUseSchema);
   }
 
   /**
