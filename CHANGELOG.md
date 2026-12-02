@@ -1,3 +1,9 @@
+## [8.41.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.3...v8.41.0) (2026-12-02)
+
+### 🚀 Features
+
+* **billing:** the billing email sender sends each email once: a job that already sent does nothing when redelivered, and a stalled job is not run again (lockDuration 10 minutes, maxStalledCount 0); it throws for a job name outside BILLING_EMAIL_JOB_NAMES (billing-notification, referral-invite, referral-reward), and an app adds its own names with billing.emailSender.jobNames; the Stripe webhook and referral producers use those constants ([9fb26a2](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/9fb26a22ec7cb9d7ec2b149dbca0586f3ccd202f))
+
 ## [8.40.3](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.2...v8.40.3) (2026-12-02)
 
 ### ♻️ Chores
