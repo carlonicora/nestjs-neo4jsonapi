@@ -277,6 +277,8 @@ export class BlockNoteService {
       case "heading":
         return this.processHeading(node, preserveMentions);
       case "bulletListItem":
+      // A toggle list item is a collapsible bullet; text has no collapsed state.
+      case "toggleListItem":
         return this.processBulletListItem(node, indentLevel, preserveMentions);
       case "numberedListItem":
         return this.processNumberedListItem(node, indentLevel, preserveMentions);
@@ -288,6 +290,8 @@ export class BlockNoteService {
         return `![${node.props?.caption ?? ""}](${node.props?.url ?? ""})\n\n`;
       case "quote":
         return `> ${this.processContent(node.content, preserveMentions)}\n\n`;
+      case "table":
+        return this.processTable(node, preserveMentions);
       default:
         return "";
     }
@@ -348,6 +352,41 @@ export class BlockNoteService {
     }
 
     return markdown;
+  }
+
+  /**
+   * A GitHub-flavoured markdown table: the first row is the header, followed by the
+   * separator row and the remaining rows. A pipe inside a cell is escaped and a line
+   * break becomes a space, so a cell can never break the table's row structure.
+   */
+  protected processTable(node: any, preserveMentions = false): string {
+    const rows = this.tableRows(node).map((cells) =>
+      cells.map((cell) => this.processContent(cell, preserveMentions).replace(/\|/g, "\\|").replace(/\r?\n/g, " ")),
+    );
+    if (rows.length === 0) return "";
+
+    const line = (cells: string[]) => `| ${cells.join(" | ")} |\n`;
+    const [header, ...body] = rows;
+    let markdown = line(header);
+    markdown += line(header.map(() => "---"));
+    body.forEach((cells) => {
+      markdown += line(cells);
+    });
+
+    return `${markdown}\n`;
+  }
+
+  /**
+   * The inline content of every cell of a BlockNote table, row by row. Older BlockNote
+   * versions store a cell as an inline-content array, newer ones as
+   * { type: "tableCell", content: [...] }.
+   */
+  protected tableRows(node: any): any[][] {
+    const rows = node?.content?.rows;
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row: any) =>
+      (Array.isArray(row?.cells) ? row.cells : []).map((cell: any) => (Array.isArray(cell) ? cell : cell?.content)),
+    );
   }
 
   protected processCodeBlock(node: any, preserveMentions = false): string {
@@ -547,6 +586,8 @@ export class BlockNoteService {
       case "heading":
         return this.processHeadingAsPlainText(node);
       case "bulletListItem":
+      // A toggle list item is a collapsible bullet; text has no collapsed state.
+      case "toggleListItem":
         return this.processBulletListItemAsPlainText(node, indentLevel);
       case "numberedListItem":
         return this.processNumberedListItemAsPlainText(node, indentLevel);
@@ -558,6 +599,8 @@ export class BlockNoteService {
         return `${this.processContentAsPlainText(node.content)}\n\n`;
       case "image":
         return `${node.props?.caption ?? ""}\n\n`;
+      case "table":
+        return this.processTableAsPlainText(node);
       default:
         return "";
     }
@@ -616,6 +659,16 @@ export class BlockNoteService {
     return text;
   }
 
+  /**
+   * One line per table row, cells joined with " | ".
+   */
+  protected processTableAsPlainText(node: any): string {
+    const rows = this.tableRows(node);
+    if (rows.length === 0) return "";
+    const text = rows.map((cells) => cells.map((cell) => this.processContentAsPlainText(cell)).join(" | ")).join("\n");
+    return `${text}\n\n`;
+  }
+
   protected processCodeBlockAsPlainText(node: any): string {
     const content = this.processContentAsPlainText(node.content);
     return `${content}\n\n`;
@@ -623,6 +676,8 @@ export class BlockNoteService {
 
   protected processContentAsPlainText(contentArray: any[]): string {
     if (!contentArray) return "";
+    // BlockNote's input shorthand allows a block's content to be a bare string.
+    if (typeof contentArray === "string") return contentArray;
     return contentArray
       .map((contentNode) => {
         if (contentNode.type === "text") {
