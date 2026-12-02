@@ -1,3 +1,9 @@
+## [8.40.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.0...v8.40.1) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* **llm:** a decision question type that a switch does not handle now fails to compile (unhandledQuestionType); DecisionLLMService checks the provider with isDecisionProvider instead of casting it, and an attempt on an unsupported provider ends the call; the admin connection form takes its default decision URLs from DECISION_DEFAULT_URLS ([a4e615d](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/a4e615d8a08b34ca2bc7c4ecedead50595c54136))
+
 ## [8.40.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.39.0...v8.40.0) (2026-12-02)
 
 ### 🚀 Features
