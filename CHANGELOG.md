@@ -1,3 +1,9 @@
+## [8.40.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.1...v8.40.2) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* **blocknote:** BlockNoteService no longer drops tables and toggle list items when it converts a document to markdown or plain text; a table becomes a markdown table (first row as header, pipes in a cell escaped, line breaks turned into spaces) or one line per row in plain text, a toggle list item becomes a bullet, and a block whose content is a bare string keeps its text in plain text ([d766833](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/d76683335d6159a05f9ef60628d1370bc86abcf2))
+
 ## [8.40.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.0...v8.40.1) (2026-12-02)
 
 ### 🐛 Bug Fixes
