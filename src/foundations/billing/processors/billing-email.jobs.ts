@@ -24,6 +24,36 @@ export type LibraryBillingJobType =
   | "card-expiring"
   | "credit-warning";
 
+/**
+ * Job names (BullMQ `job.name`) on `QueueId.EMAIL` that the billing email sender
+ * accepts. The template is chosen by `data.jobType`; the job name only says which
+ * producer added the job. A job an app adds for one of its `extraJobs` types uses
+ * `billingNotification`, or a name the app lists in `billing.emailSender.jobNames`
+ * (the sender accepts these names plus that list, and throws for any other).
+ */
+export const BILLING_EMAIL_JOB_NAMES = {
+  /** Stripe webhook notifications, and any app-added billing email. */
+  billingNotification: "billing-notification",
+  /** `ReferralService` invite email. */
+  referralInvite: "referral-invite",
+  /** `ReferralService` reward email. */
+  referralReward: "referral-reward",
+} as const;
+
+export type BillingEmailJobName = (typeof BILLING_EMAIL_JOB_NAMES)[keyof typeof BILLING_EMAIL_JOB_NAMES];
+
+const BILLING_EMAIL_JOB_NAME_SET: ReadonlySet<string> = new Set(Object.values(BILLING_EMAIL_JOB_NAMES));
+
+/** True when `name` is one of `BILLING_EMAIL_JOB_NAMES`. */
+export function isBillingEmailJobName(name: string): name is BillingEmailJobName {
+  return BILLING_EMAIL_JOB_NAME_SET.has(name);
+}
+
+/** `BILLING_EMAIL_JOB_NAMES` plus the job names an app declares in `billing.emailSender.jobNames`. */
+export function billingEmailJobNameSet(appJobNames: readonly string[] = []): ReadonlySet<string> {
+  return new Set([...BILLING_EMAIL_JOB_NAME_SET, ...appJobNames]);
+}
+
 export interface BillingEmailJobData {
   jobType: string;
   payload: Record<string, unknown> & { to: string; locale?: string };

@@ -3,9 +3,10 @@ import type { Mocked } from "vitest";
 import { ConfigService } from "@nestjs/config";
 import { Job } from "bullmq";
 import { EmailService } from "../../../core/email/services/email.service";
+import { JobRunService } from "../../../core/redis/services/job-run.service";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { BillingModuleConfig, resolveBillingConfig } from "../interfaces/billing.config.interface";
-import { BillingEmailJobData } from "../processors/billing-email.jobs";
+import { BILLING_EMAIL_JOB_NAMES, BillingEmailJobData } from "../processors/billing-email.jobs";
 import { BillingEmailProcessor } from "../processors/billing-email.processor";
 
 // A fixed instant and the en / it strings formatEmailDate renders for it.
@@ -26,13 +27,48 @@ function setup(params: { config?: BillingModuleConfig; appUrl?: string } = {}) {
   const configService = {
     get: vi.fn((key: string) => (key === "app" ? { url: params.appUrl ?? APP_URL } : undefined)),
   } as unknown as ConfigService;
+  const done = new Set<string>();
+  const jobRun = {
+    isCompleted: vi.fn(async (job: { id?: string }) => done.has(String(job.id))),
+    markCompleted: vi.fn(async (job: { id?: string }) => void done.add(String(job.id))),
+  } as unknown as Mocked<JobRunService>;
 
-  const processor = new BillingEmailProcessor(emailService, logger, configService, resolveBillingConfig(params.config));
-  return { processor, emailService, logger };
+  const processor = new BillingEmailProcessor(
+    emailService,
+    logger,
+    configService,
+    jobRun,
+    resolveBillingConfig(params.config),
+  );
+  return { processor, emailService, logger, jobRun };
 }
 
-function job(jobType: string, payload: Record<string, unknown>): Job<BillingEmailJobData> {
-  return { id: "job_123", data: { jobType, payload }, failedReason: undefined } as unknown as Job<BillingEmailJobData>;
+// Each helper job is a distinct delivery, so the finished marker of one never skips the next.
+let jobSeq = 0;
+function job(
+  jobType: string,
+  payload: Record<string, unknown>,
+  name: string = BILLING_EMAIL_JOB_NAMES.billingNotification,
+): Job<BillingEmailJobData> {
+  jobSeq += 1;
+  return {
+    id: `job_${jobSeq}`,
+    name,
+    queueName: "email",
+    timestamp: 1,
+    data: { jobType, payload },
+    failedReason: undefined,
+  } as unknown as Job<BillingEmailJobData>;
+}
+
+function fixedJob(jobType: string, payload: Record<string, unknown>): Job<BillingEmailJobData> {
+  return {
+    id: "e1",
+    name: BILLING_EMAIL_JOB_NAMES.billingNotification,
+    queueName: "email",
+    timestamp: 1,
+    data: { jobType, payload },
+  } as unknown as Job<BillingEmailJobData>;
 }
 
 describe("BillingEmailProcessor", () => {
@@ -475,5 +511,98 @@ describe("BillingEmailProcessor", () => {
       expect.objectContaining({ resubscribeUrl: "https://app.example.com/settings/billing" }),
       "en",
     );
+  });
+
+  it("sends once when the same job is processed twice", async () => {
+    const { processor, emailService } = setup();
+    const repeated = fixedJob("referral-reward", { to: "a@b.c", userName: "Ada", tokensAwarded: 1 });
+
+    await processor.process(repeated);
+    await processor.process(repeated);
+
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("an unknown job type marks the job finished", async () => {
+    const { processor, logger, jobRun } = setup();
+    const unknown = fixedJob("no-such-job", { to: "a@b.c" });
+
+    await processor.process(unknown);
+    await processor.process(unknown);
+
+    expect(jobRun.markCompleted).toHaveBeenCalledTimes(1);
+    // The second delivery returns at the marker check, before the job type lookup.
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a send that throws does not mark the job finished", async () => {
+    const { processor, emailService, jobRun } = setup();
+    emailService.sendEmail.mockRejectedValueOnce(new Error("smtp down"));
+
+    await expect(
+      processor.process(fixedJob("referral-reward", { to: "a@b.c", userName: "Ada", tokensAwarded: 1 })),
+    ).rejects.toThrow("smtp down");
+
+    expect(jobRun.markCompleted).not.toHaveBeenCalled();
+  });
+
+  it("accepts the referral job names", async () => {
+    const { processor, emailService } = setup();
+
+    await processor.process(
+      job("referral-invite", { to: "friend@example.com", referralCode: "ABC" }, BILLING_EMAIL_JOB_NAMES.referralInvite),
+    );
+    await processor.process(
+      job("referral-reward", { to: "gm@example.com", tokensAwarded: 1 }, BILLING_EMAIL_JOB_NAMES.referralReward),
+    );
+
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("an unknown job name throws", async () => {
+    const { processor, emailService, jobRun } = setup();
+
+    await expect(
+      processor.process(job("referral-reward", { to: "a@b.c", tokensAwarded: 1 }, "no-such-name")),
+    ).rejects.toThrow("Unknown email job name: no-such-name");
+
+    expect(jobRun.isCompleted).not.toHaveBeenCalled();
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+    expect(jobRun.markCompleted).not.toHaveBeenCalled();
+  });
+
+  it("an app-declared job name is accepted", async () => {
+    const toTemplateData = vi.fn(() => ({}));
+    const { processor, emailService } = setup({
+      config: {
+        emailSender: {
+          enabled: true,
+          extraJobs: { "cull-completed": { template: "cullCompleted", toTemplateData } },
+          jobNames: ["app-email"],
+        },
+      },
+    });
+
+    await processor.process(job("cull-completed", { to: "gm@example.com" }, "app-email"));
+
+    expect(emailService.sendEmail).toHaveBeenCalledWith("cullCompleted", { to: "gm@example.com" }, "en");
+  });
+
+  it("an undeclared job name still throws when the app declares others", async () => {
+    const { processor, emailService } = setup({ config: { emailSender: { enabled: true, jobNames: ["app-email"] } } });
+
+    await expect(
+      processor.process(job("referral-reward", { to: "a@b.c", tokensAwarded: 1 }, "other-email")),
+    ).rejects.toThrow("Unknown email job name: other-email");
+
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("worker options", () => {
+    expect(Reflect.getMetadata("bullmq:worker_metadata", BillingEmailProcessor)).toEqual({
+      concurrency: 5,
+      lockDuration: 600_000,
+      maxStalledCount: 0,
+    });
   });
 });

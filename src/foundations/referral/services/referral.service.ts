@@ -16,6 +16,7 @@ import { ReferralCodeDescriptor } from "../entities/referral-code";
 import { REFERRAL_SOURCE } from "../entities/referral-source";
 import { ReferralStatsDescriptor } from "../entities/referral-stats";
 import { REFERRAL_CONFIG, ReferralModuleConfig } from "../interfaces/referral.config.interface";
+import { BILLING_EMAIL_JOB_NAMES } from "../../billing/processors/billing-email.jobs";
 import { ReferralCompletionHandler } from "../../stripe-webhook/interfaces/referral-completion-handler.interface";
 import { JsonApiSingleDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 
@@ -223,7 +224,7 @@ export class ReferralService implements ReferralCompletionHandler {
     await redis.setex(inviteKey, this.config.inviteCooldownSeconds, "1");
     await this.referralRepository.createInvite({ id: randomUUID(), companyId, userId });
 
-    await this.emailQueue.add("referral-invite", {
+    await this.emailQueue.add(BILLING_EMAIL_JOB_NAMES.referralInvite, {
       jobType: "referral-invite",
       payload: {
         to: params.email,
@@ -283,7 +284,7 @@ export class ReferralService implements ReferralCompletionHandler {
 
         for (const admin of referrerAdmins) {
           if (admin.email) {
-            await this.emailQueue.add("referral-reward", {
+            await this.emailQueue.add(BILLING_EMAIL_JOB_NAMES.referralReward, {
               jobType: "referral-reward",
               payload: {
                 to: admin.email,

@@ -40,7 +40,19 @@ export interface BillingModuleConfig {
    * OFF by default: apps that consume the email queue with their own processor
    * keep doing so. `extraJobs` adds or overrides job types for the app.
    */
-  emailSender?: { enabled?: boolean; extraJobs?: Record<string, BillingEmailJobDefinition> };
+  emailSender?: {
+    enabled?: boolean;
+    /** Job types (`data.jobType`) the app adds or overrides, keyed by type. */
+    extraJobs?: Record<string, BillingEmailJobDefinition>;
+    /**
+     * BullMQ job names (`job.name`) the sender accepts besides
+     * `BILLING_EMAIL_JOB_NAMES`. The sender throws for any other job name, so an
+     * app that adds its `extraJobs` jobs to `QueueId.EMAIL` under its own job
+     * name lists that name here. An app that adds them under
+     * `BILLING_EMAIL_JOB_NAMES.billingNotification` needs nothing. Default: none.
+     */
+    jobNames?: string[];
+  };
   /** Per-email switches. Default: every email on. */
   emails?: Partial<Record<BillingEmailKey, boolean>>;
   /** Keep full access while Stripe retries a failed renewal, for GMs who have paid before. Default on. */
@@ -59,7 +71,11 @@ export interface BillingModuleConfig {
 }
 
 export type ResolvedBillingConfig = {
-  emailSender: { enabled: boolean; extraJobs: Record<string, BillingEmailJobDefinition> };
+  /**
+   * `jobNames` is optional here only so a config written by hand before it
+   * existed still type-checks; `resolveBillingConfig` always sets it.
+   */
+  emailSender: { enabled: boolean; extraJobs: Record<string, BillingEmailJobDefinition>; jobNames?: string[] };
   emails: Record<BillingEmailKey, boolean>;
   failedCardGrace: boolean;
   deletion: { afterSubscriptionEndedDays: number };
@@ -68,7 +84,7 @@ export type ResolvedBillingConfig = {
 };
 
 export const DEFAULT_BILLING_CONFIG: ResolvedBillingConfig = {
-  emailSender: { enabled: false, extraJobs: {} },
+  emailSender: { enabled: false, extraJobs: {}, jobNames: [] },
   emails: { paymentFailed: true, cardExpiring: true, subscriptionEnded: true },
   failedCardGrace: true,
   deletion: { afterSubscriptionEndedDays: 30 },
@@ -94,6 +110,7 @@ export function resolveBillingConfig(config?: BillingModuleConfig): ResolvedBill
     emailSender: {
       enabled: config?.emailSender?.enabled ?? DEFAULT_BILLING_CONFIG.emailSender.enabled,
       extraJobs: { ...DEFAULT_BILLING_CONFIG.emailSender.extraJobs, ...(config?.emailSender?.extraJobs ?? {}) },
+      jobNames: [...(config?.emailSender?.jobNames ?? [])],
     },
     emails: { ...DEFAULT_BILLING_CONFIG.emails, ...stripUndefined(config?.emails) },
     failedCardGrace: config?.failedCardGrace ?? DEFAULT_BILLING_CONFIG.failedCardGrace,

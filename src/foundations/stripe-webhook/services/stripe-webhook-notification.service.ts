@@ -16,6 +16,7 @@ import {
   ResolvedBillingConfig,
 } from "../../billing/interfaces/billing.config.interface";
 import type { CreditWarningOffer } from "../../billing/interfaces/credit-warning.interface";
+import { BILLING_EMAIL_JOB_NAMES } from "../../billing/processors/billing-email.jobs";
 
 export interface StripeWebhookPaymentFailureNotificationParams {
   stripeCustomerId: string;
@@ -130,7 +131,7 @@ export class StripeWebhookNotificationService {
 
       // Queue email notification (non-blocking)
       await this.emailQueue.add(
-        "billing-notification",
+        BILLING_EMAIL_JOB_NAMES.billingNotification,
         {
           jobType: "payment-failure" as const,
           payload: {
@@ -184,7 +185,7 @@ export class StripeWebhookNotificationService {
       }
 
       await this.emailQueue.add(
-        "billing-notification",
+        BILLING_EMAIL_JOB_NAMES.billingNotification,
         {
           jobType: "subscription-status-change" as const,
           payload: {
@@ -239,7 +240,7 @@ export class StripeWebhookNotificationService {
         // Queue email for each company admin
         for (const admin of companyAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "payment-success-customer" as const,
               payload: {
@@ -312,7 +313,7 @@ export class StripeWebhookNotificationService {
         // Queue email for each platform admin
         for (const admin of platformAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "payment-success-admin" as const,
               payload: {
@@ -362,7 +363,7 @@ export class StripeWebhookNotificationService {
 
         for (const admin of companyAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "trial-ending-reminder" as const,
               payload: {
@@ -419,7 +420,7 @@ export class StripeWebhookNotificationService {
 
         for (const admin of companyAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "trial-ended" as const,
               payload: {
@@ -485,7 +486,7 @@ export class StripeWebhookNotificationService {
         // Queue email for each admin
         for (const admin of admins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "deletion-warning" as const,
               payload: {
@@ -541,7 +542,7 @@ export class StripeWebhookNotificationService {
 
         for (const admin of admins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "subscription-cancelled" as const,
               payload: {
@@ -589,7 +590,7 @@ export class StripeWebhookNotificationService {
 
         for (const admin of companyAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "card-expiring" as const,
               payload: {
@@ -644,7 +645,7 @@ export class StripeWebhookNotificationService {
 
         for (const admin of companyAdmins) {
           await this.emailQueue.add(
-            "billing-notification",
+            BILLING_EMAIL_JOB_NAMES.billingNotification,
             {
               jobType: "credit-warning" as const,
               payload: {

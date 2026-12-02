@@ -36,7 +36,7 @@ describe("resolveBillingConfig", () => {
   it("keeps the sender off and grace on by default", () => {
     const config = resolveBillingConfig({});
 
-    expect(config.emailSender).toEqual({ enabled: false, extraJobs: {} });
+    expect(config.emailSender).toEqual({ enabled: false, extraJobs: {}, jobNames: [] });
     expect(config.failedCardGrace).toBe(true);
   });
 
