@@ -1,4 +1,8 @@
-import type { DecisionParseOutcome, DecisionRequest } from "../../interfaces/decision.interface";
+import {
+  type DecisionParseOutcome,
+  type DecisionRequest,
+  unhandledQuestionType,
+} from "../../interfaces/decision.interface";
 import { NormalisedAnswer, isRecord, readDecisionUsage, toDecisionAnswers } from "./answer-parser";
 import { foldYesNoMeanings } from "./openai.translator";
 
@@ -35,6 +39,8 @@ export function buildOpenRouterDecisionBody(
       case "score":
         questions[name] = { type: "score", instructions: question.instructions, criteria: [...question.levels] };
         break;
+      default:
+        unhandledQuestionType(question);
     }
   }
 

@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { AiConnectionType } from "../../../core/llm/interfaces/ai-candidate.interface";
+import { DECISION_DEFAULT_URLS } from "../../../core/llm/interfaces/decision.interface";
 import { validateAiUrl } from "../../../core/llm/services/model.service";
 
 /**
@@ -326,7 +327,7 @@ const DECISION_PROVIDER_ROWS: AiProviderDescriptor[] = [
     fields: [
       { field: "model", kind: "text", required: true },
       { field: "apiKey", kind: "secret", required: true },
-      { field: "url", kind: "text", default: "https://api.openai.com/v1" },
+      { field: "url", kind: "text", default: DECISION_DEFAULT_URLS.openai },
       { field: "inputCostPer1MTokens", kind: "number" },
       { field: "cachedInputCostPer1MTokens", kind: "number" },
     ],
@@ -336,7 +337,7 @@ const DECISION_PROVIDER_ROWS: AiProviderDescriptor[] = [
     fields: [
       { field: "model", kind: "text", required: true },
       { field: "apiKey", kind: "secret", required: true },
-      { field: "url", kind: "text", default: "https://openrouter.ai/api/alpha" },
+      { field: "url", kind: "text", default: DECISION_DEFAULT_URLS.openrouter },
       { field: "region", kind: "text" },
       { field: "allowFallbacks", kind: "boolean", default: true },
       { field: "inputCostPer1MTokens", kind: "number" },

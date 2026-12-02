@@ -35,6 +35,19 @@ export interface DecisionResult {
 
 export type DecisionProvider = "openai" | "openrouter";
 export const DECISION_PROVIDERS: readonly DecisionProvider[] = ["openai", "openrouter"];
+
+/** True when `provider` is one the decision service speaks. */
+export function isDecisionProvider(provider: string | undefined): provider is DecisionProvider {
+  return (DECISION_PROVIDERS as readonly (string | undefined)[]).includes(provider);
+}
+
+/**
+ * Exhaustiveness check for a switch over a question type: a new
+ * DecisionQuestion type that a switch does not handle fails to compile.
+ */
+export function unhandledQuestionType(question: never): never {
+  throw new Error(`Decision question: unhandled type "${String((question as { type?: unknown })?.type)}"`);
+}
 export const DECISION_DEFAULT_URLS: Record<DecisionProvider, string> = {
   openai: "https://api.openai.com/v1",
   openrouter: "https://openrouter.ai/api/alpha",

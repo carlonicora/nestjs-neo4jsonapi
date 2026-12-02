@@ -10,14 +10,14 @@ import { AiConnectionType, ResolvedAiCandidate } from "../interfaces/ai-candidat
 import { MOCK_SERVED_BY } from "../interfaces/ai-served-by.interface";
 import {
   DECISION_DEFAULT_URLS,
-  DECISION_PROVIDERS,
   DecisionAnswer,
   DecisionParseOutcome,
-  DecisionProvider,
   DecisionQuestion,
   DecisionRequest,
   DecisionResult,
   DecisionWireUsage,
+  isDecisionProvider,
+  unhandledQuestionType,
 } from "../interfaces/decision.interface";
 import { buildOpenAiDecisionBody, parseOpenAiDecisionResponse } from "./decision/openai.translator";
 import {
@@ -171,7 +171,14 @@ export class DecisionLLMService {
     label: string,
     signal: AbortSignal,
   ): Promise<AiAttemptOutcome<AttemptSuccess>> {
-    const provider = link.provider as DecisionProvider;
+    const provider = link.provider;
+    // isUsable admits only decision providers; this narrows the type and guards a direct call.
+    if (!isDecisionProvider(provider)) {
+      return {
+        kind: "fatal",
+        error: new Error(`Decision connection ${link.connectionId} has unsupported provider "${link.provider}"`),
+      };
+    }
     const body =
       provider === "openrouter"
         ? buildOpenRouterDecisionBody(
@@ -253,7 +260,7 @@ export class DecisionLLMService {
    */
   private isUsable(candidate: ResolvedAiCandidate, label: string): boolean {
     if (!candidate.provider || !candidate.model || !candidate.apiKey) return false;
-    if (!(DECISION_PROVIDERS as readonly string[]).includes(candidate.provider)) {
+    if (!isDecisionProvider(candidate.provider)) {
       this.logger.error(
         `Decision connection${label} ${candidate.connectionId} has unsupported provider "${candidate.provider}" — skipped`,
       );
@@ -289,8 +296,9 @@ export class DecisionLLMService {
       );
       return;
     }
-    const hasCost = this.isReportedCost(usage.cost);
-    if (usage.input + usage.cached <= 0 && !(hasCost && (usage.cost as number) > 0)) return;
+    const cost = this.isReportedCost(usage.cost) ? usage.cost : undefined;
+    const hasCost = cost !== undefined;
+    if (usage.input + usage.cached <= 0 && !(hasCost && cost > 0)) return;
 
     try {
       // Built as a variable rather than inline so `rates` reaches the package
@@ -305,7 +313,7 @@ export class DecisionLLMService {
         provider: link.provider,
         applyMinimum: false,
         ...(hasCost
-          ? { costOverride: usage.cost as number }
+          ? { costOverride: cost }
           : {
               rates: {
                 inputCostPer1MTokens: link.inputCostPer1MTokens ?? 0,
@@ -341,6 +349,8 @@ export class DecisionLLMService {
           answers[key] = { type: "score", score: level, level, probabilities };
           break;
         }
+        default:
+          unhandledQuestionType(question);
       }
     }
     return answers;

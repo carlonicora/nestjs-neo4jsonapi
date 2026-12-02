@@ -1,5 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConfigService } from "@nestjs/config";
+import { beforeEach, describe, expect, it, type Mocked, vi } from "vitest";
+import type { BaseConfigInterface, ConfigAiInterface } from "../../../../config/interfaces";
 import { AiConnectionService } from "../ai-connection.service";
 
 const repository = {
@@ -134,25 +136,27 @@ describe("AiConnectionService.reorder", () => {
 
 describe("AiConnectionService.findAllWithMeta", () => {
   it("reports the ai.decision block as the decision env defaults, never ai.ai", async () => {
-    const decisionConfig = {
-      get: vi.fn().mockReturnValue({
-        ai: { provider: "openrouter", model: "chat-model", url: "https://openrouter.ai/api/v1" },
-        decision: { provider: "openai", model: "decision-model", url: "https://api.openai.com/v1", apiKey: "secret" },
-      }),
-    } as any;
+    const aiConfig = {
+      ai: { provider: "openrouter", model: "chat-model", url: "https://openrouter.ai/api/v1" },
+      decision: { provider: "openai", model: "decision-model", url: "https://api.openai.com/v1", apiKey: "secret" },
+    } as unknown as ConfigAiInterface;
+    const decisionConfig: Mocked<Pick<ConfigService<BaseConfigInterface>, "get">> = {
+      get: vi.fn().mockReturnValue(aiConfig),
+    };
     const service = new AiConnectionService(
       jsonApiService,
       repository,
       clsService,
       encryption,
       eventEmitter,
-      decisionConfig,
+      decisionConfig as unknown as ConfigService<BaseConfigInterface>,
     );
-    (service as any).find = vi.fn().mockResolvedValue({ data: [] });
+    vi.spyOn(service, "find").mockResolvedValue({ data: [] });
 
-    const response: any = await service.findAllWithMeta({ query: {} });
+    const response = await service.findAllWithMeta({ query: {} });
 
-    expect(response.meta.envDefaults.decision).toEqual({
+    expect(decisionConfig.get).toHaveBeenCalledWith("ai");
+    expect((response.meta?.envDefaults as Record<string, unknown>).decision).toEqual({
       provider: "openai",
       model: "decision-model",
       url: "https://api.openai.com/v1",

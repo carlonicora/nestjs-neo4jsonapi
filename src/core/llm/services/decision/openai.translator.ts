@@ -1,4 +1,8 @@
-import type { DecisionParseOutcome, DecisionRequest } from "../../interfaces/decision.interface";
+import {
+  type DecisionParseOutcome,
+  type DecisionRequest,
+  unhandledQuestionType,
+} from "../../interfaces/decision.interface";
 import { NormalisedAnswer, isRecord, readDecisionUsage, toDecisionAnswers } from "./answer-parser";
 
 /** Appends the given yes/no meanings to the instructions, one line each, only the ones given. */
@@ -45,6 +49,8 @@ export function buildOpenAiDecisionBody(request: DecisionRequest, model: string)
           instructions: question.instructions,
           levels: question.levels.map((label) => ({ label })),
         };
+      default:
+        return unhandledQuestionType(question);
     }
   });
 
