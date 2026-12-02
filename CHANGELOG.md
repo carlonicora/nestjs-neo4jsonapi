@@ -1,3 +1,9 @@
+## [8.40.3](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.2...v8.40.3) (2026-12-02)
+
+### ♻️ Chores
+
+* **deps:** @types/node is now ^24.19.4, so the types match the Node 24 runtime instead of offering Node 26 APIs ([603df0b](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/603df0bc87b259c07c6c9c597dd84c01e833fdf5))
+
 ## [8.40.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.1...v8.40.2) (2026-12-02)
 
 ### 🐛 Bug Fixes
