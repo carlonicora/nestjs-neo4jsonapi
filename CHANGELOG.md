@@ -1,3 +1,9 @@
+## [8.40.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.39.0...v8.40.0) (2026-12-02)
+
+### 🚀 Features
+
+* **llm): adds DecisionLLMService, which asks yes/no, pick-one and score questions through an OpenAI or OpenRouter decision connection set in .env (AI_DECISION_*) or the admin AI connections, with its own decision connection and usage types; image, vision, audio, Document AI and decision calls now share one failure rule (runAiChain, classifyStatus, classifyError:** any failure moves to the next connection, only 408, 429, 5xx and network errors are retried on the last one, each attempt has its own timeout (new AUDIO_REQUEST_TIMEOUT_MS, 10 minutes by default), failed connections are cooled down, and a failed call throws the service's usual error with an AiCallError as its cause; usage records name the model and provider that served the call (servedBy on image, vision and Document AI results), the embedder prices each batch by the connection that served it, Document AI records usage when given a relationship (new document_ai usage type), MOCK_AI covers streaming, vision, image, audio and Document AI, and VectorIndexSizeCheckService logs an error when a vector index size differs from an embedder connection size ([a5ba895](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/a5ba895923424aa36d1eaad09ad6c0926d5448b8))
+
 ## [8.39.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.38.0...v8.39.0) (2026-11-30)
 
 ### 🚀 Features
