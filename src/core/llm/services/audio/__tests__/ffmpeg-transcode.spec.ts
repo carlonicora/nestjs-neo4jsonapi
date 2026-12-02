@@ -81,3 +81,44 @@ describe("transcodeForDirect filter options", () => {
     expect(filter).toContain("silenceremove");
   });
 });
+
+describe("transcodeForDirect abort signal", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("kills the running ffmpeg process and rejects when the signal aborts", async () => {
+    const proc = Object.assign(new EventEmitter(), {
+      stderr: new EventEmitter(),
+      kill: vi.fn((): boolean => {
+        setImmediate(() => proc.emit("close", null));
+        return true;
+      }),
+    });
+    mockSpawn.mockImplementationOnce((() => proc) as unknown as typeof spawn);
+
+    const controller = new AbortController();
+    const pending = transcodeForDirect("/tmp/stem.ogg", { signal: controller.signal });
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+
+    await expect(pending).rejects.toThrow("ffmpeg aborted");
+    expect(proc.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
+  it("never spawns ffmpeg when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(transcodeForDirect("/tmp/stem.ogg", { signal: controller.signal })).rejects.toThrow("ffmpeg aborted");
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  it("does not pass the signal into the ffmpeg arguments", async () => {
+    queueFfmpeg();
+    const controller = new AbortController();
+    const result = await transcodeForDirect("/tmp/stem.ogg", { signal: controller.signal });
+    expect(result.durationSeconds).toBe(5);
+    const [, args] = mockSpawn.mock.calls.at(-1)!;
+    expect(args.every((arg) => typeof arg === "string")).toBe(true);
+    expect(args.join(" ")).not.toContain("AbortSignal");
+  });
+});

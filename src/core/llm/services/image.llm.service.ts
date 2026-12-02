@@ -1,6 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { BaseConfigInterface, ConfigAiInterface } from "../../../config/interfaces";
 import { TokenUsageRatesInterface } from "../../../foundations/tokenusage/services/tokenusage.service";
+import { AiCallError, AiConfigurationError } from "../errors/ai-call.error";
 import { AiConnectionType, ResolvedAiCandidate } from "../interfaces/ai-candidate.interface";
+import { AiServedBy, MOCK_SERVED_BY, servedByOf } from "../interfaces/ai-served-by.interface";
+import { AiAttemptOutcome, runAiChain } from "./ai-chain-runner";
+import { capDetail, classifyStatus } from "./ai-failure";
 import { ModelService } from "./model.service";
 import { ContentModerationError } from "./vision.llm.service";
 
@@ -35,6 +41,12 @@ export interface ImageGenerationResult {
    * "no rates configured" apart from "rates of zero".
    */
   rates?: TokenUsageRatesInterface;
+  /**
+   * The connection that served the call (`env:image` for the IMAGE_* block,
+   * `MOCK_SERVED_BY` under MOCK_AI). Optional in the type so callers' test
+   * doubles still compile; always set by this service.
+   */
+  servedBy?: AiServedBy;
 }
 
 /** Parameters for an image generation call. */
@@ -118,9 +130,20 @@ class ImageUpstreamError extends Error {
     readonly status: number,
     readonly body: string,
   ) {
-    super(`HTTP ${status} — ${body}`);
+    super(`HTTP ${status} — ${capDetail(body)}`);
   }
 }
+
+/**
+ * A 2xx that carried no usable image (no image at all, or a payload that is not
+ * a base64 data URL). Internal: the attempt reports it as retryable output with
+ * no cooldown, because the connection itself works.
+ */
+class ImageNoImageError extends Error {}
+
+/** The image returned under MOCK_AI: a 1×1 transparent PNG. */
+const MOCK_IMAGE_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 /**
  * What an upstream error refused about the request's FORMAT, or undefined when
@@ -171,15 +194,16 @@ const VENICE_DEFAULT_FORMAT = "webp";
  * nodes first (per-company, then global, administered from the AI-connections
  * page), with the IMAGE_* env block as the final link. There is deliberately
  * NO fallback onto the AI_* chat configuration — image generation defines its
- * own provider, key, endpoint and pricing. A rate-limited attempt cools the
- * failing connection down and retries against the next link of the chain.
+ * own provider, key, endpoint and pricing. The chain is walked by
+ * `runAiChain`: any failure moves to the next link, the last link retries only
+ * retryable failures, and failing links are cooled down.
  */
 @Injectable()
 export class ImageLLMService {
   private readonly logger = new Logger(ImageLLMService.name);
 
-  private readonly MAX_RETRIES = 5;
-  private readonly INITIAL_DELAY_MS = 1000;
+  private readonly MAX_ATTEMPTS = 5;
+  private readonly RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
   private readonly CALL_TIMEOUT_MS = 120000; // 120 second timeout for image generation calls
 
   /**
@@ -190,79 +214,10 @@ export class ImageLLMService {
    */
   private readonly wireFormats = new Map<string, ImageWireFormat>();
 
-  constructor(private readonly modelService: ModelService) {}
-
-  /**
-   * Checks if an error is a rate limit (429) error
-   */
-  private isRateLimitError(error: unknown): boolean {
-    if (error instanceof Error) {
-      const message = error.message.toLowerCase();
-      return (
-        message.includes("429") ||
-        message.includes("rate limit") ||
-        message.includes("resource exhausted") ||
-        message.includes("too many requests")
-      );
-    }
-    return false;
-  }
-
-  /**
-   * Sleep for specified milliseconds
-   */
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  /**
-   * Wrap a promise with a timeout
-   */
-  private withTimeout<T>(promise: Promise<T>, ms: number, operation: string): Promise<T> {
-    return Promise.race([
-      promise,
-      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${operation} timed out after ${ms}ms`)), ms)),
-    ]);
-  }
-
-  /**
-   * Execute a function with exponential backoff retry on rate limit errors.
-   *
-   * `fn` receives the ATTEMPT INDEX so each retry can address the next link of
-   * the image connection chain (mirrors `VisionLLMService.withRetry`); a chain
-   * of one simply re-targets the same connection. `onRateLimited` fires before
-   * every backoff — including the final attempt — so the failing connection's
-   * cooldown outlives this call.
-   */
-  private async withRetry<T>(
-    fn: (attempt: number) => Promise<T>,
-    onRateLimited: (attempt: number) => void,
-  ): Promise<T> {
-    let lastError: Error | undefined;
-
-    for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
-      try {
-        return await fn(attempt);
-      } catch (error) {
-        lastError = error instanceof Error ? error : new Error(String(error));
-
-        if (this.isRateLimitError(error)) onRateLimited(attempt);
-
-        if (!this.isRateLimitError(error) || attempt === this.MAX_RETRIES - 1) {
-          throw lastError;
-        }
-
-        // Exponential backoff with jitter: 1s, 2s, 4s, 8s, 16s + random 0-500ms
-        const baseDelay = this.INITIAL_DELAY_MS * Math.pow(2, attempt);
-        const jitter = Math.random() * 500;
-        const delay = baseDelay + jitter;
-
-        await this.sleep(delay);
-      }
-    }
-
-    throw lastError ?? new Error("Max retries exceeded");
-  }
+  constructor(
+    private readonly modelService: ModelService,
+    private readonly config: ConfigService<BaseConfigInterface>,
+  ) {}
 
   /** The serving connection's rates, or undefined when it declares none. */
   private ratesOf(candidate: ResolvedAiCandidate): TokenUsageRatesInterface | undefined {
@@ -295,38 +250,31 @@ export class ImageLLMService {
   }
 
   /**
-   * POSTs a JSON body and returns the parsed response, or throws with the
-   * upstream status and body so `withRetry` can recognise a 429.
+   * POSTs a JSON body and returns the parsed response, or throws an
+   * `ImageUpstreamError` with the upstream status and body. The runner's
+   * `signal` aborts the request when the attempt times out.
    */
   private async postJson<T>(params: {
     endpoint: string;
     apiKey: string;
     body: unknown;
+    signal: AbortSignal;
   }): Promise<{ json: T; headers: Headers }> {
-    const response = await this.withTimeout(
-      fetch(params.endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          // A `custom` connection may point at an unauthenticated endpoint.
-          ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {}),
-        },
-        body: JSON.stringify(params.body),
-      }),
-      this.CALL_TIMEOUT_MS,
-      "Image LLM call",
-    );
+    const response = await fetch(params.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        // A `custom` connection may point at an unauthenticated endpoint.
+        ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {}),
+      },
+      body: JSON.stringify(params.body),
+      signal: params.signal,
+    });
 
     if (!response.ok) {
-      const bodyText = (await response.text().catch(() => "")).slice(0, 500);
-      const error = new ImageUpstreamError(response.status, bodyText);
-      // A format refusal is expected on a model's first call and is retried in
-      // the next format at once (callOpenAiCompatible logs that step), so it is
-      // not reported as an upstream failure.
-      if (!refusedWireFormat(error)) {
-        this.logger.error(`image-generation: UPSTREAM ERROR — status=${response.status} body=${bodyText}`);
-      }
-      throw error;
+      // Kept whole: AiCallError.details.detail carries the full text; logs and messages cap it.
+      const bodyText = await response.text().catch(() => "");
+      throw new ImageUpstreamError(response.status, bodyText);
     }
 
     return { json: (await response.json().catch(() => ({}))) as T, headers: response.headers };
@@ -339,20 +287,21 @@ export class ImageLLMService {
    * Starts from the format remembered for this model (or `chat-image-text`),
    * and steps to the next format only when the provider refuses the request
    * BECAUSE of its format — see `nextWireFormat`. Every other failure (rate
-   * limit, 5xx, moderation, missing image) propagates unchanged, so the retry
-   * and failover in `generate` behave exactly as before. The format is
-   * remembered only once a call succeeds with it.
+   * limit, 5xx, moderation, missing image) propagates unchanged to the
+   * attempt in `generate`, which classifies it. The format is remembered only
+   * once a call succeeds with it.
    */
   private async callOpenAiCompatible(
     candidate: ResolvedAiCandidate,
     params: ImageGenerationParams,
-  ): Promise<Omit<ImageGenerationResult, "rates">> {
+    signal: AbortSignal,
+  ): Promise<Omit<ImageGenerationResult, "rates" | "servedBy">> {
     const key = `${candidate.url}|${candidate.model}`;
     let format: ImageWireFormat = this.wireFormats.get(key) ?? "chat-image-text";
 
     for (;;) {
       try {
-        const result = await this.callWithWireFormat(candidate, params, format);
+        const result = await this.callWithWireFormat(candidate, params, format, signal);
         this.wireFormats.set(key, format);
         return result;
       } catch (error) {
@@ -381,7 +330,8 @@ export class ImageLLMService {
     candidate: ResolvedAiCandidate,
     params: ImageGenerationParams,
     format: ImageWireFormat,
-  ): Promise<Omit<ImageGenerationResult, "rates">> {
+    signal: AbortSignal,
+  ): Promise<Omit<ImageGenerationResult, "rates" | "servedBy">> {
     if (format === "images") {
       // Dedicated image endpoint: a top-level prompt and a top-level
       // aspect_ratio, omitted when unset so the provider default applies.
@@ -393,6 +343,7 @@ export class ImageLLMService {
           prompt: params.prompt,
           ...(params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {}),
         },
+        signal,
       });
       return this.parseImagesEndpointResult(json);
     }
@@ -409,6 +360,7 @@ export class ImageLLMService {
         messages: [{ role: "user", content: params.prompt }],
         ...(params.aspectRatio ? { image_config: { aspect_ratio: params.aspectRatio } } : {}),
       },
+      signal,
     });
     return this.parseChatCompletionsResult(json);
   }
@@ -428,7 +380,7 @@ export class ImageLLMService {
    *
    * @throws {ContentModerationError} when the refusal names a safety reason.
    */
-  private parseImagesEndpointResult(json: ImagesEndpointResponse): Omit<ImageGenerationResult, "rates"> {
+  private parseImagesEndpointResult(json: ImagesEndpointResponse): Omit<ImageGenerationResult, "rates" | "servedBy"> {
     const image = json.data?.[0];
     const base64 = image?.b64_json;
     if (typeof base64 !== "string" || base64.length === 0) {
@@ -453,7 +405,9 @@ export class ImageLLMService {
    *
    * @throws {ContentModerationError} when the refusal names a safety reason.
    */
-  private parseChatCompletionsResult(json: ImageChatCompletionResponse): Omit<ImageGenerationResult, "rates"> {
+  private parseChatCompletionsResult(
+    json: ImageChatCompletionResponse,
+  ): Omit<ImageGenerationResult, "rates" | "servedBy"> {
     const url = json.choices?.[0]?.message?.images?.[0]?.image_url?.url;
 
     if (typeof url !== "string" || url.length === 0) {
@@ -467,7 +421,7 @@ export class ImageLLMService {
     // provider handed back a remote URL, which this contract does not support.
     const mimeMatch = url.match(/^data:([^;,]+);base64,/);
     if (!mimeMatch) {
-      throw new Error("Image generation returned an unexpected image payload (expected a base64 data URL)");
+      throw new ImageNoImageError("Image generation returned an unexpected image payload (expected a base64 data URL)");
     }
 
     return {
@@ -495,6 +449,7 @@ export class ImageLLMService {
   private async callVeniceCandidate(
     candidate: ResolvedAiCandidate,
     params: ImageGenerationParams,
+    signal: AbortSignal,
   ): Promise<{ json: VeniceImageResponse; headers: Headers }> {
     const width = params.width ?? candidate.width;
     const height = params.height ?? candidate.height;
@@ -524,6 +479,7 @@ export class ImageLLMService {
       endpoint: this.endpointFor(candidate, "/image/generate"),
       apiKey: candidate.apiKey,
       body,
+      signal,
     });
   }
 
@@ -543,7 +499,7 @@ export class ImageLLMService {
     json: VeniceImageResponse,
     headers: Headers,
     candidate: ResolvedAiCandidate,
-  ): Omit<ImageGenerationResult, "rates"> {
+  ): Omit<ImageGenerationResult, "rates" | "servedBy"> {
     if (headers.get("x-venice-is-content-violation") === "true") {
       throw new ContentModerationError(
         "Image generation was blocked by content moderation (Venice reported a content violation).",
@@ -577,7 +533,7 @@ export class ImageLLMService {
 
   /**
    * Fails a response that carried no image, as a moderation error when the text
-   * names a safety reason and as a plain error otherwise.
+   * names a safety reason and as an `ImageNoImageError` otherwise.
    *
    * @throws always — the `never` return lets callers treat a call to this as an
    *   exit, so the value they were parsing narrows to non-undefined afterwards.
@@ -594,7 +550,9 @@ export class ImageLLMService {
       );
     }
 
-    throw new Error(`Image generation returned no image. Provider response: ${JSON.stringify(json).slice(0, 500)}`);
+    throw new ImageNoImageError(
+      `Image generation returned no image. Provider response: ${JSON.stringify(json).slice(0, 500)}`,
+    );
   }
 
   /**
@@ -621,42 +579,92 @@ export class ImageLLMService {
    * @throws {ContentModerationError} If the provider refused on safety grounds.
    */
   async generate(params: ImageGenerationParams): Promise<ImageGenerationResult> {
-    // DB-configured connections first (company chain, then global), the
-    // IMAGE_* env block last. A candidate without a model or url cannot serve
-    // an image call and is skipped — with an empty IMAGE_* block that is
-    // exactly the bare env placeholder the resolver always appends.
-    const candidates = this.modelService
-      .getCandidatesForType(IMAGE_CONNECTION_TYPE)
-      .filter((candidate) => candidate.model && candidate.url);
-
-    if (candidates.length === 0) {
-      throw new Error(
-        'Image generation is not configured: define an AI connection of type "image" in Administration, ' +
-          "or set IMAGE_PROVIDER, IMAGE_MODEL, IMAGE_URL and IMAGE_API_KEY. " +
-          "Image generation deliberately does not fall back to the AI_* chat configuration.",
-      );
+    if (this.config.get<ConfigAiInterface>("ai")?.mock) {
+      return {
+        imageBase64: MOCK_IMAGE_DATA_URL,
+        mimeType: "image/png",
+        tokenUsage: { input: 0, output: 0 },
+        cost: 0,
+        rates: undefined,
+        servedBy: MOCK_SERVED_BY,
+      };
     }
 
-    // Out-of-range attempts clamp to the last link, mirroring
-    // ModelService.pickCandidate: a retry loop that outruns the chain keeps
-    // addressing the final connection instead of crashing.
-    const candidateAt = (attempt: number) => candidates[Math.min(attempt, candidates.length - 1)];
+    try {
+      // DB-configured connections first (company chain, then global), the
+      // IMAGE_* env block last. A link without a model or url cannot serve an
+      // image call — with an empty IMAGE_* block that is exactly the bare env
+      // placeholder the resolver always appends.
+      const { value, link } = await runAiChain<Omit<ImageGenerationResult, "rates" | "servedBy">>(
+        this.modelService,
+        {
+          type: IMAGE_CONNECTION_TYPE,
+          usable: (candidate) => !!candidate.model && !!candidate.url,
+          label: "image-generation",
+          timeoutMs: this.CALL_TIMEOUT_MS,
+          maxAttempts: this.MAX_ATTEMPTS,
+          retryDelaysMs: this.RETRY_DELAYS_MS,
+          attempt: (candidate, { signal }) => this.attemptOn(candidate, params, signal),
+        },
+        this.logger,
+      );
+      return { ...value, rates: this.ratesOf(link), servedBy: servedByOf(link) };
+    } catch (error) {
+      if (error instanceof AiConfigurationError) {
+        throw new Error(
+          'Image generation is not configured: define an AI connection of type "image" in Administration, ' +
+            "or set IMAGE_PROVIDER, IMAGE_MODEL, IMAGE_URL and IMAGE_API_KEY. " +
+            "Image generation deliberately does not fall back to the AI_* chat configuration.",
+        );
+      }
+      if (error instanceof AiCallError) {
+        const { status, detail } = error.details;
+        // Assigned rather than passed to the constructor: this package targets
+        // ES2021, whose Error takes one argument.
+        throw Object.assign(
+          new Error(
+            status !== undefined
+              ? `HTTP ${status} — ${capDetail(detail)}`
+              : `Image generation failed — ${capDetail(detail)}`,
+          ),
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
 
-    let serving: ResolvedAiCandidate = candidateAt(0);
-    const parsed = await this.withRetry(
-      async (attempt) => {
-        serving = candidateAt(attempt);
-        if (this.isVenice(serving)) {
-          const { json, headers } = await this.callVeniceCandidate(serving, params);
-          return this.parseVeniceResult(json, headers, serving);
-        }
-        return this.callOpenAiCompatible(serving, params);
-      },
-      // Cooldown the rate-limited connection so the NEXT attempt (and the next
-      // request) resolves past it. Best-effort by contract: notify never throws.
-      (attempt) => this.modelService.notifyCandidateFailure(candidateAt(attempt)),
-    );
-
-    return { ...parsed, rates: this.ratesOf(serving) };
+  /**
+   * One attempt on one link, in the link's own wire protocol. Outcomes are
+   * recognised by error class: a moderation refusal is fatal (no other link is
+   * tried), a 2xx without a usable image is retryable output that never cools
+   * the link, and a non-2xx is classified by its status.
+   */
+  private async attemptOn(
+    candidate: ResolvedAiCandidate,
+    params: ImageGenerationParams,
+    signal: AbortSignal,
+  ): Promise<AiAttemptOutcome<Omit<ImageGenerationResult, "rates" | "servedBy">>> {
+    try {
+      if (this.isVenice(candidate)) {
+        const { json, headers } = await this.callVeniceCandidate(candidate, params, signal);
+        return { kind: "success", value: this.parseVeniceResult(json, headers, candidate) };
+      }
+      return { kind: "success", value: await this.callOpenAiCompatible(candidate, params, signal) };
+    } catch (error) {
+      if (error instanceof ContentModerationError) return { kind: "fatal", error };
+      if (error instanceof ImageNoImageError) {
+        return { kind: "failure", failureClass: "retryable", noCooldown: true, detail: error.message };
+      }
+      if (error instanceof ImageUpstreamError) {
+        return {
+          kind: "failure",
+          failureClass: classifyStatus(error.status),
+          status: error.status,
+          detail: error.body,
+        };
+      }
+      throw error;
+    }
   }
 }

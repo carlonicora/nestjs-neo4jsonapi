@@ -62,6 +62,8 @@ export class AiConnectionService extends AbstractService<AiConnection, typeof Ai
           return ai?.transcriber;
         case "documentAi":
           return ai?.documentAi;
+        case "decision":
+          return ai?.decision;
         default:
           return ai?.ai;
       }

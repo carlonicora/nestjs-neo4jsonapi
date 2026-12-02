@@ -943,3 +943,184 @@ describe("ModelService candidates with a resolver", () => {
     expect(transcriber.apiKey).toBe("db-transcriber-key");
   });
 });
+
+describe("ModelService decision candidates", () => {
+  const decisionBlock = {
+    provider: "openrouter",
+    apiKey: "decision-key",
+    url: "",
+    model: "decision-model",
+    region: "eu",
+    allowFallbacks: false,
+    inputCostPer1MTokens: 0.1,
+    cachedInputCostPer1MTokens: 0.05,
+  };
+  const emptyDecision = {
+    provider: "",
+    apiKey: "",
+    url: "",
+    model: "",
+    region: undefined,
+    allowFallbacks: true,
+    inputCostPer1MTokens: 0,
+    cachedInputCostPer1MTokens: 0,
+  };
+  const usable = (c: { model: string }) => !!c.model;
+
+  it("forwards usable to the resolver", () => {
+    const resolver = stubResolver({ decision: [dbCandidate({ connectionType: "decision", connectionId: "A" })] });
+    const service = makeServiceWithResolver({ ai: tier(), decision: decisionBlock }, resolver);
+
+    const candidates = service.getCandidatesForType("decision", usable);
+
+    expect(resolver.resolve).toHaveBeenCalledWith("decision", usable);
+    expect(candidates.map((c) => c.connectionId)).toEqual(["A"]);
+  });
+
+  it("returns [] without a resolver when the empty ai.decision env candidate is unusable", () => {
+    const service = makeService({ ai: tier(), decision: emptyDecision });
+
+    expect(service.getCandidatesForType("decision", usable)).toEqual([]);
+  });
+
+  it("keeps today's single env candidate when no usable predicate is given", () => {
+    const service = makeService({ ai: tier(), decision: emptyDecision });
+
+    expect(service.getCandidatesForType("decision").map((c) => c.connectionId)).toEqual(["env:decision"]);
+  });
+
+  it("maps the decision env candidate from ai.decision, never ai.ai", () => {
+    const service = makeService({ ai: tier({ model: "chat-model", apiKey: "chat-key" }), decision: decisionBlock });
+
+    expect(service.getCandidatesForType("decision")[0]).toEqual({
+      source: "env",
+      connectionId: "env:decision",
+      connectionType: "decision",
+      provider: "openrouter",
+      apiKey: "decision-key",
+      model: "decision-model",
+      url: "",
+      region: "eu",
+      allowFallbacks: false,
+      inputCostPer1MTokens: 0.1,
+      cachedInputCostPer1MTokens: 0.05,
+    });
+  });
+
+  it("gives an empty decision env candidate when ai.decision is missing, never the chat tier", () => {
+    const service = makeService({ ai: tier({ model: "chat-model" }) });
+
+    expect(service.getCandidatesForType("decision")[0]).toMatchObject({
+      connectionId: "env:decision",
+      provider: "",
+      apiKey: "",
+      model: "",
+    });
+  });
+});
+
+describe("ModelService.buildChatModelForCandidate", () => {
+  const svc = () => makeService({ ai: tier(), aiLite: tier(), aiLarge: tier(), requestTimeoutMs: 90_000 });
+
+  it("builds a vision model for exactly the given link with no client retries and the given timeout", () => {
+    const link = dbCandidate({
+      connectionType: "vision",
+      model: "openai/gpt-5-mini",
+      reasoningEffort: "low",
+    });
+
+    const llm = svc().buildChatModelForCandidate(link, { temperature: 0.1, purpose: "vision", timeoutMs: 5000 }) as any;
+
+    expect(llm).toBeInstanceOf(ChatOpenAICompletions);
+    expect(llm.model).toBe("openai/gpt-5-mini");
+    expect(llm.modelKwargs?.reasoning_effort).toBe("low");
+    expect(llm.caller.maxRetries).toBe(0);
+    expect(llm.timeout).toBe(5000);
+  });
+
+  it("gives a vertex link maxRetries 0 too", () => {
+    const link = dbCandidate({ connectionType: "vision", provider: "vertex", model: "gemini-2.5-flash", region: "eu" });
+
+    const llm = svc().buildChatModelForCandidate(link, { temperature: 0.1, purpose: "vision", timeoutMs: 5000 }) as any;
+
+    expect(llm.opts.maxRetries).toBe(0);
+  });
+
+  it("builds an audio model with no client retries and the given timeout", () => {
+    const link = dbCandidate({ connectionType: "audio", model: "google/gemini-2.5-flash" });
+
+    const llm = svc().buildChatModelForCandidate(link, { temperature: 0.1, purpose: "audio", timeoutMs: 7000 }) as any;
+
+    expect(llm.model).toBe("google/gemini-2.5-flash");
+    expect(llm.caller.maxRetries).toBe(0);
+    expect(llm.timeout).toBe(7000);
+  });
+
+  it("leaves getVisionLLM and getLLM on their own retries", () => {
+    const service = makeService({
+      ai: tier(),
+      aiLite: tier(),
+      aiLarge: tier(),
+      vision: tier({ model: "vision-model" }),
+    });
+
+    expect((service.getVisionLLM() as any).caller.maxRetries).toBe(2);
+    expect((service.getLLM() as any).caller.maxRetries).toBe(2);
+  });
+
+  it("leaves a vertex model built by getLLM without a maxRetries override", () => {
+    const service = makeService({
+      ai: tier({ provider: "vertex", model: "gemini-2.5-flash", region: "eu" }),
+      aiLite: tier(),
+      aiLarge: tier(),
+    });
+
+    expect("maxRetries" in (service.getLLM() as any).opts).toBe(false);
+  });
+});
+
+describe("ModelService.transcribeAudio", () => {
+  const transcriberConfig = (mock: boolean) => ({
+    mock,
+    ai: tier(),
+    aiLite: tier(),
+    aiLarge: tier(),
+    transcriber: tier({ provider: "openai", model: "whisper-1" }),
+  });
+
+  it("passes the language to audio.transcriptions.create", async () => {
+    const service = makeService(transcriberConfig(false));
+    const create = vi.fn().mockResolvedValue({ text: "ciao" });
+    vi.spyOn(service, "getTranscriber").mockReturnValue({
+      audio: { transcriptions: { create } },
+    } as unknown as ReturnType<ModelService["getTranscriber"]>);
+
+    await service.transcribeAudio({ filePath: __filename, prompt: "p", language: "it" });
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ language: "it", model: "whisper-1", prompt: "p" }));
+    (create.mock.calls[0][0].file as { destroy: () => void }).destroy();
+  });
+
+  it("sends no language when none is given", async () => {
+    const service = makeService(transcriberConfig(false));
+    const create = vi.fn().mockResolvedValue({ text: "hello" });
+    vi.spyOn(service, "getTranscriber").mockReturnValue({
+      audio: { transcriptions: { create } },
+    } as unknown as ReturnType<ModelService["getTranscriber"]>);
+
+    await service.transcribeAudio({ filePath: __filename, prompt: "p" });
+
+    expect("language" in create.mock.calls[0][0]).toBe(false);
+    (create.mock.calls[0][0].file as { destroy: () => void }).destroy();
+  });
+
+  it("returns the mock transcription under MOCK_AI without building a transcriber", async () => {
+    const service = makeService(transcriberConfig(true));
+    const getTranscriber = vi.spyOn(service, "getTranscriber");
+
+    await expect(service.transcribeAudio({ filePath: "/nope", prompt: "p", language: "it" })).resolves.toEqual({
+      text: "mock transcription",
+    });
+    expect(getTranscriber).not.toHaveBeenCalled();
+  });
+});

@@ -1,5 +1,6 @@
-import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
+import { Injectable, Logger, OnApplicationBootstrap, Optional } from "@nestjs/common";
 import { ModelService } from "../../../core/llm/services/model.service";
+import { VectorIndexSizeCheckService } from "../../../core/llm/services/vector-index-size-check.service";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { isExternalEntitySource } from "../../../common/interfaces/external.entity.source.interface";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
@@ -22,6 +23,7 @@ export class GraphIndexManager implements OnApplicationBootstrap {
      * resolves it (CoreModule exports it globally).
      */
     private readonly registry?: EntityServiceRegistry,
+    @Optional() private readonly vectorIndexSizeCheck?: VectorIndexSizeCheckService,
   ) {}
 
   // Fires in onApplicationBootstrap (after all onModuleInit). GraphCatalogService
@@ -71,6 +73,7 @@ export class GraphIndexManager implements OnApplicationBootstrap {
         }}
       `,
     });
+    await this.vectorIndexSizeCheck?.register(indexName);
     this.logger.debug(`Ensured vector index ${indexName} for ${e.labelName}`);
   }
 

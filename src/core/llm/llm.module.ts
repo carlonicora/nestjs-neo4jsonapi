@@ -4,6 +4,7 @@ import { AiConnectionModule } from "../../foundations/ai-connection/ai-connectio
 import { TokenUsageModule } from "../../foundations/tokenusage/tokenusage.module";
 import { AiConnectionResolverService } from "./services/ai-connection-resolver.service";
 import { AudioLLMService } from "./services/audio.llm.service";
+import { DecisionLLMService } from "./services/decision.llm.service";
 import { EmbedderService } from "./services/embedder.service";
 import { EmbedderTokenBucketService } from "./services/embedder-token-bucket.service";
 import { LLMCacheService } from "./services/llm-cache.service";
@@ -12,6 +13,7 @@ import { ImageLLMService } from "./services/image.llm.service";
 import { LLMCallDumper } from "./services/llm-call-dumper.service";
 import { LLMService } from "./services/llm.service";
 import { ModelService } from "./services/model.service";
+import { VectorIndexSizeCheckService } from "./services/vector-index-size-check.service";
 import { VisionLLMService } from "./services/vision.llm.service";
 
 const LLM_SERVICES = [
@@ -24,8 +26,10 @@ const LLM_SERVICES = [
   ImageLLMService,
   DocumentAiService,
   AudioLLMService,
+  DecisionLLMService,
   LLMCallDumper,
   LLMCacheService,
+  VectorIndexSizeCheckService,
 ];
 
 /**
@@ -39,6 +43,7 @@ const LLM_SERVICES = [
  * - Embeddings generation
  * - Vision/image analysis
  * - Image generation (ImageLLMService, driven by the `ai.image` config block)
+ * - Decision calls: yes/no, pick-one and score questions (DecisionLLMService, driven by the `decision` connection chain and the `ai.decision` config block)
  * - Model selection and configuration
  * - Token usage tracking
  * - Optional per-call JSON dumps for debugging (gated by ASSISTANT_DUMP_LLM_CALLS)

@@ -3,8 +3,12 @@ import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import * as fs from "fs";
 import { TOKEN_USAGE_RECORDER, TokenUsageRecorderInterface } from "../../../common/tokens";
-import { AudioTierConfig, BaseConfigInterface, ConfigAiInterface } from "../../../config/interfaces";
+import { BaseConfigInterface, ConfigAiInterface } from "../../../config/interfaces";
 import { TokenUsageService } from "../../../foundations/tokenusage/services/tokenusage.service";
+import { AiCallError, AiConfigurationError } from "../errors/ai-call.error";
+import { ResolvedAiCandidate } from "../interfaces/ai-candidate.interface";
+import { AiAttemptOutcome, runAiChain } from "./ai-chain-runner";
+import { capDetail, classifyStatus } from "./ai-failure";
 import { transcodeForDirect, type TranscodeOptions, type TranscodeResult } from "./audio/ffmpeg-transcode";
 import { hasSegmentSpans, spansFromWords, type DiarizedWord } from "./audio/diarization-spans";
 import { DumpSession, LLMCallDumper } from "./llm-call-dumper.service";
@@ -15,14 +19,14 @@ const DEFAULT_AUDIO_TOKEN_USAGE_TYPE = "transcription";
 
 /**
  * Parameters for AudioLLMService.call. Engine-agnostic: the service decides
- * how to use `prompt` based on whether audio.directUrl is configured.
+ * how to use `prompt` based on whether the serving link has a `directUrl`.
  */
 export interface AudioCallParams {
   audioPath: string;
   /**
-   * Free-form prompt. Caller sizes/shapes it for the configured engine:
-   *   - audio.directUrl unset → used verbatim as the chat-LLM system prompt
-   *   - audio.directUrl set   → passed as the /audio/transcriptions `prompt`
+   * Free-form prompt. Caller sizes/shapes it for the serving link's engine:
+   *   - link directUrl unset → used verbatim as the chat-LLM system prompt
+   *   - link directUrl set   → passed as the multipart /audio/transcriptions `prompt`
    *     parameter; the upstream API typically truncates at ~224 tokens and
    *     treats it as vocabulary biasing (no instruction-following).
    */
@@ -240,10 +244,53 @@ function extractText(content: ChatInvokeResponse["content"]): string {
   return "";
 }
 
+/** Text every mocked transcription and diarization returns under MOCK_AI. */
+const MOCK_TRANSCRIPTION = "mock transcription";
+
 /**
- * Audio transcription facade. One env var (AUDIO_DIRECT_URL) flips dispatch
- * between two unrelated backends. The ffmpeg transcode to 16 kHz mono mp3 runs
- * for **both** backends (universal pre-normalisation):
+ * Per-attempt budget used when the config carries no `requestTimeoutMs` for the
+ * audio tier (a test harness or a hand-built config). Same value as the
+ * `AUDIO_REQUEST_TIMEOUT_MS` default in `base.config.ts`.
+ */
+const DEFAULT_AUDIO_REQUEST_TIMEOUT_MS = 600_000;
+
+/** `connectionId` of the single `.env` link `diarize` walks. */
+const DIARIZE_CONNECTION_ID = "env:audioDiarize";
+
+/**
+ * The fields `callChat` / `callDirect` / `persistUsage` read, taken from the
+ * link that serves the attempt. For the `.env` link these are today's
+ * `AUDIO_*` values, so an `.env`-only setup sends the same request as before.
+ */
+interface AudioLinkSettings {
+  directUrl?: string;
+  directFormat?: string;
+  directProvider?: string;
+  language?: string;
+  apiKey: string;
+  model: string;
+  provider: string;
+  url: string;
+  inputCostPer1MTokens?: number;
+  outputCostPer1MTokens?: number;
+  costPerMinute?: number;
+}
+
+/**
+ * Audio `call()` usable rule (spec § "usable per service"): a chat link needs a
+ * provider and a model; a direct link needs only a model, so a keyless or
+ * provider-less direct setup keeps working as before.
+ */
+function isUsableAudioLink(link: ResolvedAiCandidate): boolean {
+  if (link.directUrl) return !!link.model;
+  return !!link.provider && !!link.model;
+}
+
+/**
+ * Audio transcription facade. Each link of the `audio` connection chain picks
+ * its own engine: a link with a `directUrl` uses the direct engine, a link
+ * without one the chat engine. The ffmpeg transcode to 16 kHz mono runs for
+ * **both** engines (universal pre-normalisation):
  *
  *   - The recorder writes hand-rolled OGG/Opus framing; OpenAI's audio chat
  *     models (gpt-audio*, gpt-4o-audio-preview) reject OGG outright in
@@ -251,20 +298,22 @@ function extractText(content: ChatInvokeResponse["content"]): string {
  *     up STT endpoints. Transcoding once at the boundary makes every backend
  *     accept the same bytes.
  *
- *   - chat-LLM (AUDIO_DIRECT_URL unset): the chat model configured via
- *     ModelService.getAudioLLM receives an `input_audio` content part with the
- *     transcoded MP3 and a system prompt. Plain `invoke` — no structured
- *     output (OpenAI's gpt-audio* family rejects `response_format: json_schema`,
- *     and the response.content is already plain text per the system prompt).
- *     Provider routing (openrouter / vertex / azure / requesty / llamacpp)
- *     lives in ModelService — this service does not branch on it.
+ *   - chat-LLM (link `directUrl` unset): a chat model built for exactly the
+ *     serving link (`ModelService.buildChatModelForCandidate`) receives an
+ *     `input_audio` content part with the transcoded MP3 and a system prompt.
+ *     Plain `invoke` — no structured output (OpenAI's gpt-audio* family
+ *     rejects `response_format: json_schema`, and the response.content is
+ *     already plain text per the system prompt).
  *
- *   - direct (AUDIO_DIRECT_URL set): the transcoded MP3 is POSTed as
- *     multipart to AUDIO_DIRECT_URL using AUDIO_API_KEY as Bearer auth. Any
- *     OpenAI-style transcription endpoint works (api.openai.com, Groq,
- *     self-hosted Whisper, ...). No provider whitelist.
+ *   - direct (link `directUrl` set): the transcoded audio is POSTed to that
+ *     URL using the link's `apiKey` as Bearer auth. Any OpenAI-style
+ *     transcription endpoint works (api.openai.com, Groq, self-hosted
+ *     Whisper, ...). No provider whitelist.
  *
- * No retry layer — BullMQ's job-level retry handles transient failures.
+ * The chain is walked by `runAiChain`: up to 3 attempts, next link after any
+ * failure, same-link retries only for retryable failures on the last link, and
+ * a timed-out link is never cooled down (one large file must not park the main
+ * connection).
  */
 @Injectable()
 export class AudioLLMService {
@@ -282,57 +331,84 @@ export class AudioLLMService {
   ) {}
 
   async call(params: AudioCallParams): Promise<TranscriptionResult> {
-    const audio = this.config.get<ConfigAiInterface>("ai").audio;
+    const ai = this.config.get<ConfigAiInterface>("ai");
 
-    this.logger.log(
-      `audio-call: branch=${audio.directUrl ? "direct" : "chat"} provider=${audio.provider} ` +
-        `model=${audio.model} url=${audio.url || "(default)"} directUrl=${audio.directUrl || "(unset)"} ` +
-        `language=${audio.language || "(unset)"} audioPath=${params.audioPath} ` +
-        `promptLength=${params.prompt.length} temperature=${params.temperature ?? 0.1}`,
-    );
+    // MOCK_AI: no chain, no ffmpeg, no usage record.
+    if (ai?.mock) return { text: MOCK_TRANSCRIPTION, tokenUsage: { input: 0, output: 0 }, audioSeconds: 0 };
 
-    // Universal ffmpeg pre-normalisation. See class JSDoc for rationale.
-    // `params.transcode` adds optional in-pass cleanup (high-pass, silence trim).
-    // The JSON STT path emits WAV (some OpenRouter STT providers reject mp3);
-    // chat + multipart paths keep mp3.
-    const outputFormat = audio.directUrl && audio.directFormat === "json" ? "wav" : "mp3";
-    const transcode = await transcodeForDirect(params.audioPath, { ...params.transcode, outputFormat }).catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.error(`audio-call: ffmpeg failed for ${params.audioPath}: ${message}`);
-      throw new Error(`Audio LLM service error: ffmpeg failed: ${message}`);
-    });
-    this.logger.log(
-      `audio-call: transcode done → ${transcode.path} durationSeconds=${transcode.durationSeconds.toFixed(2)}`,
-    );
+    const timeoutMs = ai?.audio?.requestTimeoutMs ?? DEFAULT_AUDIO_REQUEST_TIMEOUT_MS;
+    const temperature = params.temperature ?? 0.1;
+
+    // Universal ffmpeg pre-normalisation, run lazily at most once per output
+    // format: the JSON STT path needs WAV (some OpenRouter STT providers reject
+    // mp3), chat + multipart keep mp3. Every file made is deleted in `finally`.
+    const transcodes = new Map<"wav" | "mp3", TranscodeResult>();
 
     try {
-      const result = audio.directUrl
-        ? await this.callDirect(params, audio, transcode)
-        : await this.callChat(params, audio, transcode);
-      this.warnIfDirectPathUnbilled(audio, result.tokenUsage, result.providerCost);
+      const { value, link } = await runAiChain<TranscriptionResult>(
+        this.modelService,
+        {
+          type: "audio",
+          usable: isUsableAudioLink,
+          label: "audio-call",
+          timeoutMs,
+          coolOnTimeout: false,
+          attempt: async (link, { signal }): Promise<AiAttemptOutcome<TranscriptionResult>> => {
+            const settings = this.settingsOf(link);
+            this.logger.log(
+              `audio-call: connection=${link.connectionId} branch=${settings.directUrl ? "direct" : "chat"} ` +
+                `provider=${settings.provider} model=${settings.model} url=${settings.url || "(default)"} ` +
+                `directUrl=${settings.directUrl || "(unset)"} language=${settings.language || "(unset)"} ` +
+                `audioPath=${params.audioPath} promptLength=${params.prompt.length} temperature=${temperature}`,
+            );
+
+            const outputFormat = settings.directUrl && settings.directFormat === "json" ? "wav" : "mp3";
+            let transcode = transcodes.get(outputFormat);
+            if (!transcode) {
+              try {
+                transcode = await transcodeForDirect(params.audioPath, { ...params.transcode, outputFormat, signal });
+              } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                this.logger.error(`audio-call: ffmpeg failed for ${params.audioPath}: ${message}`);
+                // A local fault the next provider cannot fix.
+                return { kind: "fatal", error: new Error(`Audio LLM service error: ffmpeg failed: ${message}`) };
+              }
+              if (signal.aborted) {
+                // Finished after the runner gave up on this attempt: nobody will
+                // clean it up later, so delete it now.
+                await this.cleanupTranscode(transcode);
+                return { kind: "failure", failureClass: "retryable", detail: "aborted" };
+              }
+              transcodes.set(outputFormat, transcode);
+              this.logger.log(
+                `audio-call: transcode done → ${transcode.path} durationSeconds=${transcode.durationSeconds.toFixed(2)}`,
+              );
+            }
+
+            return settings.directUrl
+              ? this.callDirect(params, settings, transcode, signal)
+              : this.callChat(params, link, settings, transcode, timeoutMs, signal);
+          },
+        },
+        this.logger,
+      );
+
+      const settings = this.settingsOf(link);
+      this.warnIfDirectPathUnbilled(link.connectionId, settings, value.tokenUsage, value.providerCost);
       // Duration for the fallback clock: the provider's own measurement when it
       // gave one (that is the number it billed), else ffmpeg's.
       await this.persistUsage(
         params,
-        result.tokenUsage,
-        result.providerSeconds ?? transcode.durationSeconds,
-        result.providerCost,
+        settings,
+        value.tokenUsage,
+        value.providerSeconds ?? value.audioSeconds,
+        value.providerCost,
       );
-      return result;
+      return value;
     } catch (error) {
-      // A failed transcription is not a free call in principle, but neither
-      // branch surfaces the tokens it burned before throwing (LangChain drops
-      // usage_metadata on error; /audio/transcriptions never reports any), so
-      // this is {0,0} today and the zero-token rule in persistUsage skips it.
-      // Wired anyway so partial usage is billed the day a branch can report it.
-      // Duration is NOT passed here on purpose: a failed call transcribed no
-      // audio, so charging its minutes would bill for work never delivered.
-      await this.persistUsage(params, { input: 0, output: 0 });
-      throw error;
+      throw this.mapChainError(error);
     } finally {
-      await transcode.cleanup().catch((err) => {
-        this.logger.warn(`audio-transcode: cleanup failed for ${transcode.path}: ${(err as Error).message}`);
-      });
+      for (const transcode of transcodes.values()) await this.cleanupTranscode(transcode);
     }
   }
 
@@ -342,52 +418,147 @@ export class AudioLLMService {
    * there is no chat-model diarization. No transcode: the caller already
    * produced a 16 kHz mono mp3 sized under the provider's payload cap, and the
    * universal transcode would re-encode to WAV and blow through it.
+   *
+   * Walks a one-link chain (the `.env` diarize tier, `connectionId
+   * "env:audioDiarize"`). A timeout ends the call: no same-link retry and no
+   * cooldown.
    */
   async diarize(params: DiarizeCallParams): Promise<DiarizationResult> {
-    const tier = this.config.get<ConfigAiInterface>("ai")?.audioDiarize;
+    const ai = this.config.get<ConfigAiInterface>("ai");
+
+    // MOCK_AI: one placeholder segment, no "not configured" check, no record.
+    if (ai?.mock) {
+      return {
+        text: MOCK_TRANSCRIPTION,
+        segments: [{ start: 0, end: 1, text: MOCK_TRANSCRIPTION, speaker: 0 }],
+        tokenUsage: { input: 0, output: 0 },
+        audioSeconds: 0,
+      };
+    }
+
+    const tier = ai?.audioDiarize;
     if (!tier?.directUrl) {
       throw new Error("Audio LLM service error: diarization needs AUDIO_DIRECT_URL (or AUDIO_DIRECT_URL_DIARIZE)");
     }
     if (!tier.model) throw new Error("Audio LLM service error: diarization needs AUDIO_MODEL_DIARIZE");
 
+    const envLink: ResolvedAiCandidate = {
+      source: "env",
+      connectionId: DIARIZE_CONNECTION_ID,
+      connectionType: "audio",
+      provider: tier.provider,
+      apiKey: tier.apiKey,
+      model: tier.model,
+      url: tier.url,
+      region: tier.region,
+      instance: tier.instance,
+      apiVersion: tier.apiVersion,
+      googleCredentialsBase64: tier.googleCredentialsBase64,
+      inputCostPer1MTokens: tier.inputCostPer1MTokens,
+      outputCostPer1MTokens: tier.outputCostPer1MTokens,
+      costPerMinute: tier.costPerMinute,
+      directUrl: tier.directUrl,
+      language: tier.language,
+      directFormat: tier.directFormat,
+      directProvider: tier.directProvider,
+    };
+
+    try {
+      const { value, link } = await runAiChain<DiarizationResult>(
+        this.modelService,
+        {
+          type: "audio",
+          chain: [envLink],
+          usable: (candidate) => !!candidate.directUrl,
+          label: "audio-diarize",
+          timeoutMs: tier.requestTimeoutMs ?? DEFAULT_AUDIO_REQUEST_TIMEOUT_MS,
+          timeoutIsRetryable: false,
+          coolOnTimeout: false,
+          attempt: (candidate, { signal }) => this.diarizeAttempt(params, candidate, signal),
+        },
+        this.logger,
+      );
+
+      const settings = this.settingsOf(link);
+      this.warnIfDirectPathUnbilled(link.connectionId, settings, value.tokenUsage, value.providerCost);
+      await this.persistUsage(
+        params,
+        settings,
+        value.tokenUsage,
+        value.providerSeconds ?? value.audioSeconds,
+        value.providerCost,
+      );
+      return value;
+    } catch (error) {
+      if (error instanceof AiConfigurationError) {
+        throw Object.assign(
+          new Error("Audio LLM service error: diarization needs AUDIO_DIRECT_URL (or AUDIO_DIRECT_URL_DIARIZE)"),
+          { cause: error },
+        );
+      }
+      throw this.mapChainError(error);
+    }
+  }
+
+  /** One diarization request to one link. Opens its own dumper session stamped with that link. */
+  private async diarizeAttempt(
+    params: DiarizeCallParams,
+    link: ResolvedAiCandidate,
+    signal: AbortSignal,
+  ): Promise<AiAttemptOutcome<DiarizationResult>> {
+    const settings = this.settingsOf(link);
+    // `providerOptions` has no place on a connection link: read it from the tier.
+    const providerOptions = this.config.get<ConfigAiInterface>("ai")?.audioDiarize?.providerOptions ?? {};
+    const directUrl = settings.directUrl as string; // `usable` guarantees it
+
     this.logger.log(
-      `audio-diarize: provider=${tier.provider} model=${tier.model} directUrl=${tier.directUrl} ` +
-        `language=${tier.language || "(unset)"} audioPath=${params.audioPath}`,
+      `audio-diarize: connection=${link.connectionId} provider=${settings.provider} model=${settings.model} ` +
+        `directUrl=${directUrl} language=${settings.language || "(unset)"} audioPath=${params.audioPath}`,
     );
 
     const session: DumpSession = this.dumper.startSession({
       metadata: { nodeName: "audio_diarization", agentName: "audio_diarization", node_type: "audio_diarization" },
-      model: tier.model,
-      provider: tier.provider,
+      model: settings.model,
+      provider: settings.provider,
       temperature: 0,
     });
 
     try {
       const audioBuffer = await fs.promises.readFile(params.audioPath);
       const format = params.audioPath.toLowerCase().endsWith(".wav") ? "wav" : "mp3";
-      const providerOptions = tier.providerOptions ?? {};
       const body = JSON.stringify({
-        model: tier.model,
+        model: settings.model,
         input_audio: { data: audioBuffer.toString("base64"), format },
         response_format: "verbose_json",
         // Words as well as segments: the diarization path sometimes returns
         // every segment span as zero while the words keep theirs (see
         // spansFromWords). Same price either way.
         timestamp_granularities: ["segment", "word"],
-        ...(tier.language ? { language: tier.language } : {}),
+        ...(settings.language ? { language: settings.language } : {}),
         ...(Object.keys(providerOptions).length > 0 ? { provider: { options: providerOptions } } : {}),
       });
 
-      const response = await fetch(tier.directUrl, {
+      const response = await fetch(directUrl, {
         method: "POST",
-        headers: { Authorization: `Bearer ${tier.apiKey}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json" },
         body,
+        signal,
       });
       this.logger.log(`audio-diarize: response status=${response.status} audioBytes=${audioBuffer.length}`);
       if (!response.ok) {
         const bodyText = await response.text().catch(() => "");
-        this.logger.error(`audio-diarize: UPSTREAM ERROR — status=${response.status} body=${bodyText}`);
-        throw new Error(`HTTP ${response.status} — ${bodyText.slice(0, 500)}`);
+        this.logger.error(`audio-diarize: UPSTREAM ERROR — status=${response.status} body=${capDetail(bodyText)}`);
+        session.close({
+          finalStatus: "error",
+          errorMessage: `HTTP ${response.status} — ${capDetail(bodyText)}`,
+          totalTokens: { input: 0, output: 0 },
+        });
+        return {
+          kind: "failure",
+          failureClass: classifyStatus(response.status),
+          status: response.status,
+          detail: bodyText,
+        };
       }
 
       const json = (await response.json().catch(() => ({}))) as {
@@ -421,17 +592,17 @@ export class AudioLLMService {
       session.recordResponse({ content: text, tokenUsage: tokens });
       session.close({ finalStatus: "success", totalTokens: tokens });
 
-      this.warnIfDirectPathUnbilled(tier, tokens, providerCost);
-      await this.persistUsage(params, tokens, providerSeconds ?? audioSeconds, providerCost, tier);
-
       return {
-        text,
-        segments,
-        ...(typeof json.language === "string" ? { language: json.language } : {}),
-        tokenUsage: tokens,
-        audioSeconds,
-        ...(providerCost !== undefined ? { providerCost } : {}),
-        ...(providerSeconds !== undefined ? { providerSeconds } : {}),
+        kind: "success",
+        value: {
+          text,
+          segments,
+          ...(typeof json.language === "string" ? { language: json.language } : {}),
+          tokenUsage: tokens,
+          audioSeconds,
+          ...(providerCost !== undefined ? { providerCost } : {}),
+          ...(providerSeconds !== undefined ? { providerSeconds } : {}),
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -443,19 +614,54 @@ export class AudioLLMService {
         errorStack: stack,
         totalTokens: { input: 0, output: 0 },
       });
-      // Duration is NOT passed: a failed call diarized no audio, so charging its
-      // minutes would bill for work never delivered (same rule as `call`).
-      await this.persistUsage(params, { input: 0, output: 0 }, undefined, undefined, tier);
-      throw new Error(message.startsWith("Audio LLM service error") ? message : `Audio LLM service error: ${message}`);
+      throw error;
     }
   }
 
+  /** The settings one attempt reads, taken from the serving link. */
+  private settingsOf(link: ResolvedAiCandidate): AudioLinkSettings {
+    return {
+      directUrl: link.directUrl || undefined,
+      directFormat: link.directFormat || undefined,
+      directProvider: link.directProvider || undefined,
+      language: link.language || undefined,
+      apiKey: link.apiKey,
+      model: link.model,
+      provider: link.provider,
+      url: link.url,
+      inputCostPer1MTokens: link.inputCostPer1MTokens,
+      outputCostPer1MTokens: link.outputCostPer1MTokens,
+      costPerMinute: link.costPerMinute,
+    };
+  }
+
   /**
-   * True once the "direct STT reports no tokens" warning has been emitted by
-   * this instance. The audio service is a singleton, so this throttles the
-   * warning to once per process instead of once per utterance.
+   * The runner's errors as this service has always thrown them: one
+   * `Audio LLM service error: ` prefix, the capped detail, the runner's error as
+   * `cause`. Anything else (a `fatal` ffmpeg error) passes through unchanged.
    */
-  private directPathUnbilledWarned = false;
+  private mapChainError(error: unknown): unknown {
+    if (error instanceof AiCallError) {
+      return Object.assign(new Error(`Audio LLM service error: ${capDetail(error.details.detail)}`), { cause: error });
+    }
+    if (error instanceof AiConfigurationError) {
+      return Object.assign(new Error(`Audio LLM service error: ${error.message}`), { cause: error });
+    }
+    return error;
+  }
+
+  private async cleanupTranscode(transcode: TranscodeResult): Promise<void> {
+    await transcode.cleanup().catch((err) => {
+      this.logger.warn(`audio-transcode: cleanup failed for ${transcode.path}: ${(err as Error).message}`);
+    });
+  }
+
+  /**
+   * Connection ids the "direct STT reports no tokens" warning has already been
+   * emitted for. The audio service is a singleton, so this throttles the
+   * warning to once per process per connection instead of once per utterance.
+   */
+  private readonly directPathUnbilledWarned = new Set<string>();
 
   /**
    * Makes an unbillable engine LOUD instead of silent.
@@ -464,48 +670,49 @@ export class AudioLLMService {
    * no tokens, no cost. The zero-token rule in {@link persistUsage} then writes
    * no usage record, so pointing an application at such an engine silently
    * turns transcription into completely unbilled work. Inventing a token count
-   * would be a lie, so the honest fix is a warning that names the consequence
-   * and the one setting that fixes it.
+   * would be a lie, so the honest fix is a warning that names the consequence,
+   * the connection and the one setting that fixes it.
    *
    * NOT every direct engine is in that position: OpenRouter returns a full
    * `usage` block (tokens AND its own `cost`), which {@link parseDirectUsage}
-   * now reads, so those calls bill exactly and must not be warned about. The
-   * warning fires only when the engine reported NOTHING billable and no
-   * per-minute rate is configured either.
+   * reads, so those calls bill exactly and must not be warned about. The
+   * warning fires only when the engine reported NOTHING billable and the
+   * serving connection has no per-minute rate either.
    *
-   * Emitted once per process — never in the hot per-utterance path beyond a
-   * boolean check.
+   * Emitted once per process per connection — never in the hot per-utterance
+   * path beyond a set lookup.
    */
   private warnIfDirectPathUnbilled(
-    audio: AudioTierConfig,
+    connectionId: string,
+    settings: AudioLinkSettings,
     tokens: { input: number; output: number },
     providerCost?: number,
   ): void {
-    if (!audio.directUrl) return;
+    if (!settings.directUrl) return;
     // The engine priced the call itself — nothing to warn about.
     if ((providerCost ?? 0) > 0) return;
     if (tokens.input + tokens.output > 0) return;
-    // A per-minute rate is exactly the fallback this warning used to ask for:
-    // with one configured the duration clock bills the call, so there is
-    // nothing left to warn about.
-    if ((audio.costPerMinute ?? 0) > 0) return;
-    if (this.directPathUnbilledWarned) return;
-    this.directPathUnbilledWarned = true;
+    // A per-minute rate is exactly the fallback this warning asks for: with one
+    // configured the duration clock bills the call.
+    if ((settings.costPerMinute ?? 0) > 0) return;
+    if (this.directPathUnbilledWarned.has(connectionId)) return;
+    this.directPathUnbilledWarned.add(connectionId);
     this.logger.warn(
-      `audio-billing: TRANSCRIPTION USAGE IS NOT BEING BILLED — the direct STT endpoint ` +
-        `(AUDIO_DIRECT_URL=${audio.directUrl}, model=${audio.model}) reported neither token counts nor a ` +
-        `usage.cost, and no AUDIO_COST_PER_MINUTE is configured, so every transcription records zero usage ` +
-        `and deducts no credits. Set AUDIO_COST_PER_MINUTE to bill this engine by measured audio duration, ` +
-        `or unset AUDIO_DIRECT_URL to use the chat engine, which reports real tokens. Logged once per process.`,
+      `audio-billing: TRANSCRIPTION USAGE IS NOT BEING BILLED — the direct STT endpoint of connection ` +
+        `${connectionId} (directUrl=${settings.directUrl}, model=${settings.model}) reported neither token counts ` +
+        `nor a usage.cost, and the connection has no cost per minute, so every transcription it serves records ` +
+        `zero usage and deducts no credits. Set a cost per minute on this connection to bill it by measured audio ` +
+        `duration, or remove its direct URL to use the chat engine, which reports real tokens. ` +
+        `Logged once per process per connection.`,
     );
   }
 
   /**
    * Records transcription usage. Attribution is opt-in — same contract as
    * `LLMService.persistUsage`: no relationship, no record, so the package stays
-   * domain-agnostic. Cost comes from the `audio` config block rather than
-   * `computeCost()`, which only knows the text tiers (`configForWeight` never
-   * looks at `ai.audio`), hence `costOverride`.
+   * domain-agnostic. Cost and labels come from the serving link's settings
+   * rather than `computeCost()`, which only knows the text tiers, hence
+   * `costOverride`.
    *
    * THREE PRICING CLOCKS, in priority order:
    *
@@ -517,13 +724,13 @@ export class AudioLLMService {
    *    the token clock prices that call at nothing and the zero-token rule then
    *    drops the record entirely, which is exactly how a full session of 665
    *    utterances once billed nobody.
-   * 1. TOKENS, when the engine reports counts but no cost. The chat path
-   *    (AUDIO_DIRECT_URL unset) counts the audio itself as input tokens, so
-   *    this is the truer measure wherever a provider cost is unavailable.
-   * 2. DURATION, when the engine reports neither and `ai.audio.costPerMinute`
-   *    is set. A pure estimate, and the last line of defence: without it an
-   *    engine that reports nothing records NOTHING, silently turning
-   *    transcription into unbilled work.
+   * 1. TOKENS, when the engine reports counts but no cost. The chat engine
+   *    counts the audio itself as input tokens, so this is the truer measure
+   *    wherever a provider cost is unavailable.
+   * 2. DURATION, when the engine reports neither and the link's
+   *    `costPerMinute` is set. A pure estimate, and the last line of defence:
+   *    without it an engine that reports nothing records NOTHING, silently
+   *    turning transcription into unbilled work.
    *
    * They are never combined — billing one call by two clocks would charge it
    * twice. A call that reports no cost, no tokens and no priced duration still
@@ -532,13 +739,14 @@ export class AudioLLMService {
    * can measure. That case is what {@link warnIfDirectPathUnbilled} shouts
    * about.
    *
+   * Only successful calls are recorded: a failed call has no serving link and
+   * reports no usage.
+   *
    * FLOOR-EXEMPT (`applyMinimum: false`), same rationale as EmbedderService:
    * transcription is per-utterance, not per-request. A session averages a few
    * hundred segments and can exceed a thousand, each truly worth a fraction of
    * a credit, so applying the per-record floor to every one of them would bill
-   * a large multiple of the real cost. The floor exists to stop sub-cent REAL
-   * usage rounding to nothing on a handful of records, not to price a thousand
-   * of them.
+   * a large multiple of the real cost.
    *
    * Writes through the application-provided `TOKEN_USAGE_RECORDER` when one is
    * bound, falling back to the module-local `TokenUsageService` otherwise (see
@@ -549,24 +757,17 @@ export class AudioLLMService {
    */
   private async persistUsage(
     params: { tokenUsageType?: string; relationshipId?: string; relationshipType?: string; usageId?: string },
+    settings: AudioLinkSettings,
     tokens: { input: number; output: number },
     audioSeconds?: number,
     providerCost?: number,
-    /**
-     * Which audio tier priced this call — `ai.audio` for `call`, `ai.audioDiarize`
-     * for `diarize`. Defaulted so `call`'s three existing call sites stay as they
-     * were; a caller on another tier MUST pass it, or the row is billed at the
-     * wrong rates and stamped with the wrong model.
-     */
-    tier: AudioTierConfig | undefined = this.config.get<ConfigAiInterface>("ai")?.audio,
   ): Promise<void> {
     if (!params.relationshipId || !params.relationshipType) return;
 
     const recorder = this.tokenUsageRecorder ?? this.tokenUsageService;
     if (!recorder) return;
 
-    const audio = tier;
-    const costPerMinute = audio?.costPerMinute ?? 0;
+    const costPerMinute = settings.costPerMinute ?? 0;
     const hasProviderCost = (providerCost ?? 0) > 0;
     const hasTokens = tokens.input + tokens.output > 0;
     const billableSeconds = audioSeconds ?? 0;
@@ -583,7 +784,8 @@ export class AudioLLMService {
     const cost = hasProviderCost
       ? (providerCost as number)
       : hasTokens
-        ? (tokens.input * (audio?.inputCostPer1MTokens ?? 0) + tokens.output * (audio?.outputCostPer1MTokens ?? 0)) /
+        ? (tokens.input * (settings.inputCostPer1MTokens ?? 0) +
+            tokens.output * (settings.outputCostPer1MTokens ?? 0)) /
           1_000_000
         : (billableSeconds / 60) * costPerMinute;
 
@@ -595,7 +797,7 @@ export class AudioLLMService {
     this.logger.log(
       `audio-billing: clock=${hasProviderCost ? "provider-cost" : hasTokens ? "tokens" : "duration"} ` +
         `cost=${cost} tokensIn=${tokens.input} tokensOut=${tokens.output} seconds=${billableSeconds} ` +
-        `model=${audio?.model} provider=${audio?.provider}`,
+        `model=${settings.model} provider=${settings.provider}`,
     );
 
     try {
@@ -606,10 +808,10 @@ export class AudioLLMService {
         relationshipType: params.relationshipType,
         costOverride: cost,
         applyMinimum: false,
-        // Priced with costOverride at the AUDIO rate (or per minute), so the
-        // recorder cannot infer the tier — name it explicitly.
-        model: audio?.model,
-        provider: audio?.provider,
+        // Priced with costOverride at the serving link's rate (or per minute),
+        // so the recorder cannot infer the tier — name it explicitly.
+        model: settings.model,
+        provider: settings.provider,
         ...(params.usageId ? { id: params.usageId } : {}),
       });
     } catch (err) {
@@ -618,44 +820,56 @@ export class AudioLLMService {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Chat-LLM branch (audio.directUrl unset) — provider routing via ModelService
+  // Chat-LLM engine (link `directUrl` unset)
   // ─────────────────────────────────────────────────────────────────────────
 
+  /**
+   * One chat-engine attempt on `link`. Errors propagate untouched to the
+   * runner, which classifies them.
+   */
   private async callChat(
     params: AudioCallParams,
-    audio: ConfigAiInterface["audio"],
+    link: ResolvedAiCandidate,
+    settings: AudioLinkSettings,
     transcode: TranscodeResult,
-  ): Promise<TranscriptionResult> {
-    const audioBuffer = await fs.promises.readFile(transcode.path);
-    const audioBase64 = audioBuffer.toString("base64");
-
-    // Send the prompt as a SystemMessage (instruction) and the audio in its own
-    // HumanMessage (data). Mixing both in a single user message caused some
-    // audio-chat models (e.g. OpenAI gpt-audio-mini) to treat the text as the
-    // primary request and respond as a chat assistant — refusing to transcribe.
-    const messages = [
-      new SystemMessage(params.prompt),
-      new HumanMessage({
-        content: [{ type: "input_audio", input_audio: { data: audioBase64, format: "mp3" } }],
-      }),
-    ];
-
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<AiAttemptOutcome<TranscriptionResult>> {
+    const temperature = params.temperature ?? 0.1;
     const session: DumpSession = this.dumper.startSession({
       metadata: {
         nodeName: "audio_transcription",
         agentName: "audio_transcription",
         node_type: "audio_transcription",
       },
-      model: audio.model,
-      provider: audio.provider,
-      temperature: params.temperature ?? 0.1,
+      model: settings.model,
+      provider: settings.provider,
+      temperature,
     });
 
     try {
-      const baseModel = this.modelService.getAudioLLM({ temperature: params.temperature ?? 0.1 });
+      const audioBuffer = await fs.promises.readFile(transcode.path);
+      const audioBase64 = audioBuffer.toString("base64");
+
+      // Send the prompt as a SystemMessage (instruction) and the audio in its own
+      // HumanMessage (data). Mixing both in a single user message caused some
+      // audio-chat models (e.g. OpenAI gpt-audio-mini) to treat the text as the
+      // primary request and respond as a chat assistant — refusing to transcribe.
+      const messages = [
+        new SystemMessage(params.prompt),
+        new HumanMessage({
+          content: [{ type: "input_audio", input_audio: { data: audioBase64, format: "mp3" } }],
+        }),
+      ];
+
+      const baseModel = this.modelService.buildChatModelForCandidate(link, {
+        temperature,
+        purpose: "audio",
+        timeoutMs,
+      });
 
       this.logger.log(
-        `audio-chat: invoking model=${audio.model} provider=${audio.provider} ` +
+        `audio-chat: invoking connection=${link.connectionId} model=${settings.model} provider=${settings.provider} ` +
           `format=mp3 audioBase64Bytes=${audioBase64.length}`,
       );
 
@@ -663,7 +877,7 @@ export class AudioLLMService {
       // explicitly rejects `response_format: json_schema`, and for transcription
       // we only want the text content anyway. The system prompt instructs the
       // model to return plain text; the response.content is exactly that.
-      const response = (await baseModel.invoke(messages)) as unknown as ChatInvokeResponse;
+      const response = (await baseModel.invoke(messages, { signal })) as unknown as ChatInvokeResponse;
 
       const text = extractText(response.content);
       const input = response.usage_metadata?.input_tokens ?? 0;
@@ -681,9 +895,12 @@ export class AudioLLMService {
       });
       session.close({ finalStatus: "success", totalTokens: { input, output } });
       return {
-        text,
-        tokenUsage: { input, output },
-        audioSeconds: transcode.durationSeconds,
+        kind: "success",
+        value: {
+          text,
+          tokenUsage: { input, output },
+          audioSeconds: transcode.durationSeconds,
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -695,7 +912,7 @@ export class AudioLLMService {
         errorStack: stack,
         totalTokens: { input: 0, output: 0 },
       });
-      throw new Error(`Audio LLM service error: ${message}`);
+      throw error;
     }
   }
 
@@ -739,29 +956,34 @@ export class AudioLLMService {
         parts.push(`cause=${String(e.cause)}`);
       }
     }
-    this.logger.error(`${prefix}: UPSTREAM ERROR — ${parts.join(" | ")}`);
+    this.logger.error(`${prefix}: UPSTREAM ERROR — ${capDetail(parts.join(" | "))}`);
 
     // Best-effort full dump including non-enumerable properties.
     try {
       const own = Object.getOwnPropertyNames(e);
       const dump: Record<string, unknown> = {};
       for (const k of own) dump[k] = (e as Record<string, unknown>)[k];
-      this.logger.error(`${prefix}: FULL ERROR DUMP — ${JSON.stringify(dump)}`);
+      this.logger.error(`${prefix}: FULL ERROR DUMP — ${capDetail(JSON.stringify(dump))}`);
     } catch {
       /* swallow circular */
     }
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Direct branch (audio.directUrl set) — OpenAI-style /audio/transcriptions
+  // Direct engine (link `directUrl` set) — OpenAI-style /audio/transcriptions
   // ─────────────────────────────────────────────────────────────────────────
 
+  /**
+   * One direct-engine attempt. A non-2xx answer is a `failure` classified by
+   * its status; a thrown error (network) propagates to the runner.
+   */
   private async callDirect(
     params: AudioCallParams,
-    audio: ConfigAiInterface["audio"],
+    settings: AudioLinkSettings,
     transcode: TranscodeResult,
-  ): Promise<TranscriptionResult> {
-    const directUrl = audio.directUrl as string; // narrowed by the caller
+    signal: AbortSignal,
+  ): Promise<AiAttemptOutcome<TranscriptionResult>> {
+    const directUrl = settings.directUrl as string; // narrowed by the caller
 
     const session: DumpSession = this.dumper.startSession({
       metadata: {
@@ -769,21 +991,21 @@ export class AudioLLMService {
         agentName: "audio_transcription",
         node_type: "audio_transcription",
       },
-      model: audio.model,
-      provider: audio.provider,
+      model: settings.model,
+      provider: settings.provider,
       temperature: params.temperature ?? 0.1,
     });
 
     try {
       const audioBuffer = await fs.promises.readFile(transcode.path);
 
-      // Request shape is CONFIG-DRIVEN (AUDIO_DIRECT_FORMAT) — never inferred:
+      // Request shape is CONFIG-DRIVEN (the link's directFormat) — never inferred:
       //   - "json"      → OpenRouter-style: JSON body with base64 `input_audio`
       //                   (no biasing prompt — a dedicated STT needs none).
       //   - "multipart" → OpenAI / self-hosted Whisper: multipart form-data (default).
       let headers: Record<string, string>;
       let body: string | FormData;
-      if (audio.directFormat === "json") {
+      if (settings.directFormat === "json") {
         // OpenRouter STT: the documented "complete working example" is ONLY the
         // required fields (model + input_audio). Optional language/temperature get
         // forwarded to the provider and some reject them (→ "Provider returned
@@ -792,37 +1014,49 @@ export class AudioLLMService {
         // pins a provider (e.g. "Together") to route around dead ones (Groq's
         // whisper-large-v3 endpoint 400s everything).
         const audioFormat = transcode.path.endsWith(".wav") ? "wav" : "mp3";
-        headers = { Authorization: `Bearer ${audio.apiKey}`, "Content-Type": "application/json" };
+        headers = { Authorization: `Bearer ${settings.apiKey}`, "Content-Type": "application/json" };
         body = JSON.stringify({
-          model: audio.model,
+          model: settings.model,
           input_audio: { data: audioBuffer.toString("base64"), format: audioFormat },
-          ...(audio.directProvider ? { provider: { order: [audio.directProvider], allow_fallbacks: false } } : {}),
+          ...(settings.directProvider
+            ? { provider: { order: [settings.directProvider], allow_fallbacks: false } }
+            : {}),
         });
       } else {
         const formData = new FormData();
         formData.append("file", new Blob([new Uint8Array(audioBuffer)], { type: "audio/mpeg" }), "audio.mp3");
-        formData.append("model", audio.model);
+        formData.append("model", settings.model);
         formData.append("prompt", params.prompt);
-        if (audio.language) formData.append("language", audio.language);
+        if (settings.language) formData.append("language", settings.language);
         formData.append("temperature", String(params.temperature ?? 0.1));
         formData.append("response_format", "json");
-        headers = { Authorization: `Bearer ${audio.apiKey}` };
+        headers = { Authorization: `Bearer ${settings.apiKey}` };
         body = formData;
       }
 
       this.logger.log(
-        `audio-direct: POST ${directUrl} format=${audio.directFormat || "multipart"} model=${audio.model} ` +
-          `language=${audio.language || "(unset)"} audioBytes=${audioBuffer.length} provider=${audio.provider}`,
+        `audio-direct: POST ${directUrl} format=${settings.directFormat || "multipart"} model=${settings.model} ` +
+          `language=${settings.language || "(unset)"} audioBytes=${audioBuffer.length} provider=${settings.provider}`,
       );
 
-      const response = await fetch(directUrl, { method: "POST", headers, body });
+      const response = await fetch(directUrl, { method: "POST", headers, body, signal });
 
       this.logger.log(`audio-direct: response status=${response.status}`);
 
       if (!response.ok) {
         const bodyText = await response.text().catch(() => "");
-        this.logger.error(`audio-direct: UPSTREAM ERROR — status=${response.status} body=${bodyText}`);
-        throw new Error(`HTTP ${response.status} — ${bodyText.slice(0, 500)}`);
+        this.logger.error(`audio-direct: UPSTREAM ERROR — status=${response.status} body=${capDetail(bodyText)}`);
+        session.close({
+          finalStatus: "error",
+          errorMessage: `HTTP ${response.status} — ${capDetail(bodyText)}`,
+          totalTokens: { input: 0, output: 0 },
+        });
+        return {
+          kind: "failure",
+          failureClass: classifyStatus(response.status),
+          status: response.status,
+          detail: bodyText,
+        };
       }
 
       const json = (await response.json().catch(() => ({}))) as { text?: unknown; usage?: unknown };
@@ -830,11 +1064,9 @@ export class AudioLLMService {
 
       // The usage block is the engine's own accounting: OpenRouter reports
       // `{seconds, input_tokens, output_tokens, cost}`, cost being what it
-      // actually charged. Reading it is what makes this path billable at all —
-      // it used to be discarded and hardcoded to {0,0}, and the zero-token rule
-      // in persistUsage then wrote no usage record, so entire sessions
-      // transcribed for free. Endpoints that report nothing still yield
-      // {0,0}/undefined and fall through to the per-minute clock.
+      // actually charged. Reading it is what makes this path billable at all.
+      // Endpoints that report nothing yield {0,0}/undefined and fall through to
+      // the per-minute clock.
       const { tokens, providerCost, providerSeconds } = parseDirectUsage(json.usage);
 
       this.logger.log(
@@ -846,11 +1078,14 @@ export class AudioLLMService {
       session.recordResponse({ content: text, tokenUsage: tokens });
       session.close({ finalStatus: "success", totalTokens: tokens });
       return {
-        text,
-        tokenUsage: tokens,
-        audioSeconds: transcode.durationSeconds,
-        ...(providerCost !== undefined ? { providerCost } : {}),
-        ...(providerSeconds !== undefined ? { providerSeconds } : {}),
+        kind: "success",
+        value: {
+          text,
+          tokenUsage: tokens,
+          audioSeconds: transcode.durationSeconds,
+          ...(providerCost !== undefined ? { providerCost } : {}),
+          ...(providerSeconds !== undefined ? { providerSeconds } : {}),
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -861,7 +1096,7 @@ export class AudioLLMService {
         errorStack: stack,
         totalTokens: { input: 0, output: 0 },
       });
-      throw new Error(`Audio LLM service error: ${message}`);
+      throw error;
     }
   }
 }

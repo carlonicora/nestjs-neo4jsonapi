@@ -8,6 +8,7 @@ export const AI_CONNECTION_TYPES = [
   "embedder",
   "transcriber",
   "documentAi",
+  "decision",
 ] as const;
 export type AiConnectionType = (typeof AI_CONNECTION_TYPES)[number];
 

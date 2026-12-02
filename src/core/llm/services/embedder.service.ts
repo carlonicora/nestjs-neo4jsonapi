@@ -7,7 +7,7 @@ import { TokenUsageType } from "../../../foundations/tokenusage/enums/tokenusage
 import { TokenUsageService } from "../../../foundations/tokenusage/services/tokenusage.service";
 import { ModelService } from "../../llm/services/model.service";
 import { AiConnectionType, ResolvedAiCandidate } from "../interfaces/ai-candidate.interface";
-import { isTransientNetworkError } from "./llm.service";
+import { isTransientNetworkError } from "./ai-failure";
 
 /**
  * The failover surface `ModelService` gained with DB-backed AI connections,
@@ -44,6 +44,15 @@ const MAX_EMBED_INPUT_TOKENS = 8000;
 /** Cut points are snapped to whitespace so slices break between words. */
 const WHITESPACE = /\s/;
 
+/**
+ * Per-invocation record of the embedder link last attempted, so usage is
+ * priced and labelled with the connection that served the call. When one
+ * invocation used several links (slices failing over) the last one wins.
+ */
+interface ServingLinkHolder {
+  link?: ResolvedAiCandidate;
+}
+
 @Injectable()
 export class EmbedderService {
   private readonly logger = new Logger(EmbedderService.name);
@@ -73,8 +82,11 @@ export class EmbedderService {
    */
   private async withCandidateFailover<T>(
     work: (embedder: ReturnType<ModelService["getEmbedder"]>) => Promise<T>,
+    serving: ServingLinkHolder,
   ): Promise<T> {
     try {
+      // The same first healthy link getEmbedder() builds from.
+      serving.link = this.currentEmbedderLink() ?? serving.link;
       return await work(this.modelService.getEmbedder());
     } catch (error) {
       if (!isTransientNetworkError(error)) throw error;
@@ -83,8 +95,14 @@ export class EmbedderService {
       this.logger.warn(
         `Embedder connection ${failed.connectionId} failed transiently — retrying once on the next candidate: ${String(error)}`,
       );
+      serving.link = this.currentEmbedderLink() ?? serving.link;
       return work(this.modelService.getEmbedder());
     }
+  }
+
+  /** The first link of the embedder chain: the one `getEmbedder()` builds from. */
+  private currentEmbedderLink(): ResolvedAiCandidate | undefined {
+    return this.modelService.getCandidatesForType("embedder")[0];
   }
 
   /**
@@ -108,17 +126,19 @@ export class EmbedderService {
   }
 
   async vectoriseText(params: { text: string; attribution?: EmbedderAttribution }): Promise<any> {
+    const serving: ServingLinkHolder = {};
     try {
-      const result = await this.embedGuarded(params.text, params.attribution);
-      await this.persistUsage([params.text], params.attribution);
+      const result = await this.embedGuarded(params.text, serving, params.attribution);
+      await this.persistUsage([params.text], params.attribution, serving.link);
       return result;
     } catch (error) {
-      await this.persistUsageOnFailure([params.text], params.attribution, error);
+      await this.persistUsageOnFailure([params.text], params.attribution, serving.link, error);
       throw error;
     }
   }
 
   async vectoriseTextBatch(texts: string[], attribution?: EmbedderAttribution): Promise<any[]> {
+    const serving: ServingLinkHolder = {};
     try {
       const sliced = texts.map((text) => this.splitByTokenBudget(text));
       const withinBudget: number[] = [];
@@ -129,20 +149,21 @@ export class EmbedderService {
       // The texts that fit still travel as ONE provider batch, in input order —
       // batching is why vectoriseTextBatch exists (chunk.repository.ts:405).
       if (withinBudget.length > 0) {
-        const vectors = await this.withCandidateFailover((embedder) =>
-          embedder.embedDocuments(withinBudget.map((index) => texts[index])),
+        const vectors = await this.withCandidateFailover(
+          (embedder) => embedder.embedDocuments(withinBudget.map((index) => texts[index])),
+          serving,
         );
         withinBudget.forEach((index, position) => (result[index] = vectors[position]));
       }
       for (const index of oversized) {
         this.warnOversizedInput(texts[index], sliced[index].length, attribution);
-        result[index] = this.meanPool(await this.embedSlices(sliced[index]));
+        result[index] = this.meanPool(await this.embedSlices(sliced[index], serving));
       }
 
-      await this.persistUsage(texts, attribution);
+      await this.persistUsage(texts, attribution, serving.link);
       return result;
     } catch (error) {
-      await this.persistUsageOnFailure(texts, attribution, error);
+      await this.persistUsageOnFailure(texts, attribution, serving.link, error);
       throw error;
     }
   }
@@ -153,11 +174,15 @@ export class EmbedderService {
    * slice vectors are mean-pooled, so the caller always gets exactly one vector
    * for one text and no oversized request ever reaches the provider.
    */
-  private async embedGuarded(text: string, attribution?: EmbedderAttribution): Promise<number[]> {
+  private async embedGuarded(
+    text: string,
+    serving: ServingLinkHolder,
+    attribution?: EmbedderAttribution,
+  ): Promise<number[]> {
     const slices = this.splitByTokenBudget(text);
-    if (slices.length === 1) return this.withCandidateFailover((embedder) => embedder.embedQuery(text));
+    if (slices.length === 1) return this.withCandidateFailover((embedder) => embedder.embedQuery(text), serving);
     this.warnOversizedInput(text, slices.length, attribution);
-    return this.meanPool(await this.embedSlices(slices));
+    return this.meanPool(await this.embedSlices(slices, serving));
   }
 
   /**
@@ -165,10 +190,10 @@ export class EmbedderService {
    * walks its sub-batches one at a time (rate-limited-embedder.ts:77) so a
    * single large input never raids the shared token bucket in one burst.
    */
-  private async embedSlices(slices: string[]): Promise<number[][]> {
+  private async embedSlices(slices: string[], serving: ServingLinkHolder): Promise<number[][]> {
     const vectors: number[][] = [];
     for (const slice of slices)
-      vectors.push(await this.withCandidateFailover((embedder) => embedder.embedQuery(slice)));
+      vectors.push(await this.withCandidateFailover((embedder) => embedder.embedQuery(slice), serving));
     return vectors;
   }
 
@@ -258,8 +283,8 @@ export class EmbedderService {
     return norm > 0 ? mean.map((value) => value / norm) : mean;
   }
 
-  /** Lazily-built tokenizer for the configured embedder model; null after a failed init. */
-  private tokenizer: Tiktoken | null | undefined;
+  /** Tokenizer per embedder model, built lazily; null when tiktoken does not know the model. */
+  private readonly tokenizers = new Map<string, Tiktoken | null>();
 
   /**
    * Embedding providers return vectors only — no usage figures — so tokens are
@@ -270,21 +295,32 @@ export class EmbedderService {
    * One record per service invocation (a batch is one record), attribution
    * opt-in exactly like LLMService.persistUsage, floor-exempt (applyMinimum
    * false): sub-cent embedding calls must never floor to 0.1 credits.
+   *
+   * Priced and labelled with `link`, the connection that served the call (else
+   * the first link of the chain): its own rate, falling back to the `.env`
+   * embedder rate when the link has none. Tokens are counted with that link's
+   * model tokenizer. Nothing is recorded under MOCK_AI.
    */
   private async persistUsage(
     texts: string[],
-    attribution?: EmbedderAttribution,
+    attribution: EmbedderAttribution | undefined,
+    link: ResolvedAiCandidate | undefined,
     /** Failure path only: a zero-token operation records nothing. See {@link persistUsageOnFailure}. */
     skipWhenZeroTokens = false,
   ): Promise<void> {
     if (!attribution?.relationshipId || !attribution?.relationshipType) return;
-    const embedderConfig = this.config.get<ConfigAiInterface>("ai")?.embedder;
-    const rate = embedderConfig?.inputCostPer1MTokens ?? 0;
+    const aiConfig = this.config.get<ConfigAiInterface>("ai");
+    if (aiConfig?.mock) return;
+    const embedderConfig = aiConfig?.embedder;
+    const serving = link ?? this.currentEmbedderLink();
+    const rate = serving?.inputCostPer1MTokens ?? embedderConfig?.inputCostPer1MTokens ?? 0;
     if (rate <= 0) return;
     const recorder = this.tokenUsageRecorder ?? this.tokenUsageService;
     if (!recorder) return;
+    const model = serving?.model || embedderConfig?.model;
+    const provider = serving?.provider || embedderConfig?.provider;
     try {
-      const tokens = this.countTokens(texts, embedderConfig);
+      const tokens = this.countTokens(texts, model, embedderConfig);
       if (skipWhenZeroTokens && tokens === 0) return;
       await recorder.recordTokenUsage({
         tokens: { input: tokens, output: 0 },
@@ -293,11 +329,11 @@ export class EmbedderService {
         relationshipType: attribution.relationshipType,
         applyMinimum: false,
         costOverride: (tokens * rate) / 1_000_000,
-        // Priced with costOverride at the EMBEDDER rate, so the recorder cannot
-        // infer the tier — name it, or the record would credit the base LLM with
-        // a call it never made.
-        model: embedderConfig?.model,
-        provider: embedderConfig?.provider,
+        // Priced with costOverride at the serving link's rate, so the recorder
+        // cannot infer the tier — name it, or the record would credit the base
+        // LLM with a call it never made.
+        model,
+        provider,
       });
     } catch (err) {
       this.logger.warn(`Embedding usage persistence failed — continuing: ${String(err)}`);
@@ -336,11 +372,13 @@ export class EmbedderService {
    */
   private async persistUsageOnFailure(
     texts: string[],
-    attribution?: EmbedderAttribution,
+    attribution: EmbedderAttribution | undefined,
+    /** The last attempted link; persistUsage falls back to the chain's first link. */
+    link: ResolvedAiCandidate | undefined,
     error?: unknown,
   ): Promise<void> {
     if (!this.providerServedWork(error)) return;
-    await this.persistUsage(texts, attribution, true);
+    await this.persistUsage(texts, attribution, link, true);
   }
 
   /**
@@ -387,29 +425,40 @@ export class EmbedderService {
    * the oversize guard slices by the same measure the provider charges by.
    */
   private countText(text: string): number {
-    return this.countTokens([text], this.config.get<ConfigAiInterface>("ai")?.embedder);
+    const embedderConfig = this.config.get<ConfigAiInterface>("ai")?.embedder;
+    return this.countTokens([text], this.currentEmbedderLink()?.model || embedderConfig?.model, embedderConfig);
   }
 
-  private countTokens(texts: string[], embedderConfig: ConfigAiInterface["embedder"]): number {
-    if (this.tokenizer === undefined) {
-      // Try the raw model name, then the provider-prefixed form normalised
-      // ("azure/openai/text-embedding-3-large@francecentral" → "text-embedding-3-large").
-      const raw = embedderConfig?.model ?? "";
-      const normalised = raw.split("/").pop()?.split("@")[0] ?? raw;
-      this.tokenizer = null;
-      for (const candidate of [raw, normalised]) {
-        try {
-          this.tokenizer = encodingForModel(candidate as TiktokenModel);
-          break;
-        } catch {
-          /* not a tiktoken model — try next candidate, else heuristic fallback */
-        }
-      }
-    }
-    if (this.tokenizer) {
-      return texts.reduce((sum, t) => sum + this.tokenizer!.encode(t).length, 0);
+  private countTokens(
+    texts: string[],
+    model: string | undefined,
+    embedderConfig: ConfigAiInterface["embedder"],
+  ): number {
+    const tokenizer = this.tokenizerFor(model ?? "");
+    if (tokenizer) {
+      return texts.reduce((sum, t) => sum + tokenizer.encode(t).length, 0);
     }
     const charsPerToken = embedderConfig?.rateLimit?.charsPerToken || 4;
     return texts.reduce((sum, t) => sum + Math.ceil(t.length / charsPerToken), 0);
+  }
+
+  /** The tokenizer of `model`, cached per model; null when tiktoken does not know it. */
+  private tokenizerFor(model: string): Tiktoken | null {
+    const cached = this.tokenizers.get(model);
+    if (cached !== undefined) return cached;
+    // Try the raw model name, then the provider-prefixed form normalised
+    // ("azure/openai/text-embedding-3-large@francecentral" → "text-embedding-3-large").
+    const normalised = model.split("/").pop()?.split("@")[0] ?? model;
+    let tokenizer: Tiktoken | null = null;
+    for (const candidate of [model, normalised]) {
+      try {
+        tokenizer = encodingForModel(candidate as TiktokenModel);
+        break;
+      } catch {
+        /* not a tiktoken model — try next candidate, else heuristic fallback */
+      }
+    }
+    this.tokenizers.set(model, tokenizer);
+    return tokenizer;
   }
 }

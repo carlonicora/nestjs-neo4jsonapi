@@ -156,6 +156,13 @@ export interface AudioTierConfig {
    * everything — pin "Together" instead). Set via AUDIO_DIRECT_PROVIDER.
    */
   directProvider?: string;
+  /**
+   * Per-attempt timeout of one transcription request, in milliseconds. Driven
+   * by AUDIO_REQUEST_TIMEOUT_MS (default 600000), shared by both audio tiers.
+   * Optional so hand-built configs keep compiling; AudioLLMService falls back to
+   * 600000 when it is missing.
+   */
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -246,7 +253,9 @@ export interface ConfigAiInterface {
    * Driven by DOCUMENT_AI_{ENABLED,PROVIDER,API_KEY,MODEL,URL,API_VERSION,COST_PER_PAGE}.
    */
   documentAi: {
+    /** Not read by DocumentAiService; kept for apps that read it. */
     enabled: boolean;
+    /** Not read by DocumentAiService; kept for apps that read it. */
     provider: string;
     apiKey: string;
     model: string;
@@ -254,13 +263,34 @@ export interface ConfigAiInterface {
     apiVersion?: string;
     /**
      * € per OCR page, driven by DOCUMENT_AI_COST_PER_PAGE. OCR is billed per page and
-     * returns no token counts, so callers charge `pages * costPerPage` as the
-     * `costOverride` on the usage record. Like every monetary value in this config it is
+     * returns no token counts, so `DocumentAiService.extract()` charges `pages * costPerPage`
+     * as the `costOverride` when given a relationship (callers that record pages
+     * themselves must not also pass one). Like every monetary value in this config it is
      * expressed in EUROS (see `config.credits.interface.ts` — "ALL monetary values here …
      * are expressed in EUROS"). 0 or unset → OCR pages are free and no usage record is
      * written for them.
      */
     costPerPage?: number;
+  };
+  /**
+   * Decision model (yes/no, pick-one and score judgements) — see DecisionLLMService.
+   * Driven by AI_DECISION_{PROVIDER,API_KEY,URL,MODEL,REGION,ALLOW_FALLBACKS,
+   * INPUT_COST_PER_1M_TOKENS,CACHED_INPUT_COST_PER_1M_TOKENS}. Empty strings mean unset.
+   * Never falls back to the chat block `ai`.
+   */
+  decision: {
+    /** "openai" | "openrouter"; "" = unset. */
+    provider: string;
+    apiKey: string;
+    /** "" = DecisionLLMService uses the provider's default endpoint. */
+    url: string;
+    model: string;
+    /** OpenRouter only: pins routing to this provider; undefined = no pin. */
+    region?: string;
+    /** OpenRouter only; true unless AI_DECISION_ALLOW_FALLBACKS is exactly "false". */
+    allowFallbacks: boolean;
+    inputCostPer1MTokens: number;
+    cachedInputCostPer1MTokens: number;
   };
   /** Normal tier — the default model. */
   ai: AiTierConfig;

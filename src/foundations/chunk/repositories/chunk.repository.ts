@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
 import { buildEmbedderAttribution } from "../../../agents/common/usage-attribution";
 import { AiStatus } from "../../../common/enums/ai.status";
@@ -8,6 +8,7 @@ import { AI_SOURCE_QUERY, AiSourceQueryProvider } from "../../../common/reposito
 import { DataLimits } from "../../../common/types/data.limits";
 import { EmbedderAttribution, EmbedderService } from "../../../core";
 import { ModelService } from "../../../core/llm/services/model.service";
+import { VectorIndexSizeCheckService } from "../../../core/llm/services/vector-index-size-check.service";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../core/security/services/security.service";
 import { Chunk, ChunkDescriptor } from "../../chunk/entities/chunk.entity";
@@ -34,6 +35,7 @@ export class ChunkRepository implements OnModuleInit {
     private readonly securityService: SecurityService,
     @Inject(AI_SOURCE_QUERY) private readonly aiSourceQuery: AiSourceQueryProvider,
     private readonly agentScope: AgentScopeFilterService,
+    @Optional() private readonly vectorIndexSizeCheck?: VectorIndexSizeCheckService,
   ) {}
 
   async onModuleInit() {
@@ -53,6 +55,7 @@ export class ChunkRepository implements OnModuleInit {
         }};
         `,
     });
+    await this.vectorIndexSizeCheck?.register("chunks");
 
     await this.neo4j.writeOne({
       query: `CREATE FULLTEXT INDEX chunk_content_search IF NOT EXISTS FOR (chunk:Chunk) ON EACH [chunk.content]`,
@@ -76,6 +79,7 @@ export class ChunkRepository implements OnModuleInit {
         }};
         `,
     });
+    await this.vectorIndexSizeCheck?.register("chunks");
   }
 
   async findAllChunks(): Promise<Chunk[]> {

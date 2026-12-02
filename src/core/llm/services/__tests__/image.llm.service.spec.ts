@@ -1,7 +1,9 @@
 import { Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test, type TestingModule } from "@nestjs/testing";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { ResolvedAiCandidate } from "../../interfaces/ai-candidate.interface";
+import { MOCK_SERVED_BY } from "../../interfaces/ai-served-by.interface";
 import { ImageLLMService } from "../image.llm.service";
 import { ModelService } from "../model.service";
 import { ContentModerationError } from "../vision.llm.service";
@@ -10,6 +12,13 @@ describe("ImageLLMService", () => {
   let service: ImageLLMService;
   let modelService: { getCandidatesForType: Mock; notifyCandidateFailure: Mock };
   let fetchMock: Mock;
+  let aiConfig: { mock: boolean };
+  let chain: ResolvedAiCandidate[];
+
+  /** Sets the "image" chain the stubbed ModelService resolves. */
+  const setChain = (links: ResolvedAiCandidate[]) => {
+    chain = links;
+  };
 
   /**
    * One link of the "image" connection chain. Defaults to the env link; a test
@@ -60,18 +69,29 @@ describe("ImageLLMService", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
 
+    // The real ModelService applies the runner's `usable` filter, so the stub
+    // does too: a test sets the chain with `setChain`.
+    chain = [makeCandidate()];
     modelService = {
-      getCandidatesForType: vi.fn().mockReturnValue([makeCandidate()]),
+      getCandidatesForType: vi.fn((_type: string, usable?: (candidate: ResolvedAiCandidate) => boolean) =>
+        chain.filter((candidate) => !usable || usable(candidate)),
+      ),
       notifyCandidateFailure: vi.fn(),
     };
+    aiConfig = { mock: false };
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    // The service logs upstream failures at error level; keep the suite quiet.
+    // The runner logs failed attempts (warn) and failed calls (error); keep the suite quiet.
     vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
 
     const moduleRef: TestingModule = await Test.createTestingModule({
-      providers: [ImageLLMService, { provide: ModelService, useValue: modelService }],
+      providers: [
+        ImageLLMService,
+        { provide: ModelService, useValue: modelService },
+        { provide: ConfigService, useValue: { get: vi.fn((key: string) => (key === "ai" ? aiConfig : undefined)) } },
+      ],
     }).compile();
 
     service = moduleRef.get(ImageLLMService);
@@ -88,7 +108,7 @@ describe("ImageLLMService", () => {
 
       await service.generate({ prompt: "p" });
 
-      expect(modelService.getCandidatesForType).toHaveBeenCalledWith("image");
+      expect(modelService.getCandidatesForType).toHaveBeenCalledWith("image", expect.any(Function));
     });
 
     it("serves from the FIRST link of the chain (a DB connection outranks env)", async () => {
@@ -99,7 +119,7 @@ describe("ImageLLMService", () => {
         model: "db/model",
         url: "https://db.example.com/v1",
       });
-      modelService.getCandidatesForType.mockReturnValue([db, makeCandidate()]);
+      setChain([db, makeCandidate()]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
 
       await service.generate({ prompt: "p" });
@@ -112,7 +132,7 @@ describe("ImageLLMService", () => {
 
     it("skips unusable links (no model / no url) instead of calling them", async () => {
       const bare = makeCandidate({ model: "", url: "" });
-      modelService.getCandidatesForType.mockReturnValue([bare, makeCandidate()]);
+      setChain([bare, makeCandidate()]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
 
       await service.generate({ prompt: "p" });
@@ -122,7 +142,7 @@ describe("ImageLLMService", () => {
     });
 
     it("fails fast, without calling any provider, when no link of the chain is usable", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "", url: "" })]);
+      setChain([makeCandidate({ model: "", url: "" })]);
 
       await expect(service.generate({ prompt: "p" })).rejects.toThrow(
         /Image generation is not configured.*does not fall back to the AI_\*/s,
@@ -156,7 +176,7 @@ describe("ImageLLMService", () => {
     });
 
     it("omits the Authorization header when the connection has no api key (custom endpoints)", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ apiKey: "" })]);
+      setChain([makeCandidate({ apiKey: "" })]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
 
       await service.generate({ prompt: "p" });
@@ -185,7 +205,7 @@ describe("ImageLLMService", () => {
     });
 
     it("strips trailing slashes from the connection url before appending the path", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ url: "https://openrouter.ai/api/v1///" })]);
+      setChain([makeCandidate({ url: "https://openrouter.ai/api/v1///" })]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
 
       await service.generate({ prompt: "p" });
@@ -264,9 +284,7 @@ describe("ImageLLMService", () => {
     });
 
     it("leaves `rates` undefined when the serving connection declares no costs", async () => {
-      modelService.getCandidatesForType.mockReturnValue([
-        makeCandidate({ inputCostPer1MTokens: undefined, outputCostPer1MTokens: undefined }),
-      ]);
+      setChain([makeCandidate({ inputCostPer1MTokens: undefined, outputCostPer1MTokens: undefined })]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
 
       const result = await service.generate({ prompt: "p" });
@@ -278,20 +296,42 @@ describe("ImageLLMService", () => {
   });
 
   describe("failure paths", () => {
-    it("rejects with the provider response when the payload carries no image", async () => {
-      fetchMock.mockResolvedValueOnce(okResponse({ choices: [{ message: { content: "I cannot do that." } }] }));
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
 
-      await expect(service.generate({ prompt: "p" })).rejects.toThrow(
-        /Image generation returned no image\. Provider response:.*I cannot do that\./s,
+    /** Runs a generation to completion, advancing past every retry delay. */
+    const settle = async <T>(pending: Promise<T>, ms = 20_000) => {
+      const settled = pending.then(
+        (value) => ({ value, error: undefined as unknown }),
+        (error: unknown) => ({ value: undefined, error }),
       );
+      await vi.advanceTimersByTimeAsync(ms);
+      return settled;
+    };
+
+    it("rejects with the provider response when the payload carries no image, after the attempt limit", async () => {
+      fetchMock.mockResolvedValue(okResponse({ choices: [{ message: { content: "I cannot do that." } }] }));
+
+      const { error } = await settle(service.generate({ prompt: "p" }));
+
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toMatch(
+        /^Image generation failed — Image generation returned no image\. Provider response:.*I cannot do that\./s,
+      );
+      // Unusable output is retried, but the working connection is never cooled.
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
     });
 
     it("rejects when the provider returns a remote URL instead of a base64 data URL", async () => {
-      fetchMock.mockResolvedValueOnce(okResponse(imageResponse("https://cdn.example.com/img.png")));
+      fetchMock.mockResolvedValue(okResponse(imageResponse("https://cdn.example.com/img.png")));
 
-      await expect(service.generate({ prompt: "p" })).rejects.toThrow(
+      const { error } = await settle(service.generate({ prompt: "p" }));
+
+      expect((error as Error).message).toContain(
         "Image generation returned an unexpected image payload (expected a base64 data URL)",
       );
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
     });
 
     it("raises ContentModerationError when a refusal mentions a content policy", async () => {
@@ -309,14 +349,132 @@ describe("ImageLLMService", () => {
       await expect(service.generate({ prompt: "p" })).rejects.toThrow(ContentModerationError);
     });
 
-    it("rejects on a non-retryable HTTP 500 without exhausting the retry budget or cooling anything down", async () => {
-      fetchMock.mockResolvedValue(errorResponse(500, "upstream exploded"));
+    it("500 on link 1 moves to link 2", async () => {
+      const first = makeCandidate({ connectionId: "conn-1", url: "https://db.example.com/v1" });
+      setChain([first, makeCandidate()]);
+      fetchMock
+        .mockResolvedValueOnce(errorResponse(500, "upstream exploded"))
+        .mockResolvedValueOnce(okResponse(imageResponse()));
 
-      await expect(service.generate({ prompt: "p" })).rejects.toThrow("HTTP 500 — upstream exploded");
+      const result = await service.generate({ prompt: "p" });
 
-      // A 500 is not a rate limit, so withRetry rethrows on the first attempt.
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.imageBase64).toBe("data:image/png;base64,AAA");
+      expect(fetchMock.mock.calls[1][0]).toBe("https://openrouter.ai/api/v1/chat/completions");
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledWith(first);
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it("2xx with no image on link 1, image on link 2: image from link 2, link 1 not cooled", async () => {
+      setChain([makeCandidate({ connectionId: "conn-1", url: "https://db.example.com/v1" }), makeCandidate()]);
+      fetchMock
+        .mockResolvedValueOnce(okResponse({ choices: [{ message: { content: "no picture today" } }] }))
+        .mockResolvedValueOnce(okResponse(imageResponse("data:image/png;base64,LINK2")));
+
+      const result = await service.generate({ prompt: "p" });
+
+      expect(result.imageBase64).toBe("data:image/png;base64,LINK2");
+      expect(result.servedBy?.connectionId).toBe("env:image");
       expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
+    it("all attempts fail with status 503: the message starts with HTTP 503 — ", async () => {
+      fetchMock.mockResolvedValue(errorResponse(503, "service unavailable"));
+
+      const { error } = await settle(service.generate({ prompt: "p" }));
+
+      expect((error as Error).message).toBe("HTTP 503 — service unavailable");
+      expect((error as Error).cause).toBeDefined();
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    it("a long error body: full text on the cause, 500 characters in the message", async () => {
+      const longBody = "e".repeat(3000);
+      fetchMock.mockResolvedValue(errorResponse(400, longBody));
+
+      const { error } = await settle(service.generate({ prompt: "p" }));
+
+      expect((error as Error).message).toBe(`HTTP 400 — ${"e".repeat(500)}`);
+      expect(((error as Error).cause as { details: { detail: string } }).details.detail).toBe(longBody);
+    });
+
+    it("last attempt timed out: the message starts with Image generation failed — timed out", async () => {
+      // The request never answers; the runner's 120 s timer ends every attempt.
+      fetchMock.mockImplementation(() => new Promise(() => undefined));
+
+      const { error } = await settle(service.generate({ prompt: "p" }), 5 * 120_000 + 20_000);
+
+      expect((error as Error).message).toMatch(/^Image generation failed — timed out/);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    it("threads the runner's abort signal into every fetch", async () => {
+      fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
+
+      await service.generate({ prompt: "p" });
+
+      expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it("5 attempts on one link with delays 1/2/4/8 s", async () => {
+      fetchMock.mockResolvedValue(errorResponse(503, "busy"));
+      // No jitter, so each delay is exact.
+      vi.spyOn(Math, "random").mockReturnValue(0);
+
+      const pending = service.generate({ prompt: "p" });
+      const settled = pending.catch((error: unknown) => error);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+
+      expect(await settled).toBeInstanceOf(Error);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe("servedBy", () => {
+    it("names the serving link's id, provider, model and rates", async () => {
+      setChain([makeCandidate({ source: "db", connectionId: "conn-7", provider: "openrouter", model: "db/model" })]);
+      fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
+
+      const result = await service.generate({ prompt: "p" });
+
+      expect(result.servedBy).toEqual({
+        connectionId: "conn-7",
+        provider: "openrouter",
+        model: "db/model",
+        inputCostPer1MTokens: 0.25,
+        outputCostPer1MTokens: 30,
+      });
+    });
+  });
+
+  describe("MOCK_AI", () => {
+    it("returns a 1×1 PNG at no cost, served by the mock connection, without resolving or calling anything", async () => {
+      aiConfig.mock = true;
+      setChain([]);
+
+      const result = await service.generate({ prompt: "p" });
+
+      expect(result.imageBase64).toMatch(/^data:image\/png;base64,/);
+      expect(result.mimeType).toBe("image/png");
+      expect(result.cost).toBe(0);
+      expect(result.tokenUsage).toEqual({ input: 0, output: 0 });
+      expect(result.rates).toBeUndefined();
+      expect(result.servedBy).toEqual(MOCK_SERVED_BY);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(modelService.getCandidatesForType).not.toHaveBeenCalled();
     });
   });
 
@@ -349,7 +507,7 @@ describe("ImageLLMService", () => {
         url: "https://db.example.com/v1",
       });
       const second = makeCandidate();
-      modelService.getCandidatesForType.mockReturnValue([first, second]);
+      setChain([first, second]);
       fetchMock
         .mockResolvedValueOnce(errorResponse(429, "rate limited"))
         .mockResolvedValueOnce(okResponse(imageResponse()));
@@ -365,7 +523,7 @@ describe("ImageLLMService", () => {
       expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe("Bearer sk-image-test");
     });
 
-    it("gives up after MAX_RETRIES consecutive rate limits, cooling the connection down each time", async () => {
+    it("gives up after 5 consecutive rate limits, cooling the connection down once", async () => {
       fetchMock.mockResolvedValue(errorResponse(429, "rate limited"));
 
       const pending = service.generate({ prompt: "p" });
@@ -376,9 +534,9 @@ describe("ImageLLMService", () => {
       await settled;
 
       expect(fetchMock).toHaveBeenCalledTimes(5);
-      // Marked on every attempt INCLUDING the last: the cooldown outlives the
-      // call so the next request starts on a healthier connection.
-      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(5);
+      // Cooled once per failing link, when the call ends: the cooldown outlives
+      // the call so the next request starts on a healthier connection.
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(1);
     });
   });
   describe("wire format fallback", () => {
@@ -406,7 +564,7 @@ describe("ImageLLMService", () => {
     });
 
     it("retries with modalities [image] when the model refuses [image, text], and remembers it", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "microsoft/mai-image-2.7-flash" })]);
+      setChain([makeCandidate({ model: "microsoft/mai-image-2.7-flash" })]);
       fetchMock
         .mockResolvedValueOnce(modalitiesRefusal())
         .mockResolvedValueOnce(okResponse(imageResponse()))
@@ -432,7 +590,7 @@ describe("ImageLLMService", () => {
     });
 
     it("moves to POST /images when the model refuses chat/completions, and parses its answer", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "meta/muse-image" })]);
+      setChain([makeCandidate({ model: "meta/muse-image" })]);
       fetchMock
         .mockResolvedValueOnce(chatEndpointRefusal("meta/muse-image"))
         .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
@@ -452,11 +610,35 @@ describe("ImageLLMService", () => {
         tokenUsage: { input: 6, output: 4175 },
         cost: 0.009,
         rates: { inputCostPer1MTokens: 0.25, outputCostPer1MTokens: 30 },
+        servedBy: {
+          connectionId: "env:image",
+          provider: "openrouter",
+          model: "meta/muse-image",
+          inputCostPer1MTokens: 0.25,
+          outputCostPer1MTokens: 30,
+        },
       });
+      // A format refusal stays inside the one attempt: nothing is cooled.
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
+    it("404 then success on the images route is one attempt, no cooldown", async () => {
+      setChain([makeCandidate({ model: "y/model" }), makeCandidate()]);
+      fetchMock
+        .mockResolvedValueOnce(chatEndpointRefusal("y/model"))
+        .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
+
+      const result = await service.generate({ prompt: "p" });
+
+      expect(result.servedBy?.model).toBe("y/model");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[1][0]).toBe("https://openrouter.ai/api/v1/images");
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+      expect(Logger.prototype.warn).not.toHaveBeenCalled();
     });
 
     it("walks image-only modalities then the images endpoint when both chat formats are refused", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
+      setChain([makeCandidate({ model: "x/model" })]);
       fetchMock
         .mockResolvedValueOnce(modalitiesRefusal())
         .mockResolvedValueOnce(chatEndpointRefusal("x/model"))
@@ -475,7 +657,7 @@ describe("ImageLLMService", () => {
     });
 
     it("omits aspect_ratio on the images endpoint when none is passed, and defaults the mime type to png", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
+      setChain([makeCandidate({ model: "x/model" })]);
       fetchMock
         .mockResolvedValueOnce(chatEndpointRefusal("x/model"))
         .mockResolvedValueOnce(okResponse(imagesEndpointResponse("CCC", null)));
@@ -487,22 +669,27 @@ describe("ImageLLMService", () => {
     });
 
     it("rejects when the images endpoint answers without an image", async () => {
-      modelService.getCandidatesForType.mockReturnValue([makeCandidate({ model: "x/model" })]);
-      fetchMock.mockResolvedValueOnce(chatEndpointRefusal("x/model")).mockResolvedValueOnce(okResponse({ data: [] }));
+      vi.useFakeTimers();
+      setChain([makeCandidate({ model: "x/model" })]);
+      fetchMock.mockResolvedValueOnce(chatEndpointRefusal("x/model")).mockResolvedValue(okResponse({ data: [] }));
 
-      await expect(service.generate({ prompt: "p" })).rejects.toThrow("Image generation returned no image");
+      const pending = service.generate({ prompt: "p" });
+      const settled = expect(pending).rejects.toThrow("Image generation returned no image");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settled;
+      vi.useRealTimers();
     });
 
     it("keeps one remembered format per model, so another model starts from the default again", async () => {
       const muse = makeCandidate({ model: "meta/muse-image" });
       const gemini = makeCandidate();
-      modelService.getCandidatesForType.mockReturnValue([muse]);
+      setChain([muse]);
       fetchMock
         .mockResolvedValueOnce(chatEndpointRefusal("meta/muse-image"))
         .mockResolvedValueOnce(okResponse(imagesEndpointResponse()));
       await service.generate({ prompt: "p" });
 
-      modelService.getCandidatesForType.mockReturnValue([gemini]);
+      setChain([gemini]);
       fetchMock.mockResolvedValueOnce(okResponse(imageResponse()));
       await service.generate({ prompt: "p" });
 
@@ -514,7 +701,9 @@ describe("ImageLLMService", () => {
       fetchMock.mockResolvedValueOnce(errorResponse(404, '{"error":{"message":"No endpoint found for model"}}'));
 
       await expect(service.generate({ prompt: "p" })).rejects.toThrow("HTTP 404");
+      // A 404 is "broken": the only link is not retried, and it is cooled down.
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(1);
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
   });
@@ -544,7 +733,7 @@ describe("ImageLLMService", () => {
     const bodyOf = (call = 0) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
 
     it("posts to /image/generate on the configured base URL", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       await service.generate({ prompt: "a lighthouse" });
@@ -554,9 +743,7 @@ describe("ImageLLMService", () => {
     });
 
     it("uses a url that already names the endpoint verbatim, so a gateway stays configurable", async () => {
-      modelService.getCandidatesForType.mockReturnValue([
-        veniceCandidate({ url: "https://gateway.example.com/venice/image/generate" }),
-      ]);
+      setChain([veniceCandidate({ url: "https://gateway.example.com/venice/image/generate" })]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       await service.generate({ prompt: "a lighthouse" });
@@ -565,7 +752,7 @@ describe("ImageLLMService", () => {
     });
 
     it("sends the connection's generation defaults and omits everything unset", async () => {
-      modelService.getCandidatesForType.mockReturnValue([
+      setChain([
         veniceCandidate({
           negativePrompt: "watermark, text",
           width: 1024,
@@ -596,7 +783,7 @@ describe("ImageLLMService", () => {
     });
 
     it("omits every optional field when the connection configures none", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       await service.generate({ prompt: "a lighthouse" });
@@ -605,23 +792,21 @@ describe("ImageLLMService", () => {
     });
 
     it("sends aspect_ratio only when no explicit dimensions are pinned", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       await service.generate({ prompt: "a lighthouse", aspectRatio: "16:9" });
       expect(bodyOf()).toMatchObject({ aspect_ratio: "16:9" });
 
       fetchMock.mockClear();
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate({ width: 832, height: 1216 })]);
+      setChain([veniceCandidate({ width: 832, height: 1216 })]);
       await service.generate({ prompt: "a lighthouse", aspectRatio: "16:9" });
       expect(bodyOf()).not.toHaveProperty("aspect_ratio");
       expect(bodyOf()).toMatchObject({ width: 832, height: 1216 });
     });
 
     it("lets per-call overrides beat the connection defaults", async () => {
-      modelService.getCandidatesForType.mockReturnValue([
-        veniceCandidate({ width: 1024, height: 1024, negativePrompt: "connection default" }),
-      ]);
+      setChain([veniceCandidate({ width: 1024, height: 1024, negativePrompt: "connection default" })]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       await service.generate({
@@ -641,7 +826,7 @@ describe("ImageLLMService", () => {
     });
 
     it("re-assembles the data URL from the requested format", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate({ imageFormat: "png" })]);
+      setChain([veniceCandidate({ imageFormat: "png" })]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       const result = await service.generate({ prompt: "a lighthouse" });
@@ -651,7 +836,7 @@ describe("ImageLLMService", () => {
     });
 
     it("falls back to Venice's own webp default when the connection names no format", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       const result = await service.generate({ prompt: "a lighthouse" });
@@ -661,7 +846,7 @@ describe("ImageLLMService", () => {
     });
 
     it("prices the call from costPerImage, because Venice reports no usage", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate({ costPerImage: 0.01 })]);
+      setChain([veniceCandidate({ costPerImage: 0.01 })]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       const result = await service.generate({ prompt: "a lighthouse" });
@@ -671,21 +856,30 @@ describe("ImageLLMService", () => {
     });
 
     it("leaves the cost undefined when the connection names no per-image price", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }));
 
       expect((await service.generate({ prompt: "a lighthouse" })).cost).toBeUndefined();
     });
 
     it("raises a moderation error on a content-violation header", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }, { "x-venice-is-content-violation": "true" }));
 
       await expect(service.generate({ prompt: "a lighthouse" })).rejects.toBeInstanceOf(ContentModerationError);
     });
 
+    it("Venice content violation is ContentModerationError and link 2 is not called", async () => {
+      setChain([veniceCandidate(), makeCandidate()]);
+      fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }, { "x-venice-is-content-violation": "true" }));
+
+      await expect(service.generate({ prompt: "a lighthouse" })).rejects.toBeInstanceOf(ContentModerationError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
     it("returns a blurred image and warns rather than failing", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      setChain([veniceCandidate()]);
       const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
       fetchMock.mockResolvedValue(veniceResponse({ images: ["AAA"] }, { "x-venice-is-blurred": "true" }));
 
@@ -696,10 +890,15 @@ describe("ImageLLMService", () => {
     });
 
     it("fails clearly when the response carries no image", async () => {
-      modelService.getCandidatesForType.mockReturnValue([veniceCandidate()]);
+      vi.useFakeTimers();
+      setChain([veniceCandidate()]);
       fetchMock.mockResolvedValue(veniceResponse({ images: [] }));
 
-      await expect(service.generate({ prompt: "a lighthouse" })).rejects.toThrow(/Image generation returned no image/);
+      const pending = service.generate({ prompt: "a lighthouse" });
+      const settled = expect(pending).rejects.toThrow(/Image generation returned no image/);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settled;
+      vi.useRealTimers();
     });
   });
 });

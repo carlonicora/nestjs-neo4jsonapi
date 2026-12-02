@@ -51,6 +51,15 @@ describe("TokenUsageService", () => {
     requestWatchdogMs: 30000,
     dump: { enabled: false, dir: "", redact: false, keepFields: [] },
     documentAi: { enabled: false, provider: "azure", apiKey: "", model: "", url: "" },
+    decision: {
+      provider: "",
+      apiKey: "",
+      url: "",
+      model: "",
+      allowFallbacks: true,
+      inputCostPer1MTokens: 0,
+      cachedInputCostPer1MTokens: 0,
+    },
     ai: {
       provider: "openai",
       apiKey: "test-key",

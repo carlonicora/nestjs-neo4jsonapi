@@ -2,6 +2,7 @@ import { vi, describe, it, expect, beforeEach, beforeAll, afterAll, afterEach, t
 import { Test, type TestingModule } from "@nestjs/testing";
 import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import * as fs from "fs";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { ModelService } from "../model.service";
 import { transcodeForDirect } from "../audio/ffmpeg-transcode";
 import { TOKEN_USAGE_RECORDER } from "../../../../common/tokens";
 import { TokenUsageService } from "../../../../foundations/tokenusage/services/tokenusage.service";
+import type { ResolvedAiCandidate } from "../../interfaces/ai-candidate.interface";
 
 // Mock the ffmpeg helper so we never actually run ffmpeg in tests.
 vi.mock("../audio/ffmpeg-transcode", () => ({
@@ -21,7 +23,11 @@ const mockedTranscodeForDirect = vi.mocked(transcodeForDirect);
 describe("AudioLLMService", () => {
   let service: AudioLLMService;
   let configService: { get: Mock };
-  let modelService: { getAudioLLM: Mock };
+  let modelService: {
+    buildChatModelForCandidate: Mock;
+    getCandidatesForType: Mock;
+    notifyCandidateFailure: Mock;
+  };
   let dumper: { startSession: Mock };
   let dumpSession: {
     isEnabled: boolean;
@@ -51,7 +57,39 @@ describe("AudioLLMService", () => {
     outputCostPer1MTokens: 0,
     directUrl: undefined as string | undefined,
     language: undefined as string | undefined,
+    requestTimeoutMs: 600000,
     ...overrides,
+  });
+
+  /**
+   * Fake timers cannot advance past real file I/O, so specs that drive the
+   * runner's retry delays with fake timers read the audio from memory.
+   */
+  const useFakeTimersWithInMemoryAudio = () => {
+    vi.spyOn(fs.promises, "readFile").mockResolvedValue(Buffer.from("fake-audio-bytes") as never);
+    vi.useFakeTimers();
+  };
+
+  /** The `.env` audio link, field for field as ModelService.envCandidate("audio") builds it. */
+  const envAudioLink = (audio: Record<string, any>): ResolvedAiCandidate => ({
+    source: "env",
+    connectionId: "env:audio",
+    connectionType: "audio",
+    provider: audio.provider ?? "",
+    apiKey: audio.apiKey ?? "",
+    model: audio.model ?? "",
+    url: audio.url ?? "",
+    region: audio.region,
+    instance: audio.instance,
+    apiVersion: audio.apiVersion,
+    googleCredentialsBase64: audio.googleCredentialsBase64,
+    inputCostPer1MTokens: audio.inputCostPer1MTokens,
+    outputCostPer1MTokens: audio.outputCostPer1MTokens,
+    costPerMinute: audio.costPerMinute,
+    directUrl: audio.directUrl,
+    language: audio.language,
+    directFormat: audio.directFormat,
+    directProvider: audio.directProvider,
   });
 
   beforeAll(() => {
@@ -79,7 +117,17 @@ describe("AudioLLMService", () => {
     };
 
     configService = { get: vi.fn() };
-    modelService = { getAudioLLM: vi.fn() };
+    // The `audio` chain is the `.env` link built from whatever `ai.audio` the
+    // test configured, exactly as ModelService.envCandidate builds it.
+    modelService = {
+      buildChatModelForCandidate: vi.fn(),
+      getCandidatesForType: vi.fn((type: string, usable?: (c: ResolvedAiCandidate) => boolean) => {
+        const audio = configService.get("ai")?.audio ?? {};
+        const env = envAudioLink(audio);
+        return usable && !usable(env) ? [] : [env];
+      }),
+      notifyCandidateFailure: vi.fn(),
+    };
     dumper = { startSession: vi.fn().mockReturnValue(dumpSession) };
 
     // Default: transcode succeeds and points at the shared temp file. Tests
@@ -107,7 +155,7 @@ describe("AudioLLMService", () => {
   describe("universal ffmpeg transcode", () => {
     it("runs ffmpeg even when audio.directUrl is unset (chat-LLM branch)", async () => {
       configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
-      modelService.getAudioLLM.mockReturnValue({
+      modelService.buildChatModelForCandidate.mockReturnValue({
         invoke: vi.fn().mockResolvedValue({
           content: "hi",
           usage_metadata: { input_tokens: 1, output_tokens: 1 },
@@ -116,12 +164,15 @@ describe("AudioLLMService", () => {
 
       await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
 
-      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", { outputFormat: "mp3" });
+      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", {
+        outputFormat: "mp3",
+        signal: expect.any(AbortSignal),
+      });
     });
 
     it("forwards optional transcode cleanup options to the transcode step", async () => {
       configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
-      modelService.getAudioLLM.mockReturnValue({
+      modelService.buildChatModelForCandidate.mockReturnValue({
         invoke: vi.fn().mockResolvedValue({
           content: "hi",
           usage_metadata: { input_tokens: 1, output_tokens: 1 },
@@ -138,6 +189,7 @@ describe("AudioLLMService", () => {
         highpassHz: 85,
         trimSilence: true,
         outputFormat: "mp3",
+        signal: expect.any(AbortSignal),
       });
     });
 
@@ -158,7 +210,7 @@ describe("AudioLLMService", () => {
         cleanup,
       });
       configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
-      modelService.getAudioLLM.mockImplementation(() => {
+      modelService.buildChatModelForCandidate.mockImplementation(() => {
         throw new Error("boom");
       });
 
@@ -182,7 +234,7 @@ describe("AudioLLMService", () => {
         usage_metadata: { input_tokens: 12, output_tokens: 3 },
         response_metadata: { finish_reason: "stop" },
       });
-      modelService.getAudioLLM.mockReturnValue({ invoke });
+      modelService.buildChatModelForCandidate.mockReturnValue({ invoke });
 
       const result = await service.call({ audioPath: "/tmp/x.ogg", prompt: "system prompt" });
 
@@ -219,14 +271,14 @@ describe("AudioLLMService", () => {
         ],
         usage_metadata: { input_tokens: 5, output_tokens: 2 },
       });
-      modelService.getAudioLLM.mockReturnValue({ invoke });
+      modelService.buildChatModelForCandidate.mockReturnValue({ invoke });
 
       const result = await service.call({ audioPath: "/tmp/x.ogg", prompt: "p" });
       expect(result.text).toBe("hello world");
     });
 
     it("returns empty string when the model produces no content", async () => {
-      modelService.getAudioLLM.mockReturnValue({
+      modelService.buildChatModelForCandidate.mockReturnValue({
         invoke: vi.fn().mockResolvedValue({ content: undefined, usage_metadata: {} }),
       });
 
@@ -235,7 +287,7 @@ describe("AudioLLMService", () => {
     });
 
     it("wraps LLM errors with the canonical prefix", async () => {
-      modelService.getAudioLLM.mockImplementation(() => {
+      modelService.buildChatModelForCandidate.mockImplementation(() => {
         throw new Error("boom");
       });
 
@@ -284,7 +336,10 @@ describe("AudioLLMService", () => {
         prompt: "Bias toward: Elric, Tamsin.",
       });
 
-      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", { outputFormat: "mp3" });
+      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", {
+        outputFormat: "mp3",
+        signal: expect.any(AbortSignal),
+      });
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -348,7 +403,10 @@ describe("AudioLLMService", () => {
       const result = await service.call({ audioPath: "/tmp/stem.ogg", prompt: "ignored for STT" });
 
       // call() asked the transcoder for WAV (some STT providers reject mp3).
-      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", { outputFormat: "wav" });
+      expect(mockedTranscodeForDirect).toHaveBeenCalledWith("/tmp/stem.ogg", {
+        outputFormat: "wav",
+        signal: expect.any(AbortSignal),
+      });
 
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
@@ -414,7 +472,7 @@ describe("AudioLLMService", () => {
       } as unknown as Response);
 
       await expect(service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" })).rejects.toThrow(
-        "Audio LLM service error: HTTP 401 — unauthorized",
+        "Audio LLM service error: unauthorized",
       );
       expect(cleanup).toHaveBeenCalled();
     });
@@ -491,7 +549,7 @@ describe("AudioLLMService", () => {
     };
 
     const mockChatInvoke = (tokens: { input: number; output: number }) => {
-      modelService.getAudioLLM.mockReturnValue({
+      modelService.buildChatModelForCandidate.mockReturnValue({
         invoke: vi.fn().mockResolvedValue({
           content: "transcribed",
           usage_metadata: { input_tokens: tokens.input, output_tokens: tokens.output },
@@ -631,7 +689,7 @@ describe("AudioLLMService", () => {
     });
 
     it("records nothing on a failed call (no branch reports the tokens it burned)", async () => {
-      modelService.getAudioLLM.mockImplementation(() => {
+      modelService.buildChatModelForCandidate.mockImplementation(() => {
         throw new Error("boom");
       });
       const billed = await buildServiceWithRecorder();
@@ -758,7 +816,8 @@ describe("AudioLLMService", () => {
       // Throttled to once per process — never one per utterance.
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("TRANSCRIPTION USAGE IS NOT BEING BILLED");
-      expect(warnings[0]).toContain("AUDIO_DIRECT_URL=https://openrouter.ai/api/v1/audio/transcriptions");
+      expect(warnings[0]).toContain("connection env:audio");
+      expect(warnings[0]).toContain("directUrl=https://openrouter.ai/api/v1/audio/transcriptions");
 
       warnSpy.mockRestore();
       vi.unstubAllGlobals();
@@ -1025,16 +1084,23 @@ describe("AudioLLMService", () => {
         } as unknown as Response);
         vi.stubGlobal("fetch", fetchMock);
         const billed = await buildServiceWithRecorder();
+        // A 500 is retryable: the single link is retried after 1 s and 2 s.
+        useFakeTimersWithInMemoryAudio();
 
-        await expect(
+        const pending = expect(
           billed.call({
             audioPath: "/tmp/x.wav",
             prompt: "p",
             relationshipId: "session-1",
             relationshipType: "Session",
           }),
-        ).rejects.toThrow("Audio LLM service error");
+        ).rejects.toThrow("Audio LLM service error: upstream exploded");
+        await vi.runAllTimersAsync();
+        await pending;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
 
+        expect(fetchMock).toHaveBeenCalledTimes(3);
         expect(recordTokenUsage).not.toHaveBeenCalled();
       });
     });
@@ -1232,8 +1298,440 @@ describe("AudioLLMService", () => {
 
       await expect(
         billed.diarize({ audioPath: tmpMp3, relationshipId: "s", relationshipType: "sessions" }),
-      ).rejects.toThrow(/^Audio LLM service error: HTTP 400/);
+      ).rejects.toThrow(/^Audio LLM service error: \{"error":"large audio"\}$/);
       expect(recordTokenUsage).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─────────────── Connection chain (runAiChain) ───────────────
+
+  describe("connection chain", () => {
+    let recordTokenUsage: Mock;
+    let fetchMock: Mock;
+
+    const buildServiceWithRecorder = async (): Promise<AudioLLMService> => {
+      const moduleRef: TestingModule = await Test.createTestingModule({
+        providers: [
+          AudioLLMService,
+          { provide: ConfigService, useValue: configService },
+          { provide: ModelService, useValue: modelService },
+          { provide: LLMCallDumper, useValue: dumper },
+          { provide: TOKEN_USAGE_RECORDER, useValue: { recordTokenUsage } },
+        ],
+      }).compile();
+      return moduleRef.get(AudioLLMService);
+    };
+
+    const adminLink = (overrides: Partial<ResolvedAiCandidate> = {}): ResolvedAiCandidate => ({
+      source: "db",
+      connectionId: "conn-admin",
+      connectionType: "audio",
+      provider: "openrouter",
+      apiKey: "admin-key",
+      model: "admin/whisper",
+      url: "",
+      inputCostPer1MTokens: 2,
+      outputCostPer1MTokens: 8,
+      ...overrides,
+    });
+
+    const okJson = (body: unknown) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: () => Promise.resolve(body),
+        text: () => Promise.resolve(JSON.stringify(body)),
+      }) as unknown as Response;
+
+    const failing = (status: number, body: string) =>
+      ({ ok: false, status, text: () => Promise.resolve(body), headers: { get: () => null } }) as unknown as Response;
+
+    const attributed = { relationshipId: "session-1", relationshipType: "Session" };
+
+    beforeEach(() => {
+      recordTokenUsage = vi.fn().mockResolvedValue(undefined);
+      fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it(".env only: identical request and usage record to today", async () => {
+      configService.get.mockReturnValue({
+        audio: buildAudioConfig({
+          directUrl: "https://openrouter.ai/api/v1/audio/transcriptions",
+          directFormat: "json",
+          directProvider: "Together",
+          apiKey: "or-key",
+          model: "openai/whisper-large-v3",
+          inputCostPer1MTokens: 0.1,
+          outputCostPer1MTokens: 0.4,
+        }),
+      });
+      mockedTranscodeForDirect.mockResolvedValueOnce({
+        path: tmpWav,
+        durationSeconds: 5,
+        cleanup: vi.fn().mockResolvedValue(undefined),
+      });
+      fetchMock.mockResolvedValue(okJson({ text: "spoken words", usage: { input_tokens: 100, output_tokens: 20 } }));
+      const billed = await buildServiceWithRecorder();
+
+      await billed.call({ audioPath: "/tmp/stem.ogg", prompt: "p", ...attributed });
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
+      expect(init.method).toBe("POST");
+      expect(init.headers).toEqual({ Authorization: "Bearer or-key", "Content-Type": "application/json" });
+      expect(JSON.parse(init.body as string)).toEqual({
+        model: "openai/whisper-large-v3",
+        input_audio: { data: Buffer.from("fake-wav-bytes").toString("base64"), format: "wav" },
+        provider: { order: ["Together"], allow_fallbacks: false },
+      });
+      expect(recordTokenUsage).toHaveBeenCalledTimes(1);
+      expect(recordTokenUsage.mock.calls[0][0]).toEqual({
+        tokens: { input: 100, output: 20 },
+        type: "transcription",
+        relationshipId: "session-1",
+        relationshipType: "Session",
+        costOverride: (100 * 0.1 + 20 * 0.4) / 1_000_000,
+        applyMinimum: false,
+        model: "openai/whisper-large-v3",
+        provider: "openrouter",
+      });
+    });
+
+    it("admin link with directUrl: direct engine to that URL, priced at that link's rates", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
+      const link = adminLink({ directUrl: "https://admin.test/v1/audio/transcriptions", language: "it" });
+      modelService.getCandidatesForType.mockReturnValue([link]);
+      fetchMock.mockResolvedValue(okJson({ text: "ciao", usage: { input_tokens: 1000, output_tokens: 500 } }));
+      const billed = await buildServiceWithRecorder();
+
+      await billed.call({ audioPath: "/tmp/stem.ogg", prompt: "p", ...attributed });
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://admin.test/v1/audio/transcriptions");
+      expect((init.headers as Record<string, string>).Authorization).toBe("Bearer admin-key");
+      expect((init.body as FormData).get("model")).toBe("admin/whisper");
+      expect((init.body as FormData).get("language")).toBe("it");
+      expect(modelService.buildChatModelForCandidate).not.toHaveBeenCalled();
+      expect(recordTokenUsage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          costOverride: (1000 * 2 + 500 * 8) / 1_000_000,
+          model: "admin/whisper",
+          provider: "openrouter",
+        }),
+      );
+    });
+
+    it("chat link served: buildChatModelForCandidate called with that link", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
+      const link = adminLink({ model: "google/gemini-2.5-flash" });
+      modelService.getCandidatesForType.mockReturnValue([link]);
+      const invoke = vi
+        .fn()
+        .mockResolvedValue({ content: "hi", usage_metadata: { input_tokens: 1, output_tokens: 1 } });
+      modelService.buildChatModelForCandidate.mockReturnValue({ invoke });
+
+      await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p", temperature: 0.3 });
+
+      expect(modelService.buildChatModelForCandidate).toHaveBeenCalledWith(link, {
+        temperature: 0.3,
+        purpose: "audio",
+        timeoutMs: 600000,
+      });
+      expect(invoke.mock.calls[0][1]).toEqual({ signal: expect.any(AbortSignal) });
+      expect(dumper.startSession).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "google/gemini-2.5-flash", provider: "openrouter" }),
+      );
+    });
+
+    it("chain of a direct-JSON link that fails and a chat link: wav for link 1, mp3 for link 2, both deleted", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ directUrl: undefined }) });
+      const direct = adminLink({
+        connectionId: "conn-direct",
+        directUrl: "https://stt.test/v1/audio/transcriptions",
+        directFormat: "json",
+      });
+      const chat = adminLink({ connectionId: "conn-chat", model: "google/gemini-2.5-flash" });
+      modelService.getCandidatesForType.mockReturnValue([direct, chat]);
+      const wavCleanup = vi.fn().mockResolvedValue(undefined);
+      const mp3Cleanup = vi.fn().mockResolvedValue(undefined);
+      mockedTranscodeForDirect
+        .mockResolvedValueOnce({ path: tmpWav, durationSeconds: 5, cleanup: wavCleanup })
+        .mockResolvedValueOnce({ path: tmpMp3, durationSeconds: 5, cleanup: mp3Cleanup });
+      fetchMock.mockResolvedValue(failing(503, "busy"));
+      const invoke = vi
+        .fn()
+        .mockResolvedValue({ content: "hi", usage_metadata: { input_tokens: 1, output_tokens: 1 } });
+      modelService.buildChatModelForCandidate.mockReturnValue({ invoke });
+
+      const result = await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+
+      expect(result.text).toBe("hi");
+      expect(mockedTranscodeForDirect).toHaveBeenCalledTimes(2);
+      expect(mockedTranscodeForDirect.mock.calls[0][1]).toMatchObject({ outputFormat: "wav" });
+      expect(mockedTranscodeForDirect.mock.calls[1][1]).toMatchObject({ outputFormat: "mp3" });
+      expect(modelService.buildChatModelForCandidate).toHaveBeenCalledWith(chat, expect.any(Object));
+      expect(wavCleanup).toHaveBeenCalled();
+      expect(mp3Cleanup).toHaveBeenCalled();
+      // 503 is retryable: the failing link is cooled down, the serving one is not.
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledWith(direct);
+    });
+
+    it("transcodes once per format even when a link is retried", async () => {
+      configService.get.mockReturnValue({
+        audio: buildAudioConfig({ directUrl: "https://stt.test/v1/audio/transcriptions", model: "whisper-1" }),
+      });
+      fetchMock.mockResolvedValueOnce(failing(503, "busy")).mockResolvedValueOnce(okJson({ text: "ok" }));
+      useFakeTimersWithInMemoryAudio();
+
+      const pending = service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result.text).toBe("ok");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mockedTranscodeForDirect).toHaveBeenCalledTimes(1);
+    });
+
+    it(".env direct link with no API key: still called, as today", async () => {
+      configService.get.mockReturnValue({
+        audio: buildAudioConfig({
+          directUrl: "http://whisper.local/v1/audio/transcriptions",
+          provider: "",
+          apiKey: "",
+          model: "whisper-1",
+        }),
+      });
+      fetchMock.mockResolvedValue(okJson({ text: "ok" }));
+
+      const result = await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+
+      expect(result.text).toBe("ok");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect((fetchMock.mock.calls[0][1].headers as Record<string, string>).Authorization).toBe("Bearer ");
+    });
+
+    it("usable: a chat link needs provider and model, a direct link only a model", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig() });
+      modelService.buildChatModelForCandidate.mockReturnValue({
+        invoke: vi.fn().mockResolvedValue({ content: "hi", usage_metadata: {} }),
+      });
+
+      await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+
+      const usable = modelService.getCandidatesForType.mock.calls[0][1] as (c: ResolvedAiCandidate) => boolean;
+      expect(modelService.getCandidatesForType.mock.calls[0][0]).toBe("audio");
+      expect(usable(adminLink())).toBe(true);
+      expect(usable(adminLink({ provider: "" }))).toBe(false);
+      expect(usable(adminLink({ model: "" }))).toBe(false);
+      expect(usable(adminLink({ provider: "", apiKey: "", directUrl: "https://x" }))).toBe(true);
+      expect(usable(adminLink({ model: "", directUrl: "https://x" }))).toBe(false);
+    });
+
+    it("no usable link: throws with the canonical prefix, no ffmpeg, no network", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ provider: "", model: "" }) });
+
+      await expect(service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" })).rejects.toThrow(
+        "Audio LLM service error: No usable audio AI connection configured",
+      );
+      expect(mockedTranscodeForDirect).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("ffmpeg fails: error thrown, next link not called, nothing cooled", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig() });
+      modelService.getCandidatesForType.mockReturnValue([
+        adminLink({ connectionId: "a", directUrl: "https://a.test" }),
+        adminLink({ connectionId: "b", directUrl: "https://b.test" }),
+      ]);
+      mockedTranscodeForDirect.mockRejectedValueOnce(new Error("ffmpeg exited 1: bad codec"));
+
+      await expect(service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" })).rejects.toThrow(
+        "Audio LLM service error: ffmpeg failed: ffmpeg exited 1: bad codec",
+      );
+      expect(mockedTranscodeForDirect).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
+    it("all attempts failed: message starts with the prefix and carries the runner's error as cause", async () => {
+      configService.get.mockReturnValue({
+        audio: buildAudioConfig({ directUrl: "https://stt.test/v1/audio/transcriptions", model: "whisper-1" }),
+      });
+      fetchMock.mockResolvedValue(failing(503, "x".repeat(2000)));
+      useFakeTimersWithInMemoryAudio();
+
+      const pending = service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" }).catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const error = (await pending) as Error & { cause?: { name?: string; details?: { detail: string } } };
+
+      expect(error.message.startsWith("Audio LLM service error: ")).toBe(true);
+      expect(error.message.length).toBeLessThanOrEqual("Audio LLM service error: ".length + 500);
+      expect(error.cause?.name).toBe("AiCallError");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("last attempt timed out: prefix + detail, link never cooled down", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ requestTimeoutMs: 1000 }) });
+      const invoke = vi.fn(() => new Promise(() => undefined));
+      modelService.buildChatModelForCandidate.mockReturnValue({ invoke });
+      useFakeTimersWithInMemoryAudio();
+
+      const pending = service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" }).catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const error = (await pending) as Error;
+
+      expect(error.message).toBe("Audio LLM service error: timed out after 1000 ms");
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
+    it("falls back to 600 000 ms when the audio tier carries no requestTimeoutMs", async () => {
+      configService.get.mockReturnValue({ audio: buildAudioConfig({ requestTimeoutMs: undefined }) });
+      modelService.buildChatModelForCandidate.mockReturnValue({
+        invoke: vi.fn().mockResolvedValue({ content: "hi", usage_metadata: {} }),
+      });
+
+      await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+
+      expect(modelService.buildChatModelForCandidate.mock.calls[0][1]).toMatchObject({ timeoutMs: 600000 });
+    });
+
+    it("logs the opening audio-call line once per attempt with the serving connection", async () => {
+      const logSpy = vi.spyOn(Logger.prototype, "log").mockImplementation(() => undefined);
+      configService.get.mockReturnValue({ audio: buildAudioConfig() });
+      modelService.getCandidatesForType.mockReturnValue([
+        adminLink({ connectionId: "a", directUrl: "https://a.test" }),
+        adminLink({ connectionId: "b", directUrl: "https://b.test" }),
+      ]);
+      fetchMock.mockResolvedValueOnce(failing(400, "bad")).mockResolvedValueOnce(okJson({ text: "ok" }));
+
+      await service.call({ audioPath: "/tmp/stem.ogg", prompt: "p" });
+
+      const opening = logSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.startsWith("audio-call: connection="));
+      expect(opening).toHaveLength(2);
+      expect(opening[0]).toContain("connection=a branch=direct");
+      expect(opening[1]).toContain("connection=b branch=direct");
+      logSpy.mockRestore();
+    });
+
+    it("two unbilled direct connections: one warning per connection", async () => {
+      const warnSpy = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      configService.get.mockReturnValue({ audio: buildAudioConfig() });
+      fetchMock.mockImplementation(() => Promise.resolve(okJson({ text: "ok" })));
+      const billed = await buildServiceWithRecorder();
+
+      for (const id of ["conn-a", "conn-b", "conn-a", "conn-b"]) {
+        modelService.getCandidatesForType.mockReturnValue([
+          adminLink({ connectionId: id, directUrl: `https://${id}.test`, inputCostPer1MTokens: 0 }),
+        ]);
+        await billed.call({ audioPath: "/tmp/stem.ogg", prompt: "p", ...attributed });
+      }
+
+      const warnings = warnSpy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("audio-billing"));
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain("connection conn-a");
+      expect(warnings[1]).toContain("connection conn-b");
+      expect(recordTokenUsage).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
+
+    describe("diarize", () => {
+      const diarizeTier = (overrides: Partial<Record<string, unknown>> = {}) => ({
+        ...buildAudioConfig(),
+        model: "microsoft/mai-transcribe-2",
+        directUrl: "https://stt.test/v1/audio/transcriptions",
+        providerOptions: {},
+        requestTimeoutMs: 1000,
+        ...overrides,
+      });
+
+      it("walks the one .env diarize link, never the resolved audio chain", async () => {
+        configService.get.mockReturnValue({ audio: buildAudioConfig(), audioDiarize: diarizeTier() });
+        fetchMock.mockResolvedValue(okJson({ text: "hi", segments: [] }));
+
+        await service.diarize({ audioPath: tmpMp3 });
+
+        expect(modelService.getCandidatesForType).not.toHaveBeenCalled();
+        expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+        expect(dumper.startSession).toHaveBeenCalledWith(
+          expect.objectContaining({ model: "microsoft/mai-transcribe-2" }),
+        );
+      });
+
+      it("diarize timeout: not retried; transcription link not cooled down", async () => {
+        configService.get.mockReturnValue({ audio: buildAudioConfig(), audioDiarize: diarizeTier() });
+        fetchMock.mockImplementation(() => new Promise(() => undefined));
+        useFakeTimersWithInMemoryAudio();
+
+        const pending = service.diarize({ audioPath: tmpMp3 }).catch((e: unknown) => e);
+        await vi.runAllTimersAsync();
+        const error = (await pending) as Error;
+
+        expect(error.message).toBe("Audio LLM service error: timed out after 1000 ms");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+      });
+
+      it("retries a 503 on the diarize link", async () => {
+        configService.get.mockReturnValue({ audio: buildAudioConfig(), audioDiarize: diarizeTier() });
+        fetchMock.mockResolvedValueOnce(failing(503, "busy")).mockResolvedValueOnce(okJson({ text: "hi" }));
+        useFakeTimersWithInMemoryAudio();
+
+        const pending = service.diarize({ audioPath: tmpMp3 });
+        await vi.runAllTimersAsync();
+        const result = await pending;
+
+        expect(result.text).toBe("hi");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        // Cooling "env:audioDiarize" is harmless: no resolved chain contains it.
+        expect(modelService.notifyCandidateFailure).toHaveBeenCalledWith(
+          expect.objectContaining({ connectionId: "env:audioDiarize" }),
+        );
+      });
+    });
+
+    describe("MOCK_AI", () => {
+      it("call returns the mock transcription with no ffmpeg, no network and no record", async () => {
+        configService.get.mockReturnValue({ mock: true, audio: buildAudioConfig() });
+        const billed = await buildServiceWithRecorder();
+
+        const result = await billed.call({ audioPath: "/tmp/stem.ogg", prompt: "p", ...attributed });
+
+        expect(result).toEqual({ text: "mock transcription", tokenUsage: { input: 0, output: 0 }, audioSeconds: 0 });
+        expect(mockedTranscodeForDirect).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(modelService.getCandidatesForType).not.toHaveBeenCalled();
+        expect(recordTokenUsage).not.toHaveBeenCalled();
+      });
+
+      it("diarize returns one placeholder segment even with no AUDIO_DIRECT_URL", async () => {
+        configService.get.mockReturnValue({
+          mock: true,
+          audio: buildAudioConfig(),
+          audioDiarize: { ...buildAudioConfig(), directUrl: undefined, model: "", providerOptions: {} },
+        });
+        const billed = await buildServiceWithRecorder();
+
+        const result = await billed.diarize({ audioPath: tmpMp3, ...attributed });
+
+        expect(result).toEqual({
+          text: "mock transcription",
+          segments: [{ start: 0, end: 1, text: "mock transcription", speaker: 0 }],
+          tokenUsage: { input: 0, output: 0 },
+          audioSeconds: 0,
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(recordTokenUsage).not.toHaveBeenCalled();
+      });
     });
   });
 });

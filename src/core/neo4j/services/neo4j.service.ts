@@ -359,6 +359,23 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The configured dimensions of each named vector index that exists. Schema metadata, not
+   * entity data: no company scope applies. Index names missing from the database are absent
+   * from the result.
+   */
+  async readVectorIndexDimensions(names: string[]): Promise<{ name: string; size: number }[]> {
+    return this.readScalars({
+      query: `
+        SHOW VECTOR INDEXES YIELD name, options
+        WHERE name IN $names
+        RETURN name, options.indexConfig['vector.dimensions'] AS size
+      `,
+      queryParams: { names },
+      map: (row) => ({ name: String(row.name), size: Number(row.size) }),
+    });
+  }
+
+  /**
    * The write twin of `readScalars()`: runs the statement in a write session and returns each
    * row of scalar columns through `map`, converted exactly as `readScalars()` converts them.
    *

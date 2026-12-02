@@ -316,6 +316,36 @@ const DOCUMENT_AI_PROVIDERS: AiProviderDescriptor[] = [
 ];
 
 /**
+ * Decision model (yes/no, pick-one and score judgements), called directly over
+ * HTTP by DecisionLLMService. The url default only pre-fills the admin form: an
+ * empty url makes the service use the same provider default.
+ */
+const DECISION_PROVIDER_ROWS: AiProviderDescriptor[] = [
+  {
+    provider: "openai",
+    fields: [
+      { field: "model", kind: "text", required: true },
+      { field: "apiKey", kind: "secret", required: true },
+      { field: "url", kind: "text", default: "https://api.openai.com/v1" },
+      { field: "inputCostPer1MTokens", kind: "number" },
+      { field: "cachedInputCostPer1MTokens", kind: "number" },
+    ],
+  },
+  {
+    provider: "openrouter",
+    fields: [
+      { field: "model", kind: "text", required: true },
+      { field: "apiKey", kind: "secret", required: true },
+      { field: "url", kind: "text", default: "https://openrouter.ai/api/alpha" },
+      { field: "region", kind: "text" },
+      { field: "allowFallbacks", kind: "boolean", default: true },
+      { field: "inputCostPer1MTokens", kind: "number" },
+      { field: "cachedInputCostPer1MTokens", kind: "number" },
+    ],
+  },
+];
+
+/**
  * The single source of truth for which providers each connection type accepts and
  * which fields each provider exposes. Drives (a) write-side validation, (b) the
  * admin editor form (served as top-level JSON:API `meta.providerRegistry`), and
@@ -338,6 +368,7 @@ export const AI_PROVIDER_REGISTRY: Record<AiConnectionType, AiProviderDescriptor
   embedder: withExtras(EMBEDDER_PROVIDERS, EMBEDDER_COST_FIELDS),
   transcriber: TRANSCRIBER_PROVIDERS,
   documentAi: DOCUMENT_AI_PROVIDERS,
+  decision: DECISION_PROVIDER_ROWS,
 };
 
 /** Fields owned by the base entity, always allowed regardless of provider. */

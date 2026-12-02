@@ -280,6 +280,21 @@ describe("LLMService request bounds", () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
+  it("retries an error that carries status 500", async () => {
+    const serverError = Object.assign(new Error("upstream failure"), { status: 500 });
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(serverError)
+      .mockResolvedValueOnce({ parsed: { ok: true }, raw: {} });
+    const { svc } = harness({ invoke });
+
+    const pending = svc.call(callParams);
+    await vi.advanceTimersByTimeAsync(7_000);
+
+    expect((await pending).ok).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry a provider refusal, and still preserves its cause", async () => {
     const refusal = Object.assign(new Error("402 insufficient credits"), { status: 402 });
     const invoke = vi.fn().mockRejectedValue(refusal);

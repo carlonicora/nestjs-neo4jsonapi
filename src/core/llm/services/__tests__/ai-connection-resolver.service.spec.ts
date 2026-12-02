@@ -485,3 +485,133 @@ describe("AiConnectionResolverService.onModuleDestroy", () => {
     expect(repository.findAllForResolver).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("AiConnectionResolverService decision chain", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("maps the decision env block, never ai.ai", async () => {
+    const { resolver } = makeHarness({
+      connections: [],
+      aiConfig: makeAiConfig({
+        decision: {
+          provider: "openai",
+          apiKey: "env-decision-key",
+          model: "env-decision",
+          url: "",
+          region: undefined,
+          allowFallbacks: true,
+          inputCostPer1MTokens: 0.1,
+          cachedInputCostPer1MTokens: 0.05,
+        },
+      }),
+    });
+    await resolver.refreshNow();
+
+    const [env] = resolver.resolve("decision");
+    expect(env).toMatchObject({
+      connectionId: "env:decision",
+      connectionType: "decision",
+      provider: "openai",
+      apiKey: "env-decision-key",
+      model: "env-decision",
+      inputCostPer1MTokens: 0.1,
+      cachedInputCostPer1MTokens: 0.05,
+    });
+  });
+
+  it("returns an empty env decision candidate when ai.decision is missing, never the chat block", async () => {
+    const { resolver } = makeHarness({ connections: [] });
+    await resolver.refreshNow();
+
+    const [env] = resolver.resolve("decision");
+    expect(env.connectionId).toBe("env:decision");
+    expect(env.model).toBeFalsy();
+    expect(env.provider).toBeFalsy();
+    expect(env.apiKey).toBeFalsy();
+  });
+
+  const decisionChain = () =>
+    makeHarness({
+      connections: [
+        makeConnection({
+          id: "A",
+          connectionType: "decision",
+          provider: "openrouter",
+          model: "decision-model",
+          url: "https://openrouter.ai/api/alpha",
+        }),
+      ],
+    });
+
+  it("applies usable before the cooling filter", async () => {
+    const { resolver } = decisionChain();
+    await resolver.refreshNow();
+    resolver.markFailure("A");
+
+    const usable = (c: { model: string }) => !!c.model;
+    expect(resolver.resolve("decision", usable).map((c) => c.connectionId)).toEqual(["A"]);
+  });
+
+  it("without usable returns today's result", async () => {
+    const { resolver } = decisionChain();
+    await resolver.refreshNow();
+    resolver.markFailure("A");
+
+    expect(resolver.resolve("decision").map((c) => c.connectionId)).toEqual(["env:decision"]);
+  });
+});
+
+describe("AiConnectionResolverService.embedderSizes", () => {
+  it("returns the distinct sizes across global, company and .env embedder links", async () => {
+    const { resolver } = makeHarness({
+      connections: [
+        makeConnection({ id: "g1", connectionType: "embedder", dimensions: 3072, position: 0 }),
+        makeConnection({ id: "g2", connectionType: "embedder", dimensions: 1536, position: 1 }),
+        makeConnection({ id: "c1", connectionType: "embedder", companyId: "company-1", dimensions: 1024 }),
+        makeConnection({ id: "c2", connectionType: "embedder", companyId: "company-2", dimensions: 3072 }),
+        makeConnection({ id: "nodim", connectionType: "embedder", companyId: "company-3" }),
+        makeConnection({ id: "chat", connectionType: "ai", dimensions: 999 }),
+      ],
+    });
+    await resolver.refreshNow();
+
+    expect(resolver.embedderSizes().sort((a, b) => a - b)).toEqual([1024, 1536, 3072]);
+  });
+
+  it("returns the .env embedder size when no connection exists", async () => {
+    const { resolver } = makeHarness();
+    await resolver.refreshNow();
+
+    expect(resolver.embedderSizes()).toEqual([1536]);
+  });
+});
+
+describe("AiConnectionResolverService.onSnapshotChanged", () => {
+  it("fires the listener after every successful refreshNow", async () => {
+    const { resolver } = makeHarness();
+    const listener = vi.fn();
+    resolver.onSnapshotChanged(listener);
+
+    await resolver.refreshNow();
+    await resolver.refreshNow();
+
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fire when the refresh fails", async () => {
+    const { resolver, repository } = makeHarness();
+    const listener = vi.fn();
+    resolver.onSnapshotChanged(listener);
+    repository.findAllForResolver.mockRejectedValueOnce(new Error("neo4j unavailable"));
+
+    await resolver.refreshNow();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

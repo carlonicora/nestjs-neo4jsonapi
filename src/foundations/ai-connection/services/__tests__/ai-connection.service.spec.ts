@@ -131,3 +131,31 @@ describe("AiConnectionService.reorder", () => {
     expect(repository.updatePositions).not.toHaveBeenCalled();
   });
 });
+
+describe("AiConnectionService.findAllWithMeta", () => {
+  it("reports the ai.decision block as the decision env defaults, never ai.ai", async () => {
+    const decisionConfig = {
+      get: vi.fn().mockReturnValue({
+        ai: { provider: "openrouter", model: "chat-model", url: "https://openrouter.ai/api/v1" },
+        decision: { provider: "openai", model: "decision-model", url: "https://api.openai.com/v1", apiKey: "secret" },
+      }),
+    } as any;
+    const service = new AiConnectionService(
+      jsonApiService,
+      repository,
+      clsService,
+      encryption,
+      eventEmitter,
+      decisionConfig,
+    );
+    (service as any).find = vi.fn().mockResolvedValue({ data: [] });
+
+    const response: any = await service.findAllWithMeta({ query: {} });
+
+    expect(response.meta.envDefaults.decision).toEqual({
+      provider: "openai",
+      model: "decision-model",
+      url: "https://api.openai.com/v1",
+    });
+  });
+});

@@ -342,11 +342,22 @@ export class ModelService implements OnModuleInit {
    * Never throws: a resolver failure degrades to the `.env` candidate rather
    * than to "no AI" (spec § 5), because this sits on the hot path of every
    * single model construction.
+   *
+   * `usable` (optional) is forwarded to the resolver, which applies it BEFORE
+   * its cooling filter (otherwise a cooling usable link hides behind the
+   * always-present `.env` placeholder). It is also applied to the `.env`
+   * fallback below, so an unusable `.env` block yields `[]`. Omitted, the
+   * result is exactly what it was without it.
    */
-  getCandidatesForType(type: AiConnectionType): ResolvedAiCandidate[] {
+  getCandidatesForType(
+    type: AiConnectionType,
+    usable?: (candidate: ResolvedAiCandidate) => boolean,
+  ): ResolvedAiCandidate[] {
     if (this.aiConnectionResolver) {
       try {
-        const candidates = this.aiConnectionResolver.resolve(type);
+        const candidates = usable
+          ? this.aiConnectionResolver.resolve(type, usable)
+          : this.aiConnectionResolver.resolve(type);
         if (candidates.length > 0) return candidates;
       } catch (error) {
         const warning = `[ModelService] AI connection resolver failed for "${type}" — falling back to the .env connection: ${
@@ -356,7 +367,9 @@ export class ModelService implements OnModuleInit {
         else console.warn(warning);
       }
     }
-    return [this.envCandidate(type)];
+    const env = this.envCandidate(type);
+    if (usable && !usable(env)) return [];
+    return [env];
   }
 
   /** Reports a transient failure so the resolver cools that connection down. */
@@ -496,6 +509,21 @@ export class ModelService implements OnModuleInit {
           url: documentAi?.url ?? "",
           apiVersion: documentAi?.apiVersion,
           costPerPage: documentAi?.costPerPage,
+        };
+      }
+
+      case "decision": {
+        const decision = cfg.decision;
+        return {
+          ...identity,
+          provider: decision?.provider ?? "",
+          apiKey: decision?.apiKey ?? "",
+          model: decision?.model ?? "",
+          url: decision?.url ?? "",
+          region: decision?.region,
+          allowFallbacks: decision?.allowFallbacks,
+          inputCostPer1MTokens: decision?.inputCostPer1MTokens,
+          cachedInputCostPer1MTokens: decision?.cachedInputCostPer1MTokens,
         };
       }
 
@@ -724,7 +752,33 @@ export class ModelService implements OnModuleInit {
     }
 
     const temperature = params?.temperature ?? 0.1;
-    const visionConfig = this.pickCandidate("vision", params?.candidateIndex);
+    return this.buildVisionModel(this.pickCandidate("vision", params?.candidateIndex), { temperature });
+  }
+
+  /**
+   * Builds a LangChain chat model for exactly the given link, for a caller that
+   * walks the chain itself (`runAiChain`): `maxRetries: 0` in every provider
+   * branch (the runner owns retries) and `timeout` = `options.timeoutMs`.
+   * `purpose` "vision" applies getVisionLLM's reasoning-effort and
+   * maxOutputTokens rules, "audio" getAudioLLM's. Pass the runner's `signal`
+   * to `invoke`.
+   */
+  buildChatModelForCandidate(
+    link: ResolvedAiCandidate,
+    options: { temperature: number; purpose: "vision" | "audio"; timeoutMs: number },
+  ): BaseChatModel {
+    const overrides = { temperature: options.temperature, maxRetries: 0, timeoutMs: options.timeoutMs };
+    return options.purpose === "vision"
+      ? this.buildVisionModel(link, overrides)
+      : this.buildAudioModel(link, overrides);
+  }
+
+  /** The vision-tier model for one link; shared by getVisionLLM and buildChatModelForCandidate. */
+  private buildVisionModel(
+    visionConfig: ResolvedAiCandidate,
+    opts: { temperature: number; maxRetries?: number; timeoutMs?: number },
+  ): BaseChatModel {
+    const { temperature } = opts;
 
     // Reasoning models (gpt-5 / o-series) accept `reasoning_effort` on the chat-completions
     // call. Lower effort = far fewer reasoning tokens = much faster. Passed via modelKwargs
@@ -748,6 +802,8 @@ export class ModelService implements OnModuleInit {
       // Absent on the `.env` vision block (it has no such field), so this stays
       // undefined — and today's behaviour — until a DB connection sets it.
       maxOutputTokens: visionConfig.maxOutputTokens,
+      ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     });
   }
 
@@ -763,7 +819,20 @@ export class ModelService implements OnModuleInit {
    */
   getAudioLLM(params?: { temperature?: number }): BaseChatModel {
     const temperature = params?.temperature ?? 0.1;
-    return this.buildChatModel(this.pickCandidate("audio"), { temperature, credentialFileTag: "audio" });
+    return this.buildAudioModel(this.pickCandidate("audio"), { temperature });
+  }
+
+  /** The audio-tier model for one link; shared by getAudioLLM and buildChatModelForCandidate. */
+  private buildAudioModel(
+    audioConfig: ResolvedAiCandidate,
+    opts: { temperature: number; maxRetries?: number; timeoutMs?: number },
+  ): BaseChatModel {
+    return this.buildChatModel(audioConfig, {
+      temperature: opts.temperature,
+      credentialFileTag: "audio",
+      ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    });
   }
 
   /**
@@ -813,6 +882,12 @@ export class ModelService implements OnModuleInit {
       // Unset leaves the OpenAI SDK's own 600s default — the ten-minute silent
       // stall this exists to prevent.
       timeoutMs?: number;
+      /**
+       * Client retries. Unset keeps each branch's own value (2 for the
+       * OpenAI-compatible and azure clients, the library default for vertex).
+       * A caller that walks the chain itself passes 0.
+       */
+      maxRetries?: number;
     },
   ): BaseChatModel {
     const { temperature, maxOutputTokens, frequencyPenalty } = opts;
@@ -946,6 +1021,7 @@ export class ModelService implements OnModuleInit {
           ...vertexLocationParams(cfg.region),
           ...(maxOutputTokens ? { maxOutputTokens } : {}),
           ...(thinkingLevel ? { thinkingLevel } : {}),
+          ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
         });
       }
 
@@ -997,7 +1073,7 @@ export class ModelService implements OnModuleInit {
           zdrEnabled: true,
           // Parity with the generic branch below: 1 hard attempt + 2 soft
           // retries through LangChain's AsyncCaller.
-          maxRetries: 2,
+          maxRetries: opts.maxRetries ?? 2,
           configuration: {
             baseURL: `https://${cfg.instance}.openai.azure.com/openai/v1`,
             fetch: unsupportedParamFetch(modelKey),
@@ -1037,7 +1113,7 @@ export class ModelService implements OnModuleInit {
       },
       // 1 hard attempt + 2 soft retries. Retries escalate the OpenRouter pin
       // (see openRouterEscalatingFetch) so a transient provider error can reroute.
-      maxRetries: 2,
+      maxRetries: opts.maxRetries ?? 2,
       ...(maxOutputTokens ? { maxTokens: maxOutputTokens } : {}),
       // A positive frequency penalty discourages the token-level repetition loops
       // local models fall into on forced tool calls at temperature 0 (e.g. the
@@ -1224,6 +1300,7 @@ export class ModelService implements OnModuleInit {
   }
 
   async transcribeAudio(params: { filePath: string; prompt: string; language?: string }): Promise<unknown> {
+    if (this.aiConfig?.mock) return { text: "mock transcription" };
     // Same candidate the client above was built from — reading the model from
     // config while the client came from a DB connection would mix two chains.
     return await this.getTranscriber().audio.transcriptions.create({
@@ -1231,6 +1308,7 @@ export class ModelService implements OnModuleInit {
       model: this.pickCandidate("transcriber").model,
       prompt: params.prompt,
       response_format: "json",
+      ...(params.language ? { language: params.language } : {}),
     });
   }
 }

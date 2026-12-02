@@ -1,10 +1,11 @@
-import { Inject, Injectable, OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { ClsService } from "nestjs-cls";
 import { AgentScopeFilterService } from "../../../common/repositories/agent-scope.filter";
 import { AI_SOURCE_QUERY, AiSourceQueryProvider } from "../../../common/repositories/ai-source-query.provider";
 import { DataLimits } from "../../../common/types/data.limits";
 import { EmbedderAttribution, EmbedderService, ModelService } from "../../../core";
+import { VectorIndexSizeCheckService } from "../../../core/llm/services/vector-index-size-check.service";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../core/security/services/security.service";
 import { KEYCONCEPT_VECTOR_OVERFETCH } from "../../chunk/repositories/retrieval.constants";
@@ -22,6 +23,7 @@ export class KeyConceptRepository implements OnModuleInit {
     private readonly clsService: ClsService,
     @Inject(AI_SOURCE_QUERY) private readonly aiSourceQuery: AiSourceQueryProvider,
     private readonly agentScope: AgentScopeFilterService,
+    @Optional() private readonly vectorIndexSizeCheck?: VectorIndexSizeCheckService,
   ) {}
 
   async onModuleInit() {
@@ -45,6 +47,7 @@ export class KeyConceptRepository implements OnModuleInit {
         }};
         `,
     });
+    await this.vectorIndexSizeCheck?.register("keyconcepts");
   }
 
   async recreateVectorIndex(): Promise<void> {
@@ -64,6 +67,7 @@ export class KeyConceptRepository implements OnModuleInit {
         }};
         `,
     });
+    await this.vectorIndexSizeCheck?.register("keyconcepts");
   }
 
   async findAllKeyConcepts(): Promise<KeyConcept[]> {

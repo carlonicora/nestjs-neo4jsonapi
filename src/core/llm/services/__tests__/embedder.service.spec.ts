@@ -1,6 +1,10 @@
 import { Logger } from "@nestjs/common";
 import { encodingForModel } from "js-tiktoken";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mocked, vi } from "vitest";
+import type { ConfigService } from "@nestjs/config";
+import type { TokenUsageRecorderInterface } from "../../../../common/tokens";
+import type { BaseConfigInterface } from "../../../../config/interfaces";
+import type { ModelService } from "../model.service";
 import { EmbedderService } from "../embedder.service";
 import { EmbedderBucketStarvedError } from "../rate-limited-embedder";
 
@@ -104,7 +108,11 @@ function makeService(params: {
 }) {
   const embedder =
     params.embedder ?? (makeEmbedder(params.embedderError) as unknown as ReturnType<typeof makeTextEmbedder>);
-  const modelService = { getEmbedder: () => embedder } as any;
+  // No resolved chain: the service prices with the .env embedder block, as before chains existed.
+  const modelService: Mocked<Pick<ModelService, "getEmbedder" | "getCandidatesForType">> = {
+    getEmbedder: vi.fn(() => embedder) as unknown as Mocked<ModelService>["getEmbedder"],
+    getCandidatesForType: vi.fn(() => []),
+  };
   const aiConfig = {
     embedder: {
       provider: "azure",
@@ -115,7 +123,7 @@ function makeService(params: {
   };
   const configService = { get: vi.fn((key: string) => (key === "ai" ? aiConfig : undefined)) } as any;
   const service = new EmbedderService(
-    modelService,
+    modelService as unknown as ModelService,
     configService,
     params.tokenUsageService as any,
     params.recorder as any,
@@ -521,5 +529,215 @@ describe("EmbedderService oversize guard", () => {
 
     expect(recorder.recordTokenUsage).toHaveBeenCalledTimes(1);
     expect(recorder.recordTokenUsage.mock.calls[0][0].tokens).toEqual({ input: tokensOf(HUGE), output: 0 });
+  });
+});
+
+/**
+ * Usage is priced and labelled with the connection that SERVED the call (spec
+ * § "EmbedderService"), falling back to the `.env` rate when that link has none.
+ * The model service double holds a chain that loses its head when a link is
+ * reported as failed, as the resolver's cooldown does.
+ */
+describe("EmbedderService serving link", () => {
+  const link = (over: Record<string, any>): any => ({
+    source: "db",
+    connectionType: "embedder",
+    apiKey: "k",
+    url: "https://example.com",
+    ...over,
+  });
+  const LINK_A = link({
+    connectionId: "A",
+    provider: "openai",
+    model: "text-embedding-3-large",
+    inputCostPer1MTokens: 0.5,
+  });
+  const LINK_B = link({
+    connectionId: "B",
+    provider: "openrouter",
+    model: "text-embedding-3-small",
+    inputCostPer1MTokens: 0.7,
+  });
+  const ENV_LINK = link({
+    source: "env",
+    connectionId: "env:embedder",
+    provider: "azure",
+    model: "text-embedding-3-large",
+  });
+
+  function makeChainService(params: {
+    links: any[];
+    embedder: { embedQuery: ReturnType<typeof vi.fn>; embedDocuments: ReturnType<typeof vi.fn> };
+    envRate?: number;
+    mock?: boolean;
+    charsPerToken?: number;
+  }) {
+    let chain = [...params.links];
+    const modelService = {
+      getEmbedder: vi.fn(() => params.embedder),
+      getCandidatesForType: vi.fn(() => chain),
+      notifyCandidateFailure: vi.fn((failed: any) => {
+        chain = chain.filter((candidate) => candidate !== failed);
+      }),
+    };
+    const aiConfig = {
+      mock: params.mock ?? false,
+      embedder: {
+        provider: "azure",
+        model: "text-embedding-3-large",
+        inputCostPer1MTokens: params.envRate,
+        rateLimit: params.charsPerToken === undefined ? undefined : { charsPerToken: params.charsPerToken },
+      },
+    };
+    const configService = {
+      get: vi.fn((key: string) => (key === "ai" ? aiConfig : undefined)),
+    } as unknown as Mocked<ConfigService<BaseConfigInterface>>;
+    const recorder = { recordTokenUsage: vi.fn(async (_params: Record<string, any>) => undefined) };
+    const service = new EmbedderService(
+      modelService as unknown as ModelService,
+      configService,
+      undefined,
+      recorder as unknown as TokenUsageRecorderInterface,
+    );
+    return { service, modelService, recorder };
+  }
+
+  const transient = () => Object.assign(new Error("Service Unavailable"), { status: 503 });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("prices and labels the record with an admin link's own rate", async () => {
+    const { service, recorder } = makeChainService({
+      links: [LINK_A, ENV_LINK],
+      embedder: makeTextEmbedder(),
+      envRate: 0.13,
+    });
+
+    await service.vectoriseText({ text: FOX, attribution: ATTRIBUTION });
+
+    expect(recorder.recordTokenUsage).toHaveBeenCalledTimes(1);
+    const record = recorder.recordTokenUsage.mock.calls[0]![0];
+    expect(record.costOverride).toBeCloseTo((FOX_TIKTOKEN_TOKENS * 0.5) / 1_000_000, 15);
+    expect(record.model).toBe("text-embedding-3-large");
+    expect(record.provider).toBe("openai");
+  });
+
+  it("prices an admin link without a rate at the .env rate, labelled with the link", async () => {
+    const noRate = link({ connectionId: "C", provider: "openrouter", model: "text-embedding-3-large" });
+    const { service, recorder } = makeChainService({
+      links: [noRate, ENV_LINK],
+      embedder: makeTextEmbedder(),
+      envRate: 0.13,
+    });
+
+    await service.vectoriseText({ text: FOX, attribution: ATTRIBUTION });
+
+    const record = recorder.recordTokenUsage.mock.calls[0]![0];
+    expect(record.costOverride).toBeCloseTo((FOX_TIKTOKEN_TOKENS * 0.13) / 1_000_000, 15);
+    expect(record.provider).toBe("openrouter");
+  });
+
+  it("bills a batch whose slice 2 failed over to link B once, as link B", async () => {
+    vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const embedder = makeTextEmbedder();
+    let call = 0;
+    embedder.embedQuery.mockImplementation(async (text: string) => {
+      call++;
+      if (call === 2) throw transient();
+      return vectorFor(text);
+    });
+    const { service, recorder, modelService } = makeChainService({
+      links: [LINK_A, LINK_B, ENV_LINK],
+      embedder,
+      envRate: 0.13,
+    });
+
+    await service.vectoriseText({ text: HUGE, attribution: ATTRIBUTION });
+
+    expect(modelService.notifyCandidateFailure).toHaveBeenCalledWith(LINK_A);
+    expect(recorder.recordTokenUsage).toHaveBeenCalledTimes(1);
+    const record = recorder.recordTokenUsage.mock.calls[0]![0];
+    expect(record.model).toBe("text-embedding-3-small");
+    expect(record.provider).toBe("openrouter");
+    const tokens = encodingForModel("text-embedding-3-small").encode(HUGE).length;
+    expect(record.tokens).toEqual({ input: tokens, output: 0 });
+    expect(record.costOverride).toBeCloseTo((tokens * 0.7) / 1_000_000, 15);
+  });
+
+  it("estimates by characters when the serving model is unknown to the tokenizer", async () => {
+    const unknown = link({ connectionId: "U", provider: "custom", model: "mystery-embedder", inputCostPer1MTokens: 1 });
+    const { service, recorder } = makeChainService({
+      links: [unknown, ENV_LINK],
+      embedder: makeTextEmbedder(),
+      charsPerToken: 4,
+    });
+
+    await service.vectoriseText({ text: FOX, attribution: ATTRIBUTION });
+
+    const record = recorder.recordTokenUsage.mock.calls[0]![0];
+    expect(record.tokens).toEqual({ input: Math.ceil(FOX.length / 4), output: 0 });
+    expect(record.model).toBe("mystery-embedder");
+  });
+
+  it("MOCK_AI: no usage record", async () => {
+    const { service, recorder } = makeChainService({
+      links: [LINK_A, ENV_LINK],
+      embedder: makeTextEmbedder(),
+      envRate: 0.13,
+      mock: true,
+    });
+
+    await service.vectoriseText({ text: FOX, attribution: ATTRIBUTION });
+    await service.vectoriseTextBatch([FOX, "beta"], ATTRIBUTION);
+
+    expect(recorder.recordTokenUsage).not.toHaveBeenCalled();
+  });
+
+  describe("failover keeps today's rule", () => {
+    it("retries once on the next link after a transient failure", async () => {
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      const embedder = makeTextEmbedder();
+      embedder.embedQuery.mockRejectedValueOnce(transient());
+      const { service, modelService } = makeChainService({ links: [LINK_A, LINK_B, ENV_LINK], embedder });
+
+      const result = await service.vectoriseText({ text: FOX });
+
+      expect(result).toEqual(vectorFor(FOX));
+      expect(embedder.embedQuery).toHaveBeenCalledTimes(2);
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).toHaveBeenCalledWith(LINK_A);
+    });
+
+    it("retries only once: a second transient failure propagates", async () => {
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      const embedder = makeTextEmbedder();
+      embedder.embedQuery.mockRejectedValueOnce(transient()).mockRejectedValueOnce(transient());
+      const { service } = makeChainService({ links: [LINK_A, LINK_B, ENV_LINK], embedder });
+
+      await expect(service.vectoriseText({ text: FOX })).rejects.toThrow("Service Unavailable");
+      expect(embedder.embedQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry with a chain of one link", async () => {
+      const embedder = makeTextEmbedder();
+      embedder.embedQuery.mockRejectedValueOnce(transient());
+      const { service, modelService } = makeChainService({ links: [ENV_LINK], embedder });
+
+      await expect(service.vectoriseText({ text: FOX })).rejects.toThrow("Service Unavailable");
+      expect(embedder.embedQuery).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
+
+    it("does not retry a failure that is not transient", async () => {
+      const embedder = makeTextEmbedder();
+      embedder.embedQuery.mockRejectedValueOnce(Object.assign(new Error("Bad Request"), { status: 400 }));
+      const { service, modelService } = makeChainService({ links: [LINK_A, LINK_B, ENV_LINK], embedder });
+
+      await expect(service.vectoriseText({ text: FOX })).rejects.toThrow("Bad Request");
+      expect(embedder.embedQuery).toHaveBeenCalledTimes(1);
+      expect(modelService.notifyCandidateFailure).not.toHaveBeenCalled();
+    });
   });
 });

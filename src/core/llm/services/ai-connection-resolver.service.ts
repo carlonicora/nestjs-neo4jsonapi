@@ -116,6 +116,9 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
 
   private refreshTimer?: ReturnType<typeof setInterval>;
 
+  /** Called after every successful {@link refreshNow}. */
+  private readonly snapshotListeners: Array<() => void> = [];
+
   constructor(
     private readonly repository: AiConnectionRepository,
     private readonly encryption: AiConnectionEncryptionService,
@@ -158,9 +161,16 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
    * cooldown window are dropped — unless that empties the list, in which case
    * the full chain is returned anyway (fail-open, spec § 2).
    *
+   * `usable` (optional) drops links the caller can never use (e.g. a
+   * half-configured `.env` placeholder) BEFORE the cooling filter. It must run
+   * first: the `.env` link is always in the chain, so with [cooling link A,
+   * empty `.env` placeholder] the cooling filter alone keeps only the
+   * placeholder, and filtering afterwards would leave nothing even though A
+   * is usable. Omitted, the result is exactly what it was without it.
+   *
    * Never throws.
    */
-  resolve(type: AiConnectionType): ResolvedAiCandidate[] {
+  resolve(type: AiConnectionType, usable?: (candidate: ResolvedAiCandidate) => boolean): ResolvedAiCandidate[] {
     const candidates: ResolvedAiCandidate[] = [];
 
     try {
@@ -181,9 +191,10 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
 
     candidates.push(this.buildEnvCandidate(type));
 
+    const filtered = usable ? candidates.filter(usable) : candidates;
     const now = Date.now();
-    const healthy = candidates.filter((candidate) => (this.cooldownUntil.get(candidate.connectionId) ?? 0) <= now);
-    return healthy.length > 0 ? healthy : candidates;
+    const healthy = filtered.filter((candidate) => (this.cooldownUntil.get(candidate.connectionId) ?? 0) <= now);
+    return healthy.length > 0 ? healthy : filtered;
   }
 
   /**
@@ -239,6 +250,37 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
     }
 
     this.snapshot = next;
+    for (const listener of this.snapshotListeners) {
+      try {
+        listener();
+      } catch (error) {
+        this.warn("snapshot listener failed", error);
+      }
+    }
+  }
+
+  /** Registers `listener` to run after every successful {@link refreshNow}. */
+  onSnapshotChanged(listener: () => void): void {
+    this.snapshotListeners.push(listener);
+  }
+
+  /**
+   * The distinct vector sizes (`dimensions` > 0) every embedder link can produce:
+   * each `embedder` chain in the snapshot (every company and the global chain)
+   * plus the `.env` embedder block.
+   */
+  embedderSizes(): number[] {
+    const sizes = new Set<number>();
+    const add = (candidate: ResolvedAiCandidate): void => {
+      const size = candidate?.dimensions;
+      if (typeof size === "number" && size > 0) sizes.add(size);
+    };
+    for (const [key, chain] of this.snapshot) {
+      if (!key.startsWith("embedder|")) continue;
+      for (const candidate of chain) add(candidate);
+    }
+    add(this.buildEnvCandidate("embedder"));
+    return [...sizes];
   }
 
   // --- internals ----------------------------------------------------------
@@ -355,6 +397,8 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
         return (ai.transcriber ?? {}) as EnvBlock;
       case "documentAi":
         return (ai.documentAi ?? {}) as EnvBlock;
+      case "decision":
+        return (ai.decision ?? {}) as EnvBlock;
       default:
         return (ai.ai ?? {}) as EnvBlock;
     }

@@ -145,6 +145,7 @@ const buildAudioTier = (suffix: string): AudioTierConfig => {
     language: (suffix ? own("LANGUAGE") : envAudioOnly("LANGUAGE")) || undefined,
     directFormat: envAudioOnly("DIRECT_FORMAT") || undefined,
     directProvider: envAudioOnly("DIRECT_PROVIDER") || undefined,
+    requestTimeoutMs: Number(process.env.AUDIO_REQUEST_TIMEOUT_MS) || 600000,
   };
 };
 
@@ -470,6 +471,16 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
         // € per OCR page (OCR is billed per page, not per token). Euros, like every
         // other monetary value in this config — see config.credits.interface.ts.
         costPerPage: Number(process.env.DOCUMENT_AI_COST_PER_PAGE) || 0,
+      },
+      decision: {
+        provider: process.env.AI_DECISION_PROVIDER || "",
+        apiKey: process.env.AI_DECISION_API_KEY || "",
+        url: process.env.AI_DECISION_URL || "",
+        model: process.env.AI_DECISION_MODEL || "",
+        region: process.env.AI_DECISION_REGION || undefined,
+        allowFallbacks: process.env.AI_DECISION_ALLOW_FALLBACKS !== "false",
+        inputCostPer1MTokens: Number(process.env.AI_DECISION_INPUT_COST_PER_1M_TOKENS) || 0,
+        cachedInputCostPer1MTokens: Number(process.env.AI_DECISION_CACHED_INPUT_COST_PER_1M_TOKENS) || 0,
       },
       ai: buildAiTier(""),
       aiLite: buildAiTier("_LITE"),

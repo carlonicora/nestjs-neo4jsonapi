@@ -4,7 +4,17 @@ import { AI_PROVIDER_REGISTRY, validateAiConnectionAttributes } from "../ai-prov
 
 describe("AI_PROVIDER_REGISTRY", () => {
   it("defines providers for every connection type", () => {
-    for (const type of ["ai", "aiLite", "aiLarge", "vision", "audio", "embedder", "transcriber", "documentAi"]) {
+    for (const type of [
+      "ai",
+      "aiLite",
+      "aiLarge",
+      "vision",
+      "audio",
+      "embedder",
+      "transcriber",
+      "documentAi",
+      "decision",
+    ]) {
       expect(AI_PROVIDER_REGISTRY[type as keyof typeof AI_PROVIDER_REGISTRY].length).toBeGreaterThan(0);
     }
   });
@@ -17,6 +27,33 @@ describe("AI_PROVIDER_REGISTRY", () => {
         }
       }
     }
+  });
+});
+
+describe("decision provider rows", () => {
+  it("decision offers openai and openrouter", () => {
+    const rows = AI_PROVIDER_REGISTRY.decision;
+    expect(rows.map((row) => row.provider)).toEqual(["openai", "openrouter"]);
+
+    const openai = rows.find((row) => row.provider === "openai")!.fields;
+    expect(openai).toEqual([
+      { field: "model", kind: "text", required: true },
+      { field: "apiKey", kind: "secret", required: true },
+      { field: "url", kind: "text", default: "https://api.openai.com/v1" },
+      { field: "inputCostPer1MTokens", kind: "number" },
+      { field: "cachedInputCostPer1MTokens", kind: "number" },
+    ]);
+
+    const openrouter = rows.find((row) => row.provider === "openrouter")!.fields;
+    expect(openrouter).toEqual([
+      { field: "model", kind: "text", required: true },
+      { field: "apiKey", kind: "secret", required: true },
+      { field: "url", kind: "text", default: "https://openrouter.ai/api/alpha" },
+      { field: "region", kind: "text" },
+      { field: "allowFallbacks", kind: "boolean", default: true },
+      { field: "inputCostPer1MTokens", kind: "number" },
+      { field: "cachedInputCostPer1MTokens", kind: "number" },
+    ]);
   });
 });
 

@@ -36,6 +36,12 @@ export interface TranscodeOptions {
    * universally-accepted STT format; some OpenRouter STT providers reject mp3).
    */
   outputFormat?: "mp3" | "wav";
+  /**
+   * Aborts the transcode: the spawned ffmpeg is killed, the partial output is
+   * deleted and the call rejects with "ffmpeg aborted". `AudioLLMService` passes
+   * its per-attempt signal so ffmpeg counts against the attempt timeout.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -95,7 +101,13 @@ export async function transcodeForDirect(srcPath: string, options: TranscodeOpti
     outPath,
   ];
 
-  const { stderr, code } = await runFfmpeg(args);
+  if (options.signal?.aborted) throw new Error("ffmpeg aborted");
+
+  const { stderr, code, aborted } = await runFfmpeg(args, options.signal);
+  if (aborted) {
+    await unlink(outPath).catch(() => undefined);
+    throw new Error("ffmpeg aborted");
+  }
   if (code !== 0) {
     const tail = stderr.split("\n").slice(-8).join("\n");
     throw new Error(`ffmpeg exited ${code}: ${tail}`);
@@ -116,15 +128,27 @@ export async function transcodeForDirect(srcPath: string, options: TranscodeOpti
   return { path: outPath, durationSeconds, cleanup };
 }
 
-function runFfmpeg(args: string[]): Promise<{ stderr: string; code: number }> {
+function runFfmpeg(args: string[], signal?: AbortSignal): Promise<{ stderr: string; code: number; aborted: boolean }> {
   return new Promise((resolve, reject) => {
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      child.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
     });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ stderr, code: code ?? -1 }));
+    child.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve({ stderr, code: code ?? -1, aborted });
+    });
   });
 }
 

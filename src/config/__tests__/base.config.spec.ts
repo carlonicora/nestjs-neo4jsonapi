@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as path from "path";
 import { createBaseConfig } from "../base.config";
 
@@ -625,5 +625,86 @@ describe("createBaseConfig — env reads centralised from services", () => {
       expect(m.autoUpdate).toBe(false);
       expect(m.onnx).toEqual({ intraOpNumThreads: 8, interOpNumThreads: 4 });
     });
+  });
+});
+
+describe("createBaseConfig — decision", () => {
+  const KEYS = [
+    "AI_DECISION_PROVIDER",
+    "AI_DECISION_API_KEY",
+    "AI_DECISION_URL",
+    "AI_DECISION_MODEL",
+    "AI_DECISION_REGION",
+    "AI_DECISION_ALLOW_FALLBACKS",
+    "AI_DECISION_INPUT_COST_PER_1M_TOKENS",
+    "AI_DECISION_CACHED_INPUT_COST_PER_1M_TOKENS",
+  ];
+  beforeEach(() => {
+    for (const k of KEYS) vi.stubEnv(k, "");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("parses AI_DECISION_* with empty strings as unset", () => {
+    expect(createBaseConfig().ai.decision).toEqual({
+      provider: "",
+      apiKey: "",
+      url: "",
+      model: "",
+      region: undefined,
+      allowFallbacks: true,
+      inputCostPer1MTokens: 0,
+      cachedInputCostPer1MTokens: 0,
+    });
+  });
+
+  it('only AI_DECISION_ALLOW_FALLBACKS="false" disables fallbacks', () => {
+    vi.stubEnv("AI_DECISION_ALLOW_FALLBACKS", "false");
+    expect(createBaseConfig().ai.decision.allowFallbacks).toBe(false);
+    vi.stubEnv("AI_DECISION_ALLOW_FALLBACKS", "0");
+    expect(createBaseConfig().ai.decision.allowFallbacks).toBe(true);
+    vi.stubEnv("AI_DECISION_ALLOW_FALLBACKS", "true");
+    expect(createBaseConfig().ai.decision.allowFallbacks).toBe(true);
+  });
+
+  it("reads the decision provider fields and costs", () => {
+    vi.stubEnv("AI_DECISION_PROVIDER", "openrouter");
+    vi.stubEnv("AI_DECISION_API_KEY", "key");
+    vi.stubEnv("AI_DECISION_URL", "https://openrouter.ai/api/alpha");
+    vi.stubEnv("AI_DECISION_MODEL", "some/model");
+    vi.stubEnv("AI_DECISION_REGION", "eu");
+    vi.stubEnv("AI_DECISION_INPUT_COST_PER_1M_TOKENS", "0.1");
+    vi.stubEnv("AI_DECISION_CACHED_INPUT_COST_PER_1M_TOKENS", "0.1");
+    expect(createBaseConfig().ai.decision).toEqual({
+      provider: "openrouter",
+      apiKey: "key",
+      url: "https://openrouter.ai/api/alpha",
+      model: "some/model",
+      region: "eu",
+      allowFallbacks: true,
+      inputCostPer1MTokens: 0.1,
+      cachedInputCostPer1MTokens: 0.1,
+    });
+  });
+});
+
+describe("createBaseConfig — audio request timeout", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("defaults to 600000 ms on both audio tiers when AUDIO_REQUEST_TIMEOUT_MS is unset", () => {
+    vi.stubEnv("AUDIO_REQUEST_TIMEOUT_MS", undefined);
+    const cfg = createBaseConfig().ai;
+    expect(cfg.audio.requestTimeoutMs).toBe(600000);
+    expect(cfg.audioDiarize.requestTimeoutMs).toBe(600000);
+  });
+
+  it("reads AUDIO_REQUEST_TIMEOUT_MS on both audio tiers", () => {
+    vi.stubEnv("AUDIO_REQUEST_TIMEOUT_MS", "1000");
+    const cfg = createBaseConfig().ai;
+    expect(cfg.audio.requestTimeoutMs).toBe(1000);
+    expect(cfg.audioDiarize.requestTimeoutMs).toBe(1000);
   });
 });

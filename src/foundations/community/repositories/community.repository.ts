@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { ClsService } from "nestjs-cls";
 import { modelRegistry } from "../../../common/registries/registry";
@@ -6,6 +6,7 @@ import { AgentScopeFilterService } from "../../../common/repositories/agent-scop
 import { AgentScope } from "../../../common/types/agent.scope";
 import { EmbedderService } from "../../../core/llm/services/embedder.service";
 import { ModelService } from "../../../core/llm/services/model.service";
+import { VectorIndexSizeCheckService } from "../../../core/llm/services/vector-index-size-check.service";
 import { AbstractRepository } from "../../../core/neo4j/abstracts/abstract.repository";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../core/security/services/security.service";
@@ -46,6 +47,7 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
     private readonly modelService: ModelService,
     private readonly agentScope: AgentScopeFilterService,
     private readonly layer: CommunityLayerService,
+    @Optional() private readonly vectorIndexSizeCheck?: VectorIndexSizeCheckService,
   ) {
     super(neo4j, securityService, clsService);
   }
@@ -65,6 +67,7 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
           }};
           `,
     });
+    await this.vectorIndexSizeCheck?.register("communities");
   }
 
   /** A query on the Community serialiser, refused when no company is in context (writes). */

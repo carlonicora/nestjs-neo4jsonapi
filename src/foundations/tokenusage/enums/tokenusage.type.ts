@@ -12,7 +12,9 @@ export type TokenUsageType =
   | "image_analysis"
   | "community_summariser"
   | "blog_summary"
-  | "blog_translation";
+  | "blog_translation"
+  | "decision"
+  | "document_ai";
 
 export const TokenUsageType = {
   GraphCreator: "graph_creator",
@@ -29,4 +31,6 @@ export const TokenUsageType = {
   CommunitySummariser: "community_summariser",
   BlogSummary: "blog_summary",
   BlogTranslation: "blog_translation",
+  Decision: "decision",
+  DocumentAi: "document_ai",
 } as const;

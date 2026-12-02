@@ -40,6 +40,7 @@ import { LLMContentFilterError, contentFilterOutcome } from "../errors/llm.conte
 import { ToolLoopAbortError } from "../errors/tool-loop-abort.error";
 import { DumpSession, DumpSessionStartParams, LLMCallDumper } from "./llm-call-dumper.service";
 import { openRouterEscalatingFetch } from "./openrouter-fetch";
+import { isTimeoutError, isTransientNetworkError } from "./ai-failure";
 import {
   REPEATED_TOOL_FAILURE_LIMIT,
   describeToolInputRejection,
@@ -64,6 +65,10 @@ export { injectOpenRouterProvider } from "./openrouter-fetch";
 // so no index file changes.
 export { LLMContentFilterError, contentFilterOutcome } from "../errors/llm.content-filter.error";
 export { ToolLoopAbortError } from "../errors/tool-loop-abort.error";
+
+// The failure classifiers live in ./ai-failure, shared by every AI service; they
+// stay exported from here for the existing import paths.
+export { isTimeoutError, isTransientNetworkError } from "./ai-failure";
 
 /** Fallbacks used only when no `ai` config block is registered (test harnesses). */
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
@@ -94,105 +99,6 @@ const USAGE_SETTLE_TIMEOUT_MS = 2_000;
  * retries.)
  */
 const TRANSIENT_RETRY_WAITS_MS = [5_000, 15_000];
-
-/**
- * Network-level error codes that say "the request never reached a working
- * provider" — the class of failure another attempt can actually fix.
- */
-const TRANSIENT_ERROR_CODES: ReadonlySet<string> = new Set([
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "ECONNRESET",
-  "ETIMEDOUT",
-  "ECONNREFUSED",
-  "EPIPE",
-]);
-
-/**
- * True for the abort a request timeout raises, whichever layer raised it — the
- * OpenAI SDK's `APIConnectionTimeoutError`, undici's `TimeoutError`/
- * `AbortError` DOMException, or a LangChain wrapper around either. Matched on
- * name and message because the concrete class differs per transport.
- */
-export function isTimeoutError(error: unknown): boolean {
-  const name = (error as { name?: string })?.name ?? "";
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return (
-    name === "TimeoutError" ||
-    name === "AbortError" ||
-    name === "APIConnectionTimeoutError" ||
-    /aborted due to timeout|timed? ?out|Request was aborted/i.test(message)
-  );
-}
-
-/**
- * True for a failure that means the request never reached a working provider,
- * and is therefore worth another attempt: a DNS/socket-level error code, an
- * HTTP 429 or 5xx, or the message text either of those arrives as.
- *
- * All three are checked because the same failure wears different clothes per
- * transport: undici puts the code on `error.cause.code` behind a bare
- * `TypeError: fetch failed`, the OpenAI SDK puts the status on the error and
- * the code in the message, and LangChain re-wraps both in a plain `Error`.
- *
- * Deliberately NOT transient: a stall that burned its whole deadline
- * ({@link LLMTimeoutError}), a refusal (402/403), a malformed request (400) or
- * a parse failure. Those either already had their retry (`call()` re-issues a
- * timed-out attempt once, escalating the OpenRouter pin) or will fail
- * identically forever. The 429 vocabulary matches the one
- * `VisionLLMService.isRateLimitError` retries on, so the two agree on what a
- * rate limit looks like.
- *
- * Exported as a standalone function (with {@link LLMService} keeping a private
- * method that delegates to it) so the other modality services — which have no
- * `LLMService` dependency and must not grow one — classify a failure by exactly
- * the same rule before failing a connection over to the next candidate.
- */
-export function isTransientNetworkError(err: unknown): boolean {
-  if (err === undefined || err === null) return false;
-  const candidate = err as {
-    code?: unknown;
-    status?: unknown;
-    statusCode?: unknown;
-    response?: { status?: unknown };
-    cause?: unknown;
-  };
-  const cause = candidate.cause as { code?: unknown; status?: unknown } | undefined;
-
-  const codes = [candidate.code, cause?.code];
-  if (codes.some((code) => typeof code === "string" && TRANSIENT_ERROR_CODES.has(code))) return true;
-
-  const statuses = [candidate.status, candidate.statusCode, candidate.response?.status, cause?.status];
-  if (statuses.some((status) => typeof status === "number" && (status === 429 || (status >= 500 && status <= 599))))
-    return true;
-
-  const own = err instanceof Error ? err.message : String(err);
-  const causeMessage = cause instanceof Error ? cause.message : "";
-  const haystack = `${own} ${causeMessage}`.toLowerCase();
-
-  for (const code of TRANSIENT_ERROR_CODES) if (haystack.includes(code.toLowerCase())) return true;
-
-  return (
-    haystack.includes("socket hang up") ||
-    haystack.includes("fetch failed") ||
-    haystack.includes("network error") ||
-    haystack.includes("econnaborted") ||
-    // 429 / rate limiting — matched as a whole word so a token count never
-    // reads as a status code.
-    /\b429\b/.test(haystack) ||
-    haystack.includes("rate limit") ||
-    haystack.includes("resource exhausted") ||
-    haystack.includes("too many requests") ||
-    // 5xx. Only the codes providers actually emit, again whole-word: a blanket
-    // /5\d\d/ would retry "context length 512 exceeded" forever.
-    /\b(500|502|503|504|529)\b/.test(haystack) ||
-    haystack.includes("internal server error") ||
-    haystack.includes("bad gateway") ||
-    haystack.includes("service unavailable") ||
-    haystack.includes("gateway timeout") ||
-    haystack.includes("overloaded")
-  );
-}
 
 /**
  * Drop array entries that do not satisfy their element schema, leaving the rest intact.
@@ -835,6 +741,8 @@ export class LLMService {
      */
     rates?: TokenUsageRatesInterface,
   ): Promise<void> {
+    // MOCK_AI: no provider served anything, so there is nothing to record.
+    if (this.config.get<ConfigAiInterface>("ai")?.mock) return;
     // Attribution is opt-in: the caller decides which entity this usage is
     // recorded against. With no relationship, there is nothing to attribute to,
     // so we skip — the package stays domain-agnostic.
@@ -2151,6 +2059,19 @@ export class LLMService {
     const streamSystemPrompts = await this.withResponseLanguage(params.systemPrompts, params.skipResponseLanguage);
     if (streamSystemPrompts !== params.systemPrompts) params = { ...params, systemPrompts: streamSystemPrompts };
     const modelWeight = params.modelWeight ?? ModelWeight.Normal;
+
+    // MOCK_AI short-circuit, mirroring call(): one partial equal to the schema
+    // mock, no provider call, no model built, no usage written.
+    if (this.config.get<ConfigAiInterface>("ai")?.mock) {
+      const mocked = mockFromZodSchema(params.outputSchema) as T;
+      return {
+        partialObjectStream: (async function* () {
+          yield mocked as Partial<T>;
+        })(),
+        result: Promise.resolve({ ...mocked, tokenUsage: { input: 0, output: 0 }, modelWeight }),
+      };
+    }
+
     const aiConfig = this.modelService.getResolvedConfig(modelWeight);
     const session: DumpSession = this.dumper.startSession({
       metadata: params.metadata as DumpSessionStartParams["metadata"],
@@ -2452,6 +2373,18 @@ export class LLMService {
     const textSystemPrompts = await this.withResponseLanguage(params.systemPrompts, params.skipResponseLanguage);
     if (textSystemPrompts !== params.systemPrompts) params = { ...params, systemPrompts: textSystemPrompts };
     const modelWeight = params.modelWeight ?? ModelWeight.Normal;
+
+    // MOCK_AI short-circuit: one "mock" text part, no provider call, no model
+    // built, no usage written.
+    if (this.config.get<ConfigAiInterface>("ai")?.mock) {
+      return {
+        fullStream: (async function* () {
+          yield { type: "text" as const, delta: "mock" };
+        })(),
+        result: Promise.resolve({ text: "mock", reasoning: "", tokenUsage: { input: 0, output: 0 }, modelWeight }),
+      };
+    }
+
     const aiConfig = this.modelService.getResolvedConfig(modelWeight);
     const session: DumpSession = this.dumper.startSession({
       metadata: params.metadata as DumpSessionStartParams["metadata"],
