@@ -1,3 +1,9 @@
+## [8.44.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.43.0...v8.44.0) (2026-12-03)
+
+### 🚀 Features
+
+* **assistant:** a link the operator writes in a rich-text field is saved as a real mention: [Name](mention://type/id) for a record the user can reach, [Name](mention://type/new:ref) for a record created in the same run with the new create_entity ref (resolved when that record is created or when the run ends, plain text if it never is); an exact, whole-word name of a record from the run or of one reachable existing record is linked as well; write-capable reads show mentions as links; the assistant-action expiry cron goes company by company through AssistantService and settles a run's links before it expires the action (findOverduePendingActions replaces findAllOverduePendingActions); new MentionLinkResolver and GraphSearchService.findNamedInText ([c16ebcb](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/c16ebcb5a39d68882fce9ed76bef295b0b5600f9))
+
 ## [8.43.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.42.0...v8.43.0) (2026-12-03)
 
 ### 🚀 Features
