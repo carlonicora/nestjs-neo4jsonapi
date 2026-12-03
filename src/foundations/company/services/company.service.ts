@@ -300,7 +300,6 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
       postcode: params.data.attributes.postcode,
       country: params.data.attributes.country,
       country_code: params.data.attributes.country_code,
-      fiscal_data: params.data.attributes.fiscal_data,
     });
   }
 
@@ -323,7 +322,6 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
       postcode: params.data.attributes.postcode,
       country: params.data.attributes.country,
       country_code: params.data.attributes.country_code,
-      fiscal_data: params.data.attributes.fiscal_data,
     });
 
     return this.builder.buildSingle(
@@ -355,7 +353,6 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
       postcode: params.data.attributes.postcode,
       country: params.data.attributes.country,
       country_code: params.data.attributes.country_code,
-      fiscal_data: params.data.attributes.fiscal_data,
     });
 
     return this.builder.buildSingle(

@@ -71,6 +71,15 @@ export type Neo4jScalarRow = {
 };
 
 /**
+ * The handle `Neo4jService.runInWriteTransaction` gives its work: every `run` goes through
+ * the one open write transaction. Rows come back as `Neo4jScalarRow`s, converted as
+ * `readScalars` converts them. Typed entity reads still go through `readOne()` / `readMany()`.
+ */
+export interface Neo4jWriteTransaction {
+  run(query: string, params?: Record<string, unknown>): Promise<Neo4jScalarRow[]>;
+}
+
+/**
  * A driver value as a plain JS value, recursively: an Integer → number, a Date → `YYYY-MM-DD`,
  * a DateTime → ISO text in UTC with millisecond precision (the stored offset or zone, and anything
  * finer than a millisecond, are dropped), other temporal values → their ISO text. `column` is the
@@ -659,6 +668,39 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       await tx.rollback();
       throw new Error(`Transaction failed: ${error.message}`);
+    } finally {
+      await session.close();
+    }
+  }
+
+  /**
+   * Runs `work` inside one explicit write transaction (D1). Commits when `work` resolves,
+   * rolls back when it throws, and rethrows the original error unwrapped, so a thrown
+   * HttpException keeps its status and payload (unlike executeInTransaction, which wraps it).
+   * The caller writes its lock properties first, then reads and writes through `tx`.
+   * The work is not retried: a retry would re-run the caller's application logic.
+   */
+  async runInWriteTransaction<T>(work: (tx: Neo4jWriteTransaction) => Promise<T>): Promise<T> {
+    const session = this._database ? this.driver.session({ database: this._database }) : this.driver.session();
+    const tx = session.beginTransaction();
+    try {
+      const result = await work({
+        run: async (query, params) => {
+          const res = await tx.run(query, params ?? {});
+          return res.records.map((record: any) => {
+            const row: Record<string, unknown> = {};
+            for (const [column, value] of Object.entries(record.toObject() as Record<string, unknown>)) {
+              row[column] = toScalar(value, column);
+            }
+            return row as Neo4jScalarRow;
+          });
+        },
+      });
+      await tx.commit();
+      return result;
+    } catch (error) {
+      await tx.rollback();
+      throw error;
     } finally {
       await session.close();
     }

@@ -60,9 +60,6 @@ export type Company = Entity & {
   country?: string;
   country_code?: string;
 
-  // Fiscal data
-  fiscal_data?: string;
-
   // Admin companies list only (CompanyRepository.find); undefined on every other read.
   subscriptionPlan?: string;
   subscriptionPlanName?: string;
@@ -135,7 +132,6 @@ export const CompanyDescriptor = defineEntity<Company>()({
     postcode: { type: "string" },
     country: { type: "string" },
     country_code: { type: "string" },
-    fiscal_data: { type: "string" },
   },
 
   // virtualFields, NOT computed: a computed entry reaches the payload only as meta,

@@ -64,10 +64,6 @@ export class CompanyPutAttributesDTO {
   @IsOptional()
   @IsString()
   country_code?: string;
-
-  @IsOptional()
-  @IsString()
-  fiscal_data?: string;
 }
 
 export class CompanyPutRelationshipsDTO {

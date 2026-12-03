@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { CompanyDescriptor } from "../company";
 
 describe("CompanyDescriptor wire surface", () => {
+  it("declares no fiscal_data field (tax data lives in the app's InvoiceDetail)", () => {
+    expect(CompanyDescriptor.fields).not.toHaveProperty("fiscal_data");
+  });
+
   it("is the tenant root and therefore NOT company-scoped", () => {
     // Without the explicit flag `defineEntity` defaults to `true` and injects a
     // meaningless (company)-[:BELONGS_TO]->(company) self-join into every query.

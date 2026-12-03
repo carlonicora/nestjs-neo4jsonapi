@@ -4,8 +4,17 @@ import { BlockNoteToDocxService, BlockNoteCompanyInfo } from "./blocknote-to-doc
 const company: BlockNoteCompanyInfo = {
   name: "Acme Srl",
   legal_address: "Via Roma 1, 20121 Milano",
-  fiscal_data: JSON.stringify({ partita_iva: "12345678901", codice_fiscale: "ACMESRL" }),
+  fiscalHeader: { partitaIva: "12345678901", codiceFiscale: "ACMESRL" },
 };
+
+/** The concatenated XML of every word/header*.xml part (the header band). */
+async function headerXml(docx: Buffer): Promise<string> {
+  const JSZip = (await import("jszip")).default;
+  const zip = await JSZip.loadAsync(docx);
+  const names = Object.keys(zip.files).filter((name) => name.startsWith("word/header"));
+  const parts = await Promise.all(names.map((name) => zip.file(name)!.async("string")));
+  return parts.join("\n");
+}
 
 describe("BlockNoteToDocxService", () => {
   let service: BlockNoteToDocxService;
@@ -84,5 +93,35 @@ describe("BlockNoteToDocxService", () => {
     expect(headerEntries.length).toBeGreaterThan(0);
     const headerXmlContents = await Promise.all(headerEntries.map((name) => zip.file(name)!.async("string")));
     expect(headerXmlContents.some((xml) => xml.includes("UNIQUE_COMPANY_XYZ"))).toBe(true);
+  });
+
+  it("prints the fiscal header the caller passes", async () => {
+    const out = await service.render(Buffer.from("Body.", "utf8"), {
+      title: "Fiscal Header Test",
+      company: { name: "Acme Srl", fiscalHeader: { partitaIva: "12345678901", codiceFiscale: "RSSMRA80A01F205X" } },
+    });
+    const xml = await headerXml(out);
+    expect(xml).toContain("P.IVA:");
+    expect(xml).toContain("12345678901");
+    expect(xml).toContain("C.F.:");
+    expect(xml).toContain("RSSMRA80A01F205X");
+  });
+
+  it("prints no fiscal lines without a fiscal header", async () => {
+    const xml = await headerXml(
+      await service.render(Buffer.from("Body.", "utf8"), { title: "No Fiscal", company: { name: "Acme Srl" } }),
+    );
+    expect(xml).not.toContain("P.IVA:");
+    expect(xml).not.toContain("C.F.:");
+  });
+
+  it("ignores a legacy fiscal_data JSON string (no JSON parsing any more)", async () => {
+    const xml = await headerXml(
+      await service.render(Buffer.from("Body.", "utf8"), {
+        title: "Legacy",
+        company: { name: "Acme Srl", fiscal_data: JSON.stringify({ partita_iva: "99999999999" }) },
+      }),
+    );
+    expect(xml).not.toContain("99999999999");
   });
 });

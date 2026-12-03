@@ -132,7 +132,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     postcode?: string;
     country?: string;
     country_code?: string;
-    fiscal_data?: string;
   }): Promise<Company> {
     const query = this.neo4j.initQuery({ serialiser: CompanyDescriptor.model });
 
@@ -162,7 +161,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     if (params.postcode !== undefined) createSetParams.push("company.postcode=$postcode");
     if (params.country !== undefined) createSetParams.push("company.country=$country");
     if (params.country_code !== undefined) createSetParams.push("company.country_code=$country_code");
-    if (params.fiscal_data !== undefined) createSetParams.push("company.fiscal_data=$fiscal_data");
     createSetParams.push("company.createdAt=datetime()");
     createSetParams.push("company.updatedAt=datetime()");
 
@@ -184,7 +182,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
       ...(params.postcode !== undefined && { postcode: params.postcode }),
       ...(params.country !== undefined && { country: params.country }),
       ...(params.country_code !== undefined && { country_code: params.country_code }),
-      ...(params.fiscal_data !== undefined && { fiscal_data: params.fiscal_data }),
     };
 
     query.query = `
@@ -244,7 +241,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     postcode?: string;
     country?: string;
     country_code?: string;
-    fiscal_data?: string;
   }): Promise<void> {
     const query = this.neo4j.initQuery();
 
@@ -277,7 +273,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     if (params.postcode !== undefined) updateParams.push("company.postcode = $postcode");
     if (params.country !== undefined) updateParams.push("company.country = $country");
     if (params.country_code !== undefined) updateParams.push("company.country_code = $country_code");
-    if (params.fiscal_data !== undefined) updateParams.push("company.fiscal_data = $fiscal_data");
     updateParams.push("company.updatedAt = datetime()");
     const update = updateParams.join(", ");
 
@@ -300,7 +295,6 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
       ...(params.postcode !== undefined && { postcode: params.postcode }),
       ...(params.country !== undefined && { country: params.country }),
       ...(params.country_code !== undefined && { country_code: params.country_code }),
-      ...(params.fiscal_data !== undefined && { fiscal_data: params.fiscal_data }),
     };
 
     query.query = `

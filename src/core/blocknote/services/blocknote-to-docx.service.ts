@@ -21,14 +21,25 @@ import {
 import sharp from "sharp";
 
 // ---------------------------------------------------------------------------
+// Fiscal identifiers printed in the header band. The caller builds this from
+// its own tax record (neural-erp: InvoiceDetail); the library never parses
+// a JSON string. Property names match the app's InvoiceDetailData.
+// ---------------------------------------------------------------------------
+export interface BlockNoteFiscalHeader {
+  /** Printed as "P.IVA: …". */
+  partitaIva?: string;
+  /** Printed as "C.F.: …". */
+  codiceFiscale?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Local company-info shape used only in this service.
-// Mirrors the fields actually consumed from CompanyInterface
-// (from @carlonicora/nextjs-jsonapi) without importing that frontend package.
 // ---------------------------------------------------------------------------
 export interface BlockNoteCompanyInfo {
   name: string;
   legal_address?: string;
-  fiscal_data?: string;
+  /** Fiscal identifiers for the header band, supplied by the caller. */
+  fiscalHeader?: BlockNoteFiscalHeader;
   /** Preferred logo URL (S3 signed URL or absolute HTTP URL). */
   logoUrl?: string;
   /** Fallback logo field. */
@@ -207,42 +218,29 @@ async function createDocumentHeader(company: BlockNoteCompanyInfo): Promise<Head
     );
   }
 
-  if (company.fiscal_data) {
-    try {
-      const fiscalData = JSON.parse(company.fiscal_data);
-      if (fiscalData.partita_iva) {
-        rightColumnParagraphs.push(
-          new Paragraph({
-            children: [
-              new TextRun({ text: "P.IVA: ", bold: true, size: 18 }),
-              new TextRun({ text: fiscalData.partita_iva, size: 18 }),
-            ],
-            alignment: AlignmentType.RIGHT,
-            spacing: { after: 40 },
-          }),
-        );
-      }
-      if (fiscalData.codice_fiscale) {
-        rightColumnParagraphs.push(
-          new Paragraph({
-            children: [
-              new TextRun({ text: "C.F.: ", bold: true, size: 18 }),
-              new TextRun({ text: fiscalData.codice_fiscale, size: 18 }),
-            ],
-            alignment: AlignmentType.RIGHT,
-            spacing: { after: 40 },
-          }),
-        );
-      }
-    } catch {
-      rightColumnParagraphs.push(
-        new Paragraph({
-          children: [new TextRun({ text: company.fiscal_data, size: 18 })],
-          alignment: AlignmentType.RIGHT,
-          spacing: { after: 40 },
-        }),
-      );
-    }
+  if (company.fiscalHeader?.partitaIva) {
+    rightColumnParagraphs.push(
+      new Paragraph({
+        children: [
+          new TextRun({ text: "P.IVA: ", bold: true, size: 18 }),
+          new TextRun({ text: company.fiscalHeader.partitaIva, size: 18 }),
+        ],
+        alignment: AlignmentType.RIGHT,
+        spacing: { after: 40 },
+      }),
+    );
+  }
+  if (company.fiscalHeader?.codiceFiscale) {
+    rightColumnParagraphs.push(
+      new Paragraph({
+        children: [
+          new TextRun({ text: "C.F.: ", bold: true, size: 18 }),
+          new TextRun({ text: company.fiscalHeader.codiceFiscale, size: 18 }),
+        ],
+        alignment: AlignmentType.RIGHT,
+        spacing: { after: 40 },
+      }),
+    );
   }
 
   const noBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
