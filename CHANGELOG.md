@@ -1,3 +1,9 @@
+## [8.43.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.42.0...v8.43.0) (2026-12-03)
+
+### 🚀 Features
+
+* **company:** Company no longer has fiscal_data (the field, its DTO attributes and repository writes are gone); BlockNoteToDocxService prints P.IVA and C.F. from a fiscalHeader object the caller passes instead of parsing a fiscal_data JSON string; Neo4jService.runInWriteTransaction runs work in one write transaction, commits on success, rolls back and rethrows the original error on failure, and returns rows converted like readScalars ([a056756](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/a0567561bed920b05fb46738d628491ec0c856c7))
+
 ## [8.42.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.41.0...v8.42.0) (2026-12-03)
 
 ### 🚀 Features
