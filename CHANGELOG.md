@@ -1,3 +1,9 @@
+## [8.42.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.41.0...v8.42.0) (2026-12-03)
+
+### 🚀 Features
+
+* **graph:** graphRegistry.register takes the entity's own service (service), and the AI tools use exactly that service for the type instead of the first AbstractService found at startup; startup stops with a message naming the type and classes when the service is missing, belongs to another type, clashes with an earlier registration or arrives after startup; the "Duplicate AbstractService" warnings are gone, one startup line lists each type and its service, and the module generator injects the service and passes it ([ab99af4](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/ab99af4096de99ec68c0bf71dd35c104bb2e57a9))
+
 ## [8.41.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.40.3...v8.41.0) (2026-12-02)
 
 ### 🚀 Features
