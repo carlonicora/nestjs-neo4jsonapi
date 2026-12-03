@@ -18,7 +18,7 @@ The MCP module composes existing library machinery. A consuming app needs:
 | Prerequisite | Why |
 |---|---|
 | `agents` NOT disabled in bootstrap | `GraphCatalogService`, `EntityServiceRegistry`, and the graph tools live in `AgentsModule` |
-| Entity descriptors registered via `graphRegistry.register(...)` **with `description` fields** | The catalog only exposes entities that carry a description — no description, no tool access |
+| Entity descriptors registered via `graphRegistry.register({ descriptor, moduleId, service })` **with `description` fields**, where `service` is the entity's owning service | The catalog only exposes entities that carry a description — no description, no tool access. `EntityServiceRegistry` holds exactly the `service` passed here, and the write tools call it |
 | OAuth foundation enabled (`OAUTH_ENABLED=true`) | The MCP endpoint is an OAuth 2.1 resource server |
 | Web app with the consent page (`app/[locale]/(auth)/oauth/authorize` using `OAuthConsentScreen` from `@carlonicora/nextjs-jsonapi`) | The browser-facing `authorization_endpoint` lives on the WEB app; the API's `/oauth/authorize` is Bearer-guarded and not browser-navigable |
 | RBAC graph (`RbacModule.register` matrix, `(Role)-[:HAS_PERMISSIONS]->(Module)`, Feature/Module subscription graph) | Read visibility uses `UserModulesRepository.findModuleIdsForUser`; writes check `RbacPermissionService.can(userId, moduleId, action)` |

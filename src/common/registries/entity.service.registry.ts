@@ -1,28 +1,65 @@
-import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
-import { DiscoveryService } from "@nestjs/core";
+import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { AbstractService } from "../../core/neo4j/abstracts/abstract.service";
 
+/**
+ * Maps an entity `model.type` to the service that owns that entity.
+ *
+ * Filled only through `GraphDescriptorRegistry.register({ descriptor, moduleId, service })`
+ * during module init, and sealed at application bootstrap. Read it with `get()` from
+ * `onApplicationBootstrap` or later.
+ */
 @Injectable()
-export class EntityServiceRegistry implements OnModuleInit {
+export class EntityServiceRegistry implements OnApplicationBootstrap {
   private readonly logger = new Logger(EntityServiceRegistry.name);
   private readonly byType = new Map<string, AbstractService<any, any>>();
+  private sealed = false;
 
-  constructor(private readonly discovery: DiscoveryService) {}
+  /**
+   * @internal Called only by GraphDescriptorRegistry.register. Throws when the service is
+   * missing or not an AbstractService, when its model type differs from `type`, when `type`
+   * already has a different service, or when called after application bootstrap.
+   */
+  register(type: string, service: AbstractService<any, any>): void {
+    const className = (service as any)?.constructor?.name;
 
-  onModuleInit(): void {
-    const wrappers = this.discovery.getProviders();
-    for (const wrapper of wrappers) {
-      const instance = wrapper.instance;
-      if (!instance || !(instance instanceof AbstractService)) continue;
-      const type = (instance as any).model?.type;
-      if (!type) continue;
-      if (this.byType.has(type)) {
-        this.logger.warn(`Duplicate AbstractService for type "${type}"; keeping first registered.`);
-        continue;
-      }
-      this.byType.set(type, instance);
+    if (!(service instanceof AbstractService)) {
+      throw new Error(
+        `EntityServiceRegistry: the service registered for type "${type}" is missing or not an AbstractService` +
+          (className ? ` (received ${className}).` : "."),
+      );
     }
-    this.logger.log(`Registered ${this.byType.size} entity services.`);
+
+    if (this.sealed) {
+      throw new Error(
+        `EntityServiceRegistry: cannot register ${className} for type "${type}" after application bootstrap.`,
+      );
+    }
+
+    const serviceType = (service as any).model?.type;
+    if (serviceType !== type) {
+      throw new Error(
+        `EntityServiceRegistry: ${className} serves type "${serviceType}" but was registered for type "${type}".`,
+      );
+    }
+
+    const existing = this.byType.get(type);
+    if (existing) {
+      if (existing === service) return;
+      throw new Error(
+        `EntityServiceRegistry: type "${type}" is already registered with ${existing.constructor?.name}; ` +
+          `cannot register ${className} as well.`,
+      );
+    }
+
+    this.byType.set(type, service);
+  }
+
+  onApplicationBootstrap(): void {
+    this.sealed = true;
+    const pairs = Array.from(this.byType.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([type, service]) => `${type} -> ${service.constructor?.name}`);
+    this.logger.log(`Registered ${pairs.length} entity services: ${pairs.join(", ")}`);
   }
 
   get(type: string): AbstractService<any, any> | undefined {

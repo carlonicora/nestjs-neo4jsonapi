@@ -20,6 +20,8 @@ describe("backend module template", () => {
     expect(out).toContain('import { ModuleId } from "@test/shared"');
     expect(out).toContain("this.graphRegistry.register({");
     expect(out).toContain("moduleId: ModuleId.Widget");
+    expect(out).toContain("private readonly widgetService: WidgetService");
+    expect(out).toContain("moduleId: ModuleId.Widget, service: this.widgetService");
     expect(out).toContain("imports: [AuditModule, GraphModule]");
   });
 

@@ -32,11 +32,14 @@ import { ${names.pascalCase}Service } from "src/${targetDir}/${names.kebabCase}/
   imports: ${moduleImports},
 })
 export class ${names.pascalCase}Module implements OnModuleInit {
-  constructor(private readonly graphRegistry: GraphDescriptorRegistry) {}
+  constructor(
+    private readonly graphRegistry: GraphDescriptorRegistry,
+    private readonly ${names.camelCase}Service: ${names.pascalCase}Service,
+  ) {}
 
   onModuleInit() {
     modelRegistry.register(${names.pascalCase}Descriptor.model);
-    this.graphRegistry.register({ descriptor: ${names.pascalCase}Descriptor, moduleId: ModuleId.${names.pascalCase} });
+    this.graphRegistry.register({ descriptor: ${names.pascalCase}Descriptor, moduleId: ModuleId.${names.pascalCase}, service: this.${names.camelCase}Service });
   }
 }
 `;

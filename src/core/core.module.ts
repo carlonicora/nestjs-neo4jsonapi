@@ -51,7 +51,7 @@ import { WebsocketModule } from "./websocket/websocket.module";
  */
 function getCoreModules(queueIds: string[] = [], securityService?: Type<SecurityService>, includeMigrator = true) {
   return [
-    // Discovery module - required by EntityServiceRegistry to enumerate providers
+    // Discovery module - required by bootstrap/graceful-shutdown.ts to find every worker on shutdown
     DiscoveryModule,
     // JWT and Passport for authentication - uses ConfigService async
     JwtModule.registerAsync({

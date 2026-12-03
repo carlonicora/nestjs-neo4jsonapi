@@ -1,4 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
+import { AbstractService } from "../../../core/neo4j/abstracts/abstract.service";
 import { DescriptorSource } from "./graph.catalog.service";
 
 interface RegisteredEntry {
@@ -12,6 +14,8 @@ export class GraphDescriptorRegistry implements DescriptorSource {
   private readonly entries: RegisteredEntry[] = [];
   private logged = false;
 
+  constructor(private readonly entityServices: EntityServiceRegistry) {}
+
   /**
    * Register a feature-module's descriptor with the chatbot graph catalog.
    *
@@ -19,8 +23,15 @@ export class GraphDescriptorRegistry implements DescriptorSource {
    * host app's Neo4j migrations. Matching the ID — not the name — means the
    * catalog continues to work after module renames and is decoupled from the
    * host app's naming conventions.
+   *
+   * `service` is the `AbstractService` that owns the entity (the one carrying its
+   * `*FromDTO` / `delete` overrides). The AI read and write tools resolve the entity's
+   * service through `EntityServiceRegistry`, which holds exactly this service under
+   * `descriptor.model.type`. Throws when the service is missing, serves another type,
+   * or the type is already registered with a different service.
    */
-  register(params: { descriptor: any; moduleId: string }): void {
+  register(params: { descriptor: any; moduleId: string; service: AbstractService<any, any> }): void {
+    this.entityServices.register(params.descriptor.model.type, params.service);
     this.entries.push({ descriptor: params.descriptor, moduleId: params.moduleId });
   }
 
