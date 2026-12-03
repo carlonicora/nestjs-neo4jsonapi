@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { baseConfig } from "../../../config/base.config";
 import { DescribeEntityTool } from "../../graph/tools/describe-entity.tool";
+import { runHashOf } from "../../graph/services/mention-links";
 import { ReadEntityTool } from "../../graph/tools/read-entity.tool";
 import { ResolveEntityTool } from "../../graph/tools/resolve-entity.tool";
 import { SearchEntitiesTool } from "../../graph/tools/search-entities.tool";
@@ -112,6 +113,13 @@ export class OperatorToolRegistry {
       seen.add(name);
     }
 
-    return this.toolFilter ? this.toolFilter.filter(all, ctx) : all;
+    const filtered = this.toolFilter ? this.toolFilter.filter(all, ctx) : all;
+    // Write-capable turn: the read tools render richtext mentions as links the
+    // model can copy into a write. Set on the same object the read tools
+    // captured, after the filter, so a turn whose writes were filtered out keeps
+    // plain aliases. The tools read it at call time.
+    userCtx.preserveMentions = filtered.some((d) => d.tool.name === "create_entity" || d.tool.name === "update_entity");
+    userCtx.mentionRunHash = userCtx.preserveMentions && ctx.threadId ? runHashOf(ctx.threadId) : undefined;
+    return filtered;
   }
 }

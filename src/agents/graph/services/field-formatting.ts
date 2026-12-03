@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { BlockNoteService } from "../../../core/blocknote/services/blocknote.service";
 import { FieldKind } from "../../../common/interfaces/entity.schema.interface";
 import { CatalogEntity } from "../interfaces/graph.catalog.interface";
+import { mapMentions, parsePendingId, PENDING_MENTION_PREFIX } from "./mention-links";
 
 /**
  * Stage-1 (list) length default for entities with no `chat.list` declaration.
@@ -64,17 +65,39 @@ export function generatedFieldsIn(entity: CatalogEntity, fields: Record<string, 
 export class ToolFieldFormatterService {
   constructor(private readonly blockNote: BlockNoteService) {}
 
-  build(params: { entity: CatalogEntity; record: Record<string, unknown>; stage: ToolFieldStage }): ToolFieldsResult {
+  /**
+   * `preserveMentions` renders richtext mentions as `[Alias](mention://type/id)`
+   * links (write-capable turns, so the model can copy them into a write); the
+   * list-stage length check still measures the plain-alias rendering, so the
+   * flag never changes which fields a list emits.
+   */
+  build(params: {
+    entity: CatalogEntity;
+    record: Record<string, unknown>;
+    stage: ToolFieldStage;
+    preserveMentions?: boolean;
+    /** See UserContext.mentionRunHash. */
+    mentionRunHash?: string;
+  }): ToolFieldsResult {
     const { entity, record, stage } = params;
+    const preserveMentions = params.preserveMentions === true;
 
     // 1. Render every described field; drop empties. Declaration order is
-    //    preserved because entity.fields drives the iteration.
+    //    preserved because entity.fields drives the iteration. `measured` holds
+    //    the alias rendering the list-stage length check uses.
     const rendered = new Map<string, unknown>();
+    const measured = new Map<string, unknown>();
     for (const f of entity.fields) {
-      let value = record[f.name];
-      if (f.kind?.type === "richtext") value = this.renderRichtext(value);
+      const raw = record[f.name];
+      let value = raw;
+      let measure = raw;
+      if (f.kind?.type === "richtext") {
+        measure = this.renderRichtext(raw, false);
+        value = preserveMentions ? this.renderRichtext(raw, true, params.mentionRunHash) : measure;
+      }
       if (this.isEmpty(value)) continue;
       rendered.set(f.name, value);
+      measured.set(f.name, measure);
     }
 
     // 2. Stage split.
@@ -86,7 +109,8 @@ export class ToolFieldFormatterService {
       for (const name of entity.list) if (rendered.has(name)) emitted.push(name);
       for (const name of rendered.keys()) if (!entity.list.includes(name)) withheld.push(name);
     } else {
-      for (const [name, value] of rendered) {
+      for (const name of rendered.keys()) {
+        const value = measured.get(name);
         const length = typeof value === "string" ? value.length : JSON.stringify(value).length;
         (length <= LIST_FIELD_MAX_CHARS ? emitted : withheld).push(name);
       }
@@ -118,7 +142,7 @@ export class ToolFieldFormatterService {
    * through unchanged rather than throwing (spec § "Rendering, then
    * staging" — malformed values must be harmless, not a 500).
    */
-  private renderRichtext(value: unknown): unknown {
+  private renderRichtext(value: unknown, preserveMentions: boolean, mentionRunHash?: string): unknown {
     if (typeof value !== "string") return value;
     const trimmed = value.trim();
     if (!trimmed.startsWith("[")) return value;
@@ -130,7 +154,17 @@ export class ToolFieldFormatterService {
     }
     if (!Array.isArray(nodes)) return value;
     try {
-      return this.blockNote.convertToMarkdown({ nodes }).trim();
+      // The model only ever sees and writes new:<key>: this run's stored pending ids lose their hash.
+      const shown =
+        preserveMentions && mentionRunHash
+          ? mapMentions(nodes, (props) => {
+              const pending = parsePendingId(props.id);
+              return pending?.runHash === mentionRunHash
+                ? { ...props, id: `${PENDING_MENTION_PREFIX}${pending.key}` }
+                : props;
+            })
+          : nodes;
+      return this.blockNote.convertToMarkdown({ nodes: shown, preserveMentions }).trim();
     } catch {
       return value;
     }

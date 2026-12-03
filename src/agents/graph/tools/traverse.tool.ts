@@ -495,7 +495,7 @@ export class TraverseTool {
         if ("error" in read) return read;
         const { rows, truncation } = read;
 
-        const baseItems = rows.map(({ entity, record }) => this.listItem(entity, record));
+        const baseItems = rows.map(({ entity, record }) => this.listItem(entity, record, ctx));
 
         if (!rows.some(({ entity }) => entity.bridge)) {
           return { items: baseItems, ...truncation };
@@ -598,7 +598,9 @@ export class TraverseTool {
         }
       : {};
 
-    const items = (await this.readTypedPairs(kept, ctx)).map(({ entity, record }) => this.listItem(entity, record));
+    const items = (await this.readTypedPairs(kept, ctx)).map(({ entity, record }) =>
+      this.listItem(entity, record, ctx),
+    );
 
     return { items, ...truncation };
   }
@@ -746,8 +748,15 @@ export class TraverseTool {
   }
 
   /** One list item: the record projected with its own type's stage-1 fields. */
-  private listItem(entity: CatalogEntity, record: any) {
-    const { fields, availableOnRead, generated } = this.formatter.build({ entity, record, stage: "list" });
+  private listItem(entity: CatalogEntity, record: any, ctx: UserContext) {
+    const { fields, availableOnRead, generated } = this.formatter.build({
+      entity,
+      record,
+      stage: "list",
+      // Read per call: the registry sets it after building the tools.
+      preserveMentions: ctx.preserveMentions === true,
+      mentionRunHash: ctx.mentionRunHash,
+    });
     return {
       id: record.id,
       type: entity.type,

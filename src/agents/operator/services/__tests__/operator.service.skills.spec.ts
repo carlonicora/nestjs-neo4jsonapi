@@ -8,6 +8,7 @@ import { z } from "zod";
 import { OperatorService } from "../operator.service";
 import { OperatorToolRegistry } from "../../tools/operator.tool.registry";
 import { OperatorCheckpointerService } from "../operator.checkpointer.service";
+import { MentionLinkResolver } from "../mention-link.resolver";
 import { LLMService } from "../../../../core/llm/services/llm.service";
 import { ModelWeight } from "../../../../core/llm/enums/model.weight";
 import { AgentMessageType } from "../../../../common/enums/agentmessage.type";
@@ -82,6 +83,7 @@ describe("OperatorService skills", () => {
       { provide: OperatorToolRegistry, useValue: { build: vi.fn(() => definitions) } },
       { provide: OperatorCheckpointerService, useValue: { getSaver: vi.fn(async () => saver) } },
       { provide: ConfigService, useValue: { get: vi.fn(() => ({})) } },
+      { provide: MentionLinkResolver, useValue: { settleRun: vi.fn(async () => undefined) } },
       { provide: LoadSkillTool, useValue: new LoadSkillTool(new ToolFactory({} as any, {} as any)) },
     ];
     if (opts.withProvider) providers.push({ provide: ASSISTANT_SKILL_PROVIDER, useValue: provider });

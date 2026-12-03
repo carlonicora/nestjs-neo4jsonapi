@@ -86,6 +86,7 @@ describe("AssistantService — operator turns", () => {
     const operator = {
       run: vi.fn(async () => opts.runResult ?? COMPLETED_RESULT),
       resume: vi.fn(async () => opts.resumeResult ?? COMPLETED_RESULT),
+      settlePendingLinks: vi.fn(async () => undefined),
     } as any;
 
     const userModules = { findModuleIdsForUser: vi.fn(async () => ["11111111-1111-1111-1111-111111111111"]) } as any;
@@ -145,6 +146,7 @@ describe("AssistantService — operator turns", () => {
       findById: vi.fn(async ({ id }: any) => makePersistedAction({ id })),
       resolveStatus: vi.fn(async () => true),
       updateApprovedCall: vi.fn(async () => true),
+      expireAction: vi.fn(async () => undefined),
     } as any;
 
     const webSocketService = { sendMessageToUser: vi.fn(async () => undefined) } as any;
@@ -212,6 +214,8 @@ describe("AssistantService — operator turns", () => {
     return {
       service,
       operator,
+      clsService,
+      graphCatalog,
       userModules,
       repo,
       jsonApi,
@@ -880,6 +884,87 @@ describe("AssistantService — operator turns", () => {
       (assistantActionRepo.findById as any).mockResolvedValue(createAction());
       await service.resolveAction({ actionId: "act-1", approved: true, edits: { name: "Zed" } });
       expect(assistantActionRepo.resolveStatus).toHaveBeenCalledWith({ id: "act-1", from: "approved", to: "failed" });
+    });
+  });
+  describe("expireAndSettleAction", () => {
+    const row = {
+      assistantActionId: "act-9",
+      companyId: "c-9",
+      threadId: "asst-9:um-9",
+      ownerId: "owner-9",
+      userModuleIds: JSON.stringify(["mod-9"]),
+      contentScope: JSON.stringify({ contentId: "camp-9", contentType: "campaigns" }),
+    };
+
+    it("expires the action, acts as the thread owner and settles the run with the scope buildTurnContext builds", async () => {
+      const { service, operator, assistantActionRepo, clsService, graphCatalog } = buildSut();
+      (graphCatalog.getEntityDetail as any).mockImplementation((type: string) => ({
+        type,
+        scope: { path: [], rootType: "campaigns", rootLabel: "Campaign" },
+      }));
+
+      await service.expireAndSettleAction(row);
+
+      expect(assistantActionRepo.expireAction).toHaveBeenCalledWith({ assistantActionId: "act-9", companyId: "c-9" });
+      expect(clsService.set).toHaveBeenCalledWith("userId", "owner-9");
+      expect(operator.settlePendingLinks).toHaveBeenCalledTimes(1);
+      expect(operator.settlePendingLinks).toHaveBeenCalledWith({
+        threadId: "asst-9:um-9",
+        companyId: "c-9",
+        userId: "owner-9",
+        userModuleIds: ["mod-9"],
+        scopeId: "camp-9",
+        scopeType: "campaigns",
+      });
+      // The owner-checked read returns nothing without a request user.
+      expect(assistantActionRepo.findById).not.toHaveBeenCalled();
+      // Settle first, expire after: a failed settle leaves the action pending for the next sweep.
+      expect((operator.settlePendingLinks as any).mock.invocationCallOrder[0]).toBeLessThan(
+        (assistantActionRepo.expireAction as any).mock.invocationCallOrder[0],
+      );
+    });
+
+    it("leaves the action pending when settling throws, so the next sweep retries it", async () => {
+      const { service, operator, assistantActionRepo } = buildSut();
+      (operator.settlePendingLinks as any).mockRejectedValueOnce(new Error("checkpointer down"));
+
+      await expect(service.expireAndSettleAction(row)).rejects.toThrow("checkpointer down");
+
+      expect(assistantActionRepo.expireAction).not.toHaveBeenCalled();
+    });
+
+    it("settles unscoped with no modules when the stored JSON is corrupt", async () => {
+      const { service, operator } = buildSut();
+
+      await service.expireAndSettleAction({ ...row, userModuleIds: "{not json", contentScope: "{not json" });
+
+      expect(operator.settlePendingLinks).toHaveBeenCalledWith({
+        threadId: "asst-9:um-9",
+        companyId: "c-9",
+        userId: "owner-9",
+        userModuleIds: [],
+        scopeId: undefined,
+        scopeType: undefined,
+      });
+    });
+
+    it("findOverduePendingActions returns the repository sweep", async () => {
+      const { service, assistantActionRepo } = buildSut();
+      const rows = [{ assistantActionId: "act-1", companyId: "c-1", threadId: "a:m" }];
+      (assistantActionRepo as any).findOverduePendingActions = vi.fn(async () => rows);
+
+      await expect(service.findOverduePendingActions()).resolves.toBe(rows);
+    });
+
+    it("expires but does not settle when the action has no owner", async () => {
+      const { service, operator, assistantActionRepo, clsService } = buildSut();
+
+      await service.expireAndSettleAction({ ...row, ownerId: undefined });
+
+      expect(assistantActionRepo.expireAction).toHaveBeenCalledWith({ assistantActionId: "act-9", companyId: "c-9" });
+      expect(operator.settlePendingLinks).not.toHaveBeenCalled();
+      expect(clsService.set).not.toHaveBeenCalledWith("userId", expect.anything());
+      expect(assistantActionRepo.findById).not.toHaveBeenCalled();
     });
   });
 });

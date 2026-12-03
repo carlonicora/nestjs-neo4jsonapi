@@ -292,6 +292,7 @@ describe("ReadEntityTool", () => {
       entity: richAccounts,
       record: { id: "a1", name: "Acme", description: "<blocknote-json>" },
       stage: "detail",
+      preserveMentions: false,
     });
     expect(out.fields.description).toBe("**Bold** markdown");
     expect(out.availableOnRead).toBeUndefined();

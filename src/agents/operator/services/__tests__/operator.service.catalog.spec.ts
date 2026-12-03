@@ -5,6 +5,7 @@ import { AgentMessageType } from "../../../../common/enums/agentmessage.type";
 import type { LLMService } from "../../../../core/llm/services/llm.service";
 import { UPFRONT_CATALOG_MAX_TOKENS } from "../../../graph/tools/describe-entity.tool";
 import { OPERATOR_CATALOG_FRAMING, OPERATOR_MAP_FRAMING } from "../../prompts/operator.catalog.prompt";
+import { MentionLinkResolver } from "../mention-link.resolver";
 import { OperatorService } from "../operator.service";
 
 describe("OperatorService up-front type catalog", () => {
@@ -36,6 +37,7 @@ describe("OperatorService up-front type catalog", () => {
       undefined,
       undefined,
       describeEntityTool,
+      { settleRun: vi.fn(async () => undefined) } as unknown as MentionLinkResolver,
     );
     return { service, callStep, toolRegistry, describeEntityTool };
   };

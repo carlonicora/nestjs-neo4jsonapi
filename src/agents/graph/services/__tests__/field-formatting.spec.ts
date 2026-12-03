@@ -187,6 +187,83 @@ describe("ToolFieldFormatterService", () => {
     expect(result.availableOnRead ?? []).not.toContain("secret");
   });
 
+  describe("preserveMentions", () => {
+    const mentionDoc = (prefix: string) =>
+      JSON.stringify([
+        {
+          id: "m1",
+          type: "paragraph",
+          props: {},
+          content: [
+            { type: "text", text: prefix, styles: {} },
+            { type: "mention", props: { id: "i1", entityType: "items", alias: "Lantern" } },
+          ],
+          children: [],
+        },
+      ]);
+
+    it("renders a mention as a mention link when preserveMentions is true", () => {
+      const result = service().build({
+        entity: entity(),
+        record: { notes: mentionDoc("Carry the ") },
+        stage: "detail",
+        preserveMentions: true,
+      });
+      expect(result.fields.notes).toContain("[Lantern](mention://items/i1)");
+    });
+
+    it("renders a mention as its plain alias when preserveMentions is absent", () => {
+      const result = service().build({
+        entity: entity(),
+        record: { notes: mentionDoc("Carry the ") },
+        stage: "detail",
+      });
+      expect(result.fields.notes).toContain("Lantern");
+      expect(result.fields.notes).not.toContain("mention://");
+    });
+
+    it("shows this run's stored pending link as new:<key>, and another run's with its stored id", () => {
+      const pendingDoc = JSON.stringify([
+        {
+          id: "m1",
+          type: "paragraph",
+          props: {},
+          content: [
+            { type: "mention", props: { id: "new:1a2b3c4d:lantern", entityType: "items", alias: "Lantern" } },
+            { type: "text", text: " and ", styles: {} },
+            { type: "mention", props: { id: "new:9f9f9f9f:rope", entityType: "items", alias: "Rope" } },
+          ],
+          children: [],
+        },
+      ]);
+      const result = service().build({
+        entity: entity(),
+        record: { notes: pendingDoc },
+        stage: "detail",
+        preserveMentions: true,
+        mentionRunHash: "1a2b3c4d",
+      });
+      expect(result.fields.notes).toContain("[Lantern](mention://items/new:lantern)");
+      expect(result.fields.notes).toContain("[Rope](mention://items/new:9f9f9f9f:rope)");
+    });
+
+    it("list stage measures the alias rendering, so a field whose link form is longer stays emitted", () => {
+      const prefix = "x".repeat(LIST_FIELD_MAX_CHARS - "Lantern".length - 2);
+      const plain = service().build({ entity: entity(), record: { notes: mentionDoc(prefix) }, stage: "list" });
+      expect(String(plain.fields.notes).length).toBeLessThanOrEqual(LIST_FIELD_MAX_CHARS);
+
+      const result = service().build({
+        entity: entity(),
+        record: { notes: mentionDoc(prefix) },
+        stage: "list",
+        preserveMentions: true,
+      });
+      expect(String(result.fields.notes).length).toBeGreaterThan(LIST_FIELD_MAX_CHARS);
+      expect(result.fields.notes).toContain("[Lantern](mention://items/i1)");
+      expect(result.availableOnRead ?? []).not.toContain("notes");
+    });
+  });
+
   it("formatMoneyField stays unchanged (re-export sanity)", () => {
     expect(formatMoneyField(600, { type: "money", minorUnits: 2 })).toBe("6.00");
     expect(formatMoneyField(null, { type: "money" })).toBeNull();

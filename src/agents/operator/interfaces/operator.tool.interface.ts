@@ -121,6 +121,11 @@ export interface OperatorRetrievalContext extends UserContext {
   clientContext?: AssistantClientContext;
   /** Id of the user message that started the turn. */
   userMessageId?: string;
+  /**
+   * Checkpoint thread id of the run (`<assistantId>:<userMessageId>`). The write
+   * tools derive the run hash of pending mention ids (`new:<runHash>:<key>`) from it.
+   */
+  threadId?: string;
 }
 
 /**

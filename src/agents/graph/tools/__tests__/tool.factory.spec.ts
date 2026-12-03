@@ -53,3 +53,28 @@ describe("ToolFactory.resolveEntity", () => {
     expect(out.suggestion).toBeUndefined();
   });
 });
+
+describe("ToolFactory.capture written", () => {
+  const factory = new ToolFactory({} as any, {} as any);
+
+  it("records what a successful create wrote, with the call's ref", async () => {
+    const recorder: import("../tool.factory").ToolCallRecord[] = [];
+    await factory.capture(
+      { tool: "create_entity", input: { type: "items", ref: "lantern" } },
+      async () => ({ id: "x", type: "items", created: true }),
+      recorder,
+    );
+    expect(recorder[0].written).toEqual({ type: "items", id: "x", ref: "lantern" });
+  });
+
+  it("records no written for an error result", async () => {
+    const recorder: import("../tool.factory").ToolCallRecord[] = [];
+    await factory.capture(
+      { tool: "create_entity", input: { type: "items", ref: "lantern" } },
+      async () => ({ error: "denied" }),
+      recorder,
+    );
+    expect(recorder[0].error).toBe("denied");
+    expect(recorder[0].written).toBeUndefined();
+  });
+});

@@ -3,6 +3,7 @@ import { MemorySaver } from "@langchain/langgraph";
 import { describe, expect, it, vi } from "vitest";
 import { AgentMessageType } from "../../../../common/enums/agentmessage.type";
 import type { LLMService } from "../../../../core/llm/services/llm.service";
+import { MentionLinkResolver } from "../mention-link.resolver";
 import { OperatorService, renderSeedContexts } from "../operator.service";
 
 describe("OperatorService seed contexts", () => {
@@ -21,7 +22,17 @@ describe("OperatorService seed contexts", () => {
     const checkpointer = { getSaver: vi.fn(async () => new MemorySaver()) } as any;
     const configService = { get: vi.fn(() => undefined) } as any;
     return {
-      service: new OperatorService(llm, toolRegistry, checkpointer, configService),
+      service: new OperatorService(
+        llm,
+        toolRegistry,
+        checkpointer,
+        configService,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { settleRun: vi.fn(async () => undefined) } as unknown as MentionLinkResolver,
+      ),
       callStep,
       llmCall,
       toolRegistry,

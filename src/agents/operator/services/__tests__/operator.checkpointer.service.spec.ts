@@ -1,4 +1,4 @@
-import { MemorySaver } from "@langchain/langgraph";
+import { MemorySaver, emptyCheckpoint } from "@langchain/langgraph";
 import { RedisSaver } from "@langchain/langgraph-checkpoint-redis";
 import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -428,6 +428,42 @@ describe("OperatorCheckpointerService", () => {
       await service.getSaver();
 
       await expect(service.onModuleDestroy()).resolves.toBeUndefined();
+    });
+  });
+  describe("readToolCalls", () => {
+    const putCheckpoint = async (saver: MemorySaver, threadId: string, channelValues: Record<string, unknown>) => {
+      const checkpoint = { ...emptyCheckpoint(), id: `cp-${Math.random()}`, channel_values: channelValues };
+      await saver.put({ configurable: { thread_id: threadId, checkpoint_ns: "" } }, checkpoint, {
+        source: "loop",
+        step: 1,
+        parents: {},
+      } as any);
+    };
+
+    it("returns the toolCalls channel of the thread's latest checkpoint", async () => {
+      configValues = {};
+      service = await buildService();
+      const saver = (await service.getSaver()) as MemorySaver;
+      const toolCalls = [{ tool: "create_entity", input: { ref: "k" }, durationMs: 1 }];
+      await putCheckpoint(saver, "a:m", { toolCalls });
+
+      await expect(service.readToolCalls("a:m")).resolves.toEqual(toolCalls);
+    });
+
+    it("returns [] when the thread has no checkpoint", async () => {
+      configValues = {};
+      service = await buildService();
+
+      await expect(service.readToolCalls("missing:thread")).resolves.toEqual([]);
+    });
+
+    it("returns [] when the latest checkpoint carries no toolCalls", async () => {
+      configValues = {};
+      service = await buildService();
+      const saver = (await service.getSaver()) as MemorySaver;
+      await putCheckpoint(saver, "a:empty", { messages: [] });
+
+      await expect(service.readToolCalls("a:empty")).resolves.toEqual([]);
     });
   });
 });

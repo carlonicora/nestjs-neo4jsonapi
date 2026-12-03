@@ -21,6 +21,7 @@ import { LLMService } from "../../../core/llm/services/llm.service";
 import { TokenUsageType } from "../../../foundations/tokenusage/enums/tokenusage.type";
 import { sanitiseMentionLinks } from "../../common/inline-entity-links";
 import { buildScopeAttribution } from "../../common/usage-attribution";
+import { PENDING_MENTION_PREFIX, runHashOf } from "../../graph/services/mention-links";
 import { parseBlockNoteDocument } from "../../graph/services/richtext.write";
 import { DescribeEntityTool, UPFRONT_CATALOG_MAX_TOKENS } from "../../graph/tools/describe-entity.tool";
 import type { ToolCallRecord } from "../../graph/tools/tool.factory";
@@ -45,6 +46,7 @@ import {
 import { defaultOperatorSystemPrompt } from "../prompts/operator.system.prompt";
 import { LOAD_SKILL_TOOL_NAME, LoadSkillTool } from "../tools/load-skill.tool";
 import { OperatorToolRegistry } from "../tools/operator.tool.registry";
+import { MentionLinkResolver } from "./mention-link.resolver";
 import { OperatorCheckpointerService } from "./operator.checkpointer.service";
 
 /** Max agent⇄tools iterations before the run is forced to finalise. */
@@ -216,6 +218,11 @@ export class OperatorService {
     // Renders the up-front type catalog. Last and optional like the skill
     // parameters: without it the run describes types on demand, as before.
     @Optional() private readonly describeEntityTool?: DescribeEntityTool,
+    // Settles the run's pending mention links (`new:<runHash>:<key>`) when the run
+    // ends. OperatorModule always provides it; last and optional only so existing
+    // positional constructions keep compiling. Absent, pending links are left as
+    // stored (record pages show them as missing).
+    @Optional() private readonly mentionLinks?: MentionLinkResolver,
   ) {
     const prompts = this.configService.get<ConfigPromptsInterface>("prompts");
     this.systemPrompt = prompts?.operator ?? defaultOperatorSystemPrompt;
@@ -276,6 +283,7 @@ export class OperatorService {
         assistantId: params.assistantId,
         clientContext: params.clientContext,
         userMessageId: params.userMessageId,
+        threadId: params.threadId,
       },
       params.seedContexts,
       params.inlineEntityLinks,
@@ -315,10 +323,16 @@ export class OperatorService {
       question: params.question,
     };
 
-    const finalState = (await app.invoke(initialState, {
-      configurable: { thread_id: params.threadId },
-      recursionLimit: RECURSION_LIMIT,
-    })) as OperatorContextState;
+    let finalState: OperatorContextState;
+    try {
+      finalState = (await app.invoke(initialState, {
+        configurable: { thread_id: params.threadId },
+        recursionLimit: RECURSION_LIMIT,
+      })) as OperatorContextState;
+    } catch (err) {
+      await this.settleAfterFailure(params);
+      throw err;
+    }
 
     return this.mapResult(finalState);
   }
@@ -387,6 +401,7 @@ export class OperatorService {
         assistantId: params.assistantId,
         clientContext: params.clientContext,
         userMessageId: params.userMessageId,
+        threadId: params.threadId,
       },
       params.seedContexts,
       params.inlineEntityLinks,
@@ -399,12 +414,73 @@ export class OperatorService {
     // resumes with exactly the decision it always had.
     const edits = params.approved && params.edits && Object.keys(params.edits).length ? params.edits : undefined;
     const decision: OperatorResumeDecision = { approved: params.approved, ...(edits ? { edits } : {}) };
-    const finalState = (await app.invoke(new Command({ resume: decision }), {
-      configurable: { thread_id: params.threadId },
-      recursionLimit: RECURSION_LIMIT,
-    })) as OperatorContextState;
+    let finalState: OperatorContextState;
+    try {
+      finalState = (await app.invoke(new Command({ resume: decision }), {
+        configurable: { thread_id: params.threadId },
+        recursionLimit: RECURSION_LIMIT,
+      })) as OperatorContextState;
+    } catch (err) {
+      await this.settleAfterFailure(params);
+      throw err;
+    }
 
     return this.mapResult(finalState);
+  }
+
+  /**
+   * Settles the pending mention links of a run that stopped without reaching
+   * finalise (a failure, or an approval that expired): reads the run's tool calls
+   * back from its checkpoint and resolves or flattens every `new:<runHash>:<key>`
+   * link the run left in saved records.
+   */
+  async settlePendingLinks(params: {
+    threadId: string;
+    companyId: string;
+    userId: string;
+    userModuleIds: string[];
+    scopeId?: string;
+    scopeType?: string;
+  }): Promise<void> {
+    if (!this.mentionLinks) {
+      this.logger.warn(`settlePendingLinks: no MentionLinkResolver bound, thread ${params.threadId} left as stored`);
+      return;
+    }
+    const records = await this.checkpointer.readToolCalls(params.threadId);
+    await this.mentionLinks.settleRun({
+      records,
+      runHash: runHashOf(params.threadId),
+      ctx: {
+        companyId: params.companyId,
+        userId: params.userId,
+        userModuleIds: params.userModuleIds,
+        scopeId: params.scopeId,
+        scopeType: params.scopeType,
+      },
+    });
+  }
+
+  /** settlePendingLinks for a failed run or resume; never throws, so the original error is the one rethrown. */
+  private async settleAfterFailure(params: {
+    threadId: string;
+    companyId: string;
+    userId: string;
+    userModuleIds: string[];
+    scopeId?: string;
+    scopeType?: string;
+  }): Promise<void> {
+    await this.settlePendingLinks({
+      threadId: params.threadId,
+      companyId: params.companyId,
+      userId: params.userId,
+      userModuleIds: params.userModuleIds,
+      scopeId: params.scopeId,
+      scopeType: params.scopeType,
+    }).catch((error) =>
+      this.logger.warn(
+        `settlePendingLinks failed for thread ${params.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
   }
 
   private async compileGraph(
@@ -669,8 +745,23 @@ export class OperatorService {
         // The checkpointed channel wins; the compile-time flag covers a resume
         // of a run checkpointed before the channel existed.
         const linksOn = (state.inlineEntityLinks ?? inlineEntityLinks) === true;
+
+        // The run is over: every pending mention link it wrote into a record is
+        // resolved to the record it created, or flattened to plain text. A failure
+        // here never costs the answer.
+        if (ctx.threadId && this.mentionLinks) {
+          await this.mentionLinks
+            .settleRun({ records: state.toolCalls, runHash: runHashOf(ctx.threadId), ctx })
+            .catch((error) =>
+              this.logger.warn(
+                `settleRun failed for thread ${ctx.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+              ),
+            );
+        }
+
         const sanitise = (text: string): string => {
-          if (!linksOn) return text;
+          // Links off: the answer carries no mention markup at all.
+          if (!linksOn) return sanitiseMentionLinks(text, () => false);
           // Tool results already passed ScopeGuard, so an id that appears in
           // them is a record this run was allowed to read.
           const toolResultText = state.messages
@@ -679,7 +770,9 @@ export class OperatorService {
             .join("\n");
           return sanitiseMentionLinks(
             text,
-            (type, id) => !!modelRegistry.getByType(type) && toolResultText.includes(id),
+            // A pending id names a record that may never exist: never a link.
+            (type, id) =>
+              !id.startsWith(PENDING_MENTION_PREFIX) && !!modelRegistry.getByType(type) && toolResultText.includes(id),
           );
         };
 

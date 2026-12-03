@@ -7,7 +7,13 @@ import { BlockNoteService } from "../../../core/blocknote/services/blocknote.ser
 import type { JsonApiDTOData } from "../../../core/neo4j/abstracts/abstract.service";
 import { CatalogEntity, CatalogRelationship } from "../../graph/interfaces/graph.catalog.interface";
 import { GraphCatalogService } from "../../graph/services/graph.catalog.service";
-import { convertRichtextFields, RICHTEXT_HINT, toStoredRichtext } from "../../graph/services/richtext.write";
+import { runHashOf } from "../../graph/services/mention-links";
+import {
+  convertRichtextFields,
+  OPERATOR_RICHTEXT_LINKS_HINT,
+  RICHTEXT_HINT,
+  toStoredRichtext,
+} from "../../graph/services/richtext.write";
 import { ScopeGuard } from "../../graph/services/scope.guard";
 import {
   isFieldWritable,
@@ -25,6 +31,7 @@ import {
   OperatorToolDefinition,
   ProposalRef,
 } from "../interfaces/operator.tool.interface";
+import { MentionLinkResolver } from "../services/mention-link.resolver";
 
 /**
  * Label used whenever a referenced record cannot be resolved to a name — it does
@@ -38,7 +45,15 @@ export interface CreateEntityInput {
   type: string;
   fields: Record<string, unknown>;
   relationships?: Record<string, string>;
+  /**
+   * Run-local slug naming the record, so a rich-text field written in the same
+   * run can link to it as `mention://<type>/new:<ref>` before or after it exists.
+   */
+  ref?: string;
 }
+
+/** The form a `create_entity` ref must take. */
+const REF_PATTERN = /^[a-z0-9-]{1,40}$/;
 
 /** Payload of `update_entity`. */
 export interface UpdateEntityInput {
@@ -84,6 +99,7 @@ interface PreparedCreate extends PreparedWrite {
    * `relationships` object and re-adds the scope from the run itself.
    */
   relationships: Record<string, unknown>;
+  ref?: string;
 }
 
 interface PreparedUpdate extends PreparedWrite {
@@ -150,6 +166,14 @@ export class EntityWriteTools {
      * raw markdown; see `convertRichtextFields`.
      */
     private readonly blockNote?: BlockNoteService,
+    /**
+     * Optional in the TYPE signature for the same reason as `factory`; Nest
+     * resolves it from OperatorModule. Turns the `mention://` links in rich-text
+     * fields into checked mentions before a write and on the approval card, and
+     * settles pending links once a referenced record is created. Without it the
+     * converted documents are saved as they are.
+     */
+    private readonly resolver?: MentionLinkResolver,
   ) {}
 
   /**
@@ -180,6 +204,13 @@ export class EntityWriteTools {
         .describe(
           "Related record ids keyed by relationship name, for relationships declared on this type. " +
             "Only relationships describe_entity marks writable may be set.",
+        ),
+      ref: z
+        .string()
+        .regex(REF_PATTERN)
+        .optional()
+        .describe(
+          "Short lowercase slug naming this record, so a rich-text field written in this run can link to it before or after it exists. Use each slug once per run.",
         ),
     });
 
@@ -219,6 +250,8 @@ export class EntityWriteTools {
             `Creates one new record. Writable types: ${types}. ` +
             "Only fields describe_entity marks writable may be set, and only relationships describe_entity marks writable. " +
             RICHTEXT_HINT +
+            " " +
+            OPERATOR_RICHTEXT_LINKS_HINT +
             " This action requires user approval before it runs.",
           schema: createSchema,
           func: async (input: z.infer<typeof createSchema>) =>
@@ -226,8 +259,9 @@ export class EntityWriteTools {
         }),
         destructive: true,
         summarise: (args) => this.summariseCreate(args),
-        present: (args) => this.presentCreate(args, ctx),
-        validate: async (args) => this.rejection(await this.prepareCreate(args as unknown as CreateEntityInput, ctx)),
+        present: (args) => this.presentCreate(args, ctx, recorder),
+        validate: async (args) =>
+          this.rejection(await this.prepareCreate(args as unknown as CreateEntityInput, ctx, recorder)),
         applyEdits: (args, edits) => this.applyCreateEdits(args, edits),
       },
       {
@@ -237,6 +271,8 @@ export class EntityWriteTools {
             `Updates the given fields of one existing record, leaving every other field untouched. Writable types: ${types}. ` +
             "Only fields describe_entity marks writable may be set. " +
             RICHTEXT_HINT +
+            " " +
+            OPERATOR_RICHTEXT_LINKS_HINT +
             " This action requires user approval before it runs.",
           schema: updateSchema,
           func: async (input: z.infer<typeof updateSchema>) =>
@@ -244,7 +280,7 @@ export class EntityWriteTools {
         }),
         destructive: true,
         summarise: (args) => this.summariseUpdate(args, ctx),
-        present: (args) => this.presentUpdate(args, ctx),
+        present: (args) => this.presentUpdate(args, ctx, recorder),
         validate: async (args) => this.rejection(await this.prepareUpdate(args as unknown as UpdateEntityInput, ctx)),
       },
       {
@@ -299,18 +335,28 @@ export class EntityWriteTools {
 
   async createEntity(input: CreateEntityInput, ctx: UserContext, recorder: ToolCallRecord[]): Promise<unknown> {
     return this.capture("create_entity", input as unknown as Record<string, unknown>, recorder, async () => {
-      const prepared = await this.prepareCreate(input, ctx);
+      const prepared = await this.prepareCreate(input, ctx, recorder);
       if (isError(prepared)) return prepared;
 
-      const { entity, service, fields, relationships } = prepared;
+      const { entity, service, fields, relationships, ref } = prepared;
       const id = randomUUID();
+      const runHash = this.runHashOf(ctx);
       return this.dispatch(async () => {
         // The model writes markdown into a rich-text field, because that is what
         // the read side rendered for it. Storing it verbatim leaves a record the
         // frontend cannot render at all, so it becomes a BlockNote document here
         // — after validation (which checks the markdown is a string) and after
         // the approval card, which shows the model's own text.
-        const attributes = await convertRichtextFields(this.blockNote, entity, fields);
+        const converted = await convertRichtextFields(this.blockNote, entity, fields);
+        // Links are checked on the document, never on the markdown: approval-card
+        // edits arrive as documents already.
+        const attributes = await this.resolveLinks({
+          entity,
+          fields: converted,
+          self: { type: entity.type, id, ref },
+          recorder,
+          ctx,
+        });
         const data: JsonApiDTOData = {
           type: entity.type,
           id,
@@ -318,6 +364,7 @@ export class EntityWriteTools {
           relationships: this.createRelationships({ entity, relationships, ctx }),
         };
         await service.createFromDTO({ data });
+        if (ref && runHash) await this.fixUpPending({ ref, target: { type: entity.type, id }, recorder, runHash, ctx });
         return { id, type: entity.type, created: true };
       });
     });
@@ -331,7 +378,14 @@ export class EntityWriteTools {
       const { entity, service, fields, id } = prepared;
       return this.dispatch(async () => {
         // Markdown in a rich-text field becomes a BlockNote document; see createEntity.
-        const attributes = await convertRichtextFields(this.blockNote, entity, fields);
+        const converted = await convertRichtextFields(this.blockNote, entity, fields);
+        const attributes = await this.resolveLinks({
+          entity,
+          fields: converted,
+          self: { type: entity.type, id },
+          recorder,
+          ctx,
+        });
         // patch, not put: only the named fields change. put would map every
         // descriptor relationship and treat the ones absent from the payload as
         // "delete all edges", silently stripping the record's relationships.
@@ -379,9 +433,27 @@ export class EntityWriteTools {
   // schema, so every accessor here is defensive about shape.
   // ---------------------------------------------------------------------------
 
-  private async prepareCreate(input: CreateEntityInput, ctx: UserContext): Promise<PreparedCreate | WriteError> {
+  private async prepareCreate(
+    input: CreateEntityInput,
+    ctx: UserContext,
+    recorder: ToolCallRecord[],
+  ): Promise<PreparedCreate | WriteError> {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
+
+    const ref = input?.ref;
+    if (ref !== undefined && ref !== null) {
+      if (typeof ref !== "string" || !REF_PATTERN.test(ref)) {
+        return {
+          error: `ref "${String(ref)}" is not valid. A ref is a lowercase slug of a-z0-9- characters, 1 to 40 long.`,
+        };
+      }
+      // A ref names one record per run: a second create with it would make every
+      // `new:<ref>` link ambiguous. A create that failed holds no ref.
+      if (recorder.some((record) => !record.error && record.written?.ref === ref)) {
+        return { error: `ref "${ref}" already names a record created in this run. Use a new ref.` };
+      }
+    }
 
     const fields = this.toValueMap(input?.fields);
     const fieldError = this.validateFields(entity, fields);
@@ -399,7 +471,7 @@ export class EntityWriteTools {
     const service = this.registry.get(entity.type);
     if (!service) return { error: `Service not available for "${entity.type}".` };
 
-    return { entity, service, fields, relationships };
+    return { entity, service, fields, relationships, ref: typeof ref === "string" ? ref : undefined };
   }
 
   private async prepareUpdate(input: UpdateEntityInput, ctx: UserContext): Promise<PreparedUpdate | WriteError> {
@@ -675,6 +747,58 @@ export class EntityWriteTools {
     }
   }
 
+  /** First 8 hex chars of sha1(threadId), or `undefined` outside a thread. */
+  private runHashOf(ctx: UserContext): string | undefined {
+    const threadId = (ctx as OperatorRetrievalContext).threadId;
+    return threadId ? runHashOf(threadId) : undefined;
+  }
+
+  /**
+   * Checks every `mention://` link in the (already converted) rich-text fields
+   * through the resolver. Returns a NEW map; without a resolver the fields pass
+   * through unchanged.
+   */
+  private async resolveLinks(params: {
+    entity: CatalogEntity;
+    fields: Record<string, unknown>;
+    self: { type: string; id?: string; ref?: string };
+    recorder: ToolCallRecord[];
+    ctx: UserContext;
+  }): Promise<Record<string, unknown>> {
+    const { entity, fields, self, recorder, ctx } = params;
+    if (!this.resolver) return fields;
+    return this.resolver.resolveFields({
+      entity,
+      fields,
+      self,
+      refs: this.resolver.refsOf(recorder),
+      runHash: this.runHashOf(ctx),
+      ctx,
+    });
+  }
+
+  /**
+   * Points the pending `new:<ref>` links written earlier in the run at the record
+   * just created. The record exists whatever happens here, so a failure is logged
+   * and never turns the create into an error; the end-of-run settle retries it.
+   */
+  private async fixUpPending(params: {
+    ref: string;
+    target: { type: string; id: string };
+    recorder: ToolCallRecord[];
+    runHash: string;
+    ctx: UserContext;
+  }): Promise<void> {
+    if (!this.resolver) return;
+    const { ref, target, recorder, runHash, ctx } = params;
+    try {
+      await this.resolver.fixUpPending({ ref, target, records: recorder, runHash, ctx });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`entity-write: could not settle pending links to ref "${ref}": ${message}`);
+    }
+  }
+
   private async applyLink(input: LinkEntitiesInput, ctx: UserContext, mode: "link" | "unlink"): Promise<unknown> {
     const prepared = await this.prepareLink(input, ctx, mode);
     if (isError(prepared)) return prepared;
@@ -844,7 +968,11 @@ export class EntityWriteTools {
   // The structured, name-resolved rendering the card reads instead of toolArgs.
   // ---------------------------------------------------------------------------
 
-  private async presentCreate(args: Record<string, unknown>, ctx: UserContext): Promise<OperatorActionProposal> {
+  private async presentCreate(
+    args: Record<string, unknown>,
+    ctx: UserContext,
+    recorder: ToolCallRecord[],
+  ): Promise<OperatorActionProposal> {
     const type = this.argType(args);
     const entity = this.catalog.getEntityDetail(type, ctx.userModuleIds);
     const scopeKey = entity ? scopeKeyOf(entity) : undefined;
@@ -861,7 +989,14 @@ export class EntityWriteTools {
       if (refs.length) relationships[name] = refs;
     }
 
-    const { attributes, editable } = await this.presentEditableAttributes(args, entity);
+    const presented = await this.presentEditableAttributes(args, entity);
+    // No id yet — it is minted when the create runs — so the card resolves
+    // against the ref alone.
+    const ref = typeof args.ref === "string" ? args.ref : undefined;
+    const attributes = entity
+      ? await this.resolveLinks({ entity, fields: presented.attributes, self: { type, ref }, recorder, ctx })
+      : presented.attributes;
+    const { editable } = presented;
     return {
       type,
       attributes,
@@ -914,12 +1049,52 @@ export class EntityWriteTools {
     return { ...args, fields: { ...this.toValueMap(args.fields), ...edits } };
   }
 
-  private async presentUpdate(args: Record<string, unknown>, ctx: UserContext): Promise<OperatorActionProposal> {
+  /**
+   * The update card is read-only, but shows what will be saved: rich-text
+   * values as documents with their links already checked.
+   */
+  private async presentUpdate(
+    args: Record<string, unknown>,
+    ctx: UserContext,
+    recorder: ToolCallRecord[],
+  ): Promise<OperatorActionProposal> {
+    const type = this.argType(args);
+    const entity = this.catalog.getEntityDetail(type, ctx.userModuleIds);
+    let attributes = this.presentAttributes(args);
+    if (entity) {
+      attributes = await this.presentRichtext(entity, attributes, "update");
+      const id = typeof args.id === "string" ? args.id : undefined;
+      attributes = await this.resolveLinks({ entity, fields: attributes, self: { type, id }, recorder, ctx });
+    }
     return {
-      type: this.argType(args),
+      type,
       target: await this.resolveTargetRef(args, ctx),
-      attributes: this.presentAttributes(args),
+      attributes,
     };
+  }
+
+  /**
+   * Converts each rich-text attribute to a serialised BlockNote document for a
+   * card. Without the converter, or when a conversion fails, the raw string stays.
+   */
+  private async presentRichtext(
+    entity: CatalogEntity,
+    attributes: Record<string, unknown>,
+    proposal: "create" | "update",
+  ): Promise<Record<string, unknown>> {
+    if (!this.blockNote) return attributes;
+    const converted = { ...attributes };
+    const byName = new Map(entity.fields.map((field) => [field.name, field]));
+    for (const [name, value] of Object.entries(converted)) {
+      if (byName.get(name)?.kind?.type !== "richtext") continue;
+      try {
+        converted[name] = await toStoredRichtext(this.blockNote, value);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`${proposal} proposal: could not convert richtext field "${name}" to a document: ${message}`);
+      }
+    }
+    return converted;
   }
 
   private async presentDelete(args: Record<string, unknown>, ctx: UserContext): Promise<OperatorActionProposal> {

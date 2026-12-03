@@ -10,6 +10,16 @@ import type { BlockNoteService } from "../../../core/blocknote/services/blocknot
 export const RICHTEXT_HINT = "Rich-text fields (kind richtext) take markdown; it is stored as a document.";
 
 /**
+ * The operator's write tools add this to `RICHTEXT_HINT`: how to link another
+ * record from a rich-text field. The link becomes a mention in the stored
+ * document. `new:<ref>` names a record created in the same run with that `ref`,
+ * so links work in any creation order. Kept apart from `RICHTEXT_HINT`, which
+ * the MCP write tools share and which has no refs.
+ */
+export const OPERATOR_RICHTEXT_LINKS_HINT =
+  "In a rich-text field, link another record as [Name](mention://<type>/<id>) using a type and id from a tool result, or as [Name](mention://<type>/new:<ref>) for a record you create in this run with that ref, before or after you create it. Never write @Name.";
+
+/**
  * A BlockNote-backed field is stored as a JSON string in its own string
  * attribute — the convention every host-app entity already uses (e.g.
  * `Npc.description`: `JSON.stringify` out, `JSON.parse` back). Detect that

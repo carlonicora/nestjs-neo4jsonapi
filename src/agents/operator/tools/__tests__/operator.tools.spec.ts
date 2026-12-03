@@ -12,6 +12,7 @@ import {
 import { SearchDocumentsTool } from "../search-documents.tool";
 import { SearchCommunitiesTool } from "../search-communities.tool";
 import { OperatorTestActionTool } from "../operator-test-action.tool";
+import { runHashOf } from "../../../graph/services/mention-links";
 import { OperatorToolRegistry } from "../operator.tool.registry";
 import { ScopeGuard } from "../../../graph/services/scope.guard";
 
@@ -464,6 +465,73 @@ describe("OperatorToolRegistry", () => {
 
     expect(() => buildRegistry([clash], { filter }).build(ctx, [])).toThrow(/duplicate tool name "traverse"/);
     expect(filter).not.toHaveBeenCalled();
+  });
+
+  describe("preserveMentions on the read tools' user context", () => {
+    function buildWithWrites(toolFilter?: OperatorToolFilter, turnCtx: OperatorRetrievalContext = ctx) {
+      const seen: any[] = [];
+      const spyTool = (name: string) =>
+        ({
+          build: (toolCtx: any, _recorder: ToolCallRecord[]) => {
+            seen.push(toolCtx);
+            return new DynamicStructuredTool({ name, description: name, schema: z.object({}), func: async () => "{}" });
+          },
+        }) as any;
+      const writeTool = (name: string): OperatorToolDefinition => ({
+        tool: new DynamicStructuredTool({ name, description: name, schema: z.object({}), func: async () => "{}" }),
+        destructive: true,
+      });
+      const entityWriteTools = {
+        buildDefinitions: vi.fn(() => [writeTool("create_entity"), writeTool("update_entity")]),
+      } as any;
+      const contextualiser = { run: vi.fn().mockResolvedValue({ notebook: [] }) } as any;
+      const drift = { search: vi.fn().mockResolvedValue({ answer: "" }) } as any;
+      const registry = new OperatorToolRegistry(
+        spyTool("resolve_entity"),
+        spyTool("describe_entity"),
+        spyTool("search_entities"),
+        spyTool("read_entity"),
+        spyTool("traverse"),
+        new SearchDocumentsTool(factory, contextualiser, scopeGuard),
+        new SearchCommunitiesTool(factory, drift),
+        new OperatorTestActionTool(factory),
+        undefined,
+        entityWriteTools,
+        toolFilter,
+      );
+      const definitions = registry.build(turnCtx, []);
+      return { seen, definitions };
+    }
+
+    it("is true when create_entity or update_entity survives the filter", () => {
+      const { seen, definitions } = buildWithWrites();
+      expect(definitions.map((d) => d.tool.name)).toContain("create_entity");
+      expect(seen).toHaveLength(5);
+      for (const toolCtx of seen) expect(toolCtx.preserveMentions).toBe(true);
+    });
+
+    it("is false when the filter removed both write tools", () => {
+      const filter = vi.fn((definitions: OperatorToolDefinition[], _ctx: OperatorRetrievalContext) =>
+        definitions.filter((d) => !d.destructive),
+      );
+      const { seen, definitions } = buildWithWrites({ filter });
+      expect(definitions.map((d) => d.tool.name)).not.toContain("create_entity");
+      expect(definitions.map((d) => d.tool.name)).not.toContain("update_entity");
+      expect(seen).toHaveLength(5);
+      for (const toolCtx of seen) expect(toolCtx.preserveMentions).toBe(false);
+    });
+
+    it("carries the run hash of the thread only on a write-capable turn", () => {
+      const threadCtx = { ...ctx, threadId: "thread-1" } as OperatorRetrievalContext;
+      const withWrites = buildWithWrites(undefined, threadCtx);
+      for (const toolCtx of withWrites.seen) expect(toolCtx.mentionRunHash).toBe(runHashOf("thread-1"));
+
+      const readOnly = buildWithWrites(
+        { filter: (definitions: OperatorToolDefinition[]) => definitions.filter((d) => !d.destructive) },
+        threadCtx,
+      );
+      for (const toolCtx of readOnly.seen) expect(toolCtx.mentionRunHash).toBeUndefined();
+    });
   });
 
   it("build without a filter returns every definition", () => {

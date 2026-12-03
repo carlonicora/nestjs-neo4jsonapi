@@ -193,16 +193,20 @@ describe("AssistantActionRepository.expireAction", () => {
   });
 });
 
-describe("AssistantActionRepository.findAllOverduePendingActions", () => {
+describe("AssistantActionRepository.findOverduePendingActions", () => {
   let repo: AssistantActionRepository;
   let neo4j: any;
+  let scalarRows: Record<string, unknown>[];
 
   beforeEach(() => {
+    scalarRows = [];
     neo4j = {
       initQuery: vi.fn(() => ({ query: "", queryParams: {} })),
       writeOne: vi.fn(),
       readOne: vi.fn(),
-      read: vi.fn(async () => ({ records: [] })),
+      readScalars: vi.fn(async (params: { map: (row: Record<string, unknown>) => unknown }) =>
+        scalarRows.map((row) => params.map(row)),
+      ),
     };
     const cls = { get: vi.fn(() => undefined) } as unknown as ClsService;
     const securityService = {
@@ -211,36 +215,77 @@ describe("AssistantActionRepository.findAllOverduePendingActions", () => {
     repo = new AssistantActionRepository(neo4j, securityService, cls);
   });
 
-  it("filters on pending status and overdue expiresAt", async () => {
-    await repo.findAllOverduePendingActions();
+  it("reads the CLS company's pending, overdue actions through buildDefaultMatch", async () => {
+    await repo.findOverduePendingActions();
 
-    expect(neo4j.read).toHaveBeenCalledTimes(1);
-    const [query, queryParams] = neo4j.read.mock.calls[0];
+    expect(neo4j.readScalars).toHaveBeenCalledTimes(1);
+    const [{ query, queryParams }] = neo4j.readScalars.mock.calls[0];
     const { nodeName, labelName } = assistantActionMeta;
-    // pending filter is bound as a parameter on the node MATCH
-    expect(query).toContain(
-      `MATCH (${nodeName}:${labelName} {status: $pendingStatus})-[:BELONGS_TO]->(company:Company)`,
-    );
+    expect(neo4j.initQuery).toHaveBeenCalledWith(expect.objectContaining({ serialiser: expect.anything() }));
+    // company scope from buildDefaultMatch, never a hand-written company predicate
+    expect(query).toContain(`MATCH (${nodeName}:${labelName})`);
+    expect(query).toContain(`MATCH (${nodeName})-[:BELONGS_TO]-(company)`);
+    expect(query).not.toContain("(company:Company)");
+    expect(query).toContain(`${nodeName}.status = $pendingStatus AND ${nodeName}.expiresAt < datetime()`);
     expect(queryParams).toMatchObject({ pendingStatus: "pending" });
-    // overdue filter
-    expect(query).toContain(`${nodeName}.expiresAt < datetime()`);
-    // returns id + companyId pairs so each subsequent write stays company-scoped
-    expect(query).toContain(`RETURN ${nodeName}.id AS assistantActionId, company.id AS companyId`);
+    expect(query).toContain(`RETURN ${nodeName}.id AS assistantActionId, $companyId AS companyId`);
   });
 
-  it("maps records to assistantActionId/companyId pairs", async () => {
-    neo4j.read.mockResolvedValueOnce({
-      records: [
-        { get: (key: string) => ({ assistantActionId: "act-1", companyId: "c-1" })[key] },
-        { get: (key: string) => ({ assistantActionId: "act-2", companyId: "c-2" })[key] },
-      ],
-    });
+  it("returns the thread, the stored run context and the thread owner (no owner check: the cron has no user)", async () => {
+    await repo.findOverduePendingActions();
 
-    const result = await repo.findAllOverduePendingActions();
+    const [{ query }] = neo4j.readScalars.mock.calls[0];
+    const { nodeName } = assistantActionMeta;
+    expect(query).toContain(
+      `OPTIONAL MATCH (assistant:Assistant)-[:HAS_ACTION]->(${nodeName}), (assistant)-[:CREATED_BY]->(owner:User)`,
+    );
+    expect(query).toContain(`${nodeName}.threadId AS threadId`);
+    expect(query).toContain(`${nodeName}.userModuleIds AS userModuleIds`);
+    expect(query).toContain(`${nodeName}.contentScope AS contentScope`);
+    expect(query).toContain("owner.id AS ownerId");
+    expect(query).not.toContain("$currentUserId");
+  });
+
+  it("maps scalar rows to the action, its company, thread, stored run context and owner", async () => {
+    const rows: Record<string, unknown>[] = [
+      {
+        assistantActionId: "act-1",
+        companyId: "c-1",
+        threadId: "asst-1:msg-1",
+        ownerId: "u-1",
+        userModuleIds: '["m-1"]',
+        contentScope: '{"contentId":"camp-1","contentType":"campaigns"}',
+      },
+      {
+        assistantActionId: "act-2",
+        companyId: "c-2",
+        threadId: "asst-2:msg-2",
+        ownerId: null,
+        userModuleIds: null,
+        contentScope: null,
+      },
+    ];
+    scalarRows = rows;
+
+    const result = await repo.findOverduePendingActions();
 
     expect(result).toEqual([
-      { assistantActionId: "act-1", companyId: "c-1" },
-      { assistantActionId: "act-2", companyId: "c-2" },
+      {
+        assistantActionId: "act-1",
+        companyId: "c-1",
+        threadId: "asst-1:msg-1",
+        ownerId: "u-1",
+        userModuleIds: '["m-1"]',
+        contentScope: '{"contentId":"camp-1","contentType":"campaigns"}',
+      },
+      {
+        assistantActionId: "act-2",
+        companyId: "c-2",
+        threadId: "asst-2:msg-2",
+        ownerId: undefined,
+        userModuleIds: undefined,
+        contentScope: undefined,
+      },
     ]);
   });
 });

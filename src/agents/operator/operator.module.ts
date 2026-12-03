@@ -6,6 +6,7 @@ import { DriftModule } from "../drift/drift.module";
 import { GraphModule } from "../graph/graph.module";
 import { OperatorController } from "./controllers/operator.controller";
 import { OperatorCheckpointerService } from "./services/operator.checkpointer.service";
+import { MentionLinkResolver } from "./services/mention-link.resolver";
 import { OperatorService } from "./services/operator.service";
 import { EntityWriteTools } from "./tools/entity-write.tools";
 import { LoadSkillTool } from "./tools/load-skill.tool";
@@ -30,6 +31,8 @@ import { SearchDocumentsTool } from "./tools/search-documents.tool";
     // Needs GraphCatalogService + ScopeGuard (GraphModule, imported above) and
     // EntityServiceRegistry, which the bootstrap registers globally.
     EntityWriteTools,
+    // Resolves the assistant's mention links; same dependencies as EntityWriteTools.
+    MentionLinkResolver,
     // Built per turn only when an ASSISTANT_SKILL_PROVIDER is bound.
     LoadSkillTool,
   ],

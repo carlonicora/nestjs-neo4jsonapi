@@ -1,7 +1,15 @@
+import { createHash } from "node:crypto";
+import type { Mocked } from "vitest";
 import { describe, expect, it, vi } from "vitest";
 import { BlockNoteService } from "../../../../core/blocknote/services/blocknote.service";
 import type { JsonApiDTOData } from "../../../../core/neo4j/abstracts/abstract.service";
+import { OPERATOR_RICHTEXT_LINKS_HINT } from "../../../graph/services/richtext.write";
+import type { ToolCallRecord } from "../../../graph/tools/tool.factory";
+import type { MentionLinkResolver } from "../../services/mention-link.resolver";
 import { EntityWriteTools } from "../entity-write.tools";
+
+/** The part of MentionLinkResolver the write tools call. */
+type ResolverDouble = Pick<MentionLinkResolver, "refsOf" | "resolveFields" | "fixUpPending">;
 
 const npc = {
   type: "npcs",
@@ -884,7 +892,14 @@ describe("EntityWriteTools — richtext fields", () => {
     ],
   } as any;
 
-  function buildRichtextTools(options: { withConverter?: boolean } = {}) {
+  function buildRichtextTools(
+    options: {
+      withConverter?: boolean;
+      resolver?: Mocked<ResolverDouble>;
+      recorder?: ToolCallRecord[];
+      ctx?: Record<string, unknown>;
+    } = {},
+  ) {
     const withConverter = options.withConverter ?? true;
     const service = {
       createFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
@@ -901,9 +916,12 @@ describe("EntityWriteTools — richtext fields", () => {
       { isInScope: async () => true } as any,
       undefined,
       withConverter ? new BlockNoteService() : undefined,
+      options.resolver as unknown as MentionLinkResolver | undefined,
     );
-    const byName = new Map(tools.buildDefinitions(ctx as any, []).map((d) => [d.tool.name, d]));
-    return { tools, service, byName };
+    const runCtx = options.ctx ?? ctx;
+    const recorder = options.recorder ?? [];
+    const byName = new Map(tools.buildDefinitions(runCtx as any, recorder).map((d) => [d.tool.name, d]));
+    return { tools, service, byName, recorder, runCtx };
   }
 
   it("create converts the markdown of a richtext field into a stored BlockNote document", async () => {
@@ -1029,15 +1047,15 @@ describe("EntityWriteTools — richtext fields", () => {
     }
   });
 
-  it("the update proposal keeps the model's markdown", async () => {
+  it("the update proposal presents a richtext field as a BlockNote document", async () => {
     const { byName } = buildRichtextTools();
-    const proposal: any = await byName.get("update_entity")!.present!({
-      type: "npcs",
-      id: MARCUS,
-      fields: { description: "# Title\n\nA paragraph." },
-    });
+    const args = { type: "npcs", id: MARCUS, fields: { name: "# Zed", description: "# Title\n\nA paragraph." } };
+    const proposal: any = await byName.get("update_entity")!.present!(args);
 
-    expect(proposal.attributes.description).toBe("# Title\n\nA paragraph.");
+    const nodes = JSON.parse(proposal.attributes.description);
+    expect(nodes.map((node: any) => node.type)).toEqual(["heading", "paragraph"]);
+    expect(proposal.attributes.name).toBe("# Zed");
+    expect(args.fields.description).toBe("# Title\n\nA paragraph.");
   });
 
   it("tells the model that richtext fields take markdown", () => {
@@ -1047,5 +1065,226 @@ describe("EntityWriteTools — richtext fields", () => {
         "Rich-text fields (kind richtext) take markdown; it is stored as a document.",
       );
     }
+  });
+  describe("mention links", () => {
+    const THREAD_CTX = { ...ctx, threadId: "thread-1" };
+    const RUN_HASH = createHash("sha1").update("thread-1").digest("hex").slice(0, 8);
+    const RESOLVED = JSON.stringify([{ type: "paragraph", content: [{ type: "text", text: "resolved" }] }]);
+
+    function resolverDouble(): Mocked<ResolverDouble> {
+      return {
+        refsOf: vi.fn((records: ToolCallRecord[]) => {
+          const refs = new Map<string, { type: string; id: string }>();
+          for (const record of records) {
+            if (!record.error && record.written?.ref) {
+              refs.set(record.written.ref, { type: record.written.type, id: record.written.id });
+            }
+          }
+          return refs;
+        }),
+        resolveFields: vi.fn(async ({ fields }: { fields: Record<string, unknown> }) => ({
+          ...fields,
+          description: RESOLVED,
+        })),
+        fixUpPending: vi.fn(async () => undefined),
+      } as unknown as Mocked<ResolverDouble>;
+    }
+
+    const createdRecord = (ref: string, error?: string): ToolCallRecord =>
+      ({
+        tool: "create_entity",
+        input: { type: "npcs", ref, fields: { name: "Lantern" } },
+        durationMs: 1,
+        ...(error ? { error } : { written: { type: "npcs", id: ZOE, ref } }),
+      }) as ToolCallRecord;
+
+    it("create_entity and update_entity tell the model how to link records", () => {
+      const { byName } = buildRichtextTools();
+      for (const name of ["create_entity", "update_entity"]) {
+        expect(byName.get(name)!.tool.description).toContain(OPERATOR_RICHTEXT_LINKS_HINT);
+      }
+    });
+
+    it("the create schema accepts a slug ref and rejects anything else", () => {
+      const { byName } = buildRichtextTools();
+      const schema = byName.get("create_entity")!.tool.schema as any;
+      expect(schema.safeParse({ type: "npcs", fields: {}, ref: "lantern" }).success).toBe(true);
+      expect(schema.safeParse({ type: "npcs", fields: {}, ref: "Bad Ref" }).success).toBe(false);
+    });
+
+    it("validate rejects a malformed ref, naming the allowed form", async () => {
+      const { byName } = buildRichtextTools();
+      const error = await byName.get("create_entity")!.validate!({ type: "npcs", fields: {}, ref: "Bad Ref" });
+      expect(error).toContain("Bad Ref");
+      expect(error).toMatch(/a-z0-9-/);
+      expect(error).toMatch(/1 to 40/);
+    });
+
+    it("validate rejects a ref already used by a create in this run, and accepts one whose create failed", async () => {
+      const used = buildRichtextTools({ recorder: [createdRecord("lantern")] });
+      const usedError = await used.byName.get("create_entity")!.validate!({
+        type: "npcs",
+        fields: { name: "Another" },
+        ref: "lantern",
+      });
+      expect(usedError).toContain('"lantern"');
+
+      const failed = buildRichtextTools({ recorder: [createdRecord("lantern", "Write rejected.")] });
+      await expect(
+        failed.byName.get("create_entity")!.validate!({ type: "npcs", fields: { name: "Another" }, ref: "lantern" }),
+      ).resolves.toBeNull();
+    });
+
+    it("createEntity resolves the converted fields and saves the resolved map", async () => {
+      const resolver = resolverDouble();
+      const recorder = [createdRecord("lantern")];
+      const { tools, service } = buildRichtextTools({ resolver, recorder, ctx: THREAD_CTX });
+
+      const result: any = await tools.createEntity(
+        {
+          type: "npcs",
+          ref: "marcus",
+          fields: { name: "Marcus", description: "A [Lantern](mention://npcs/new:lantern)." },
+        },
+        THREAD_CTX as any,
+        recorder,
+      );
+
+      const data = service.createFromDTO.mock.calls[0][0].data;
+      const call = resolver.resolveFields.mock.calls[0][0];
+      expect(call.self).toEqual({ type: "npcs", id: data.id, ref: "marcus" });
+      expect(call.runHash).toBe(RUN_HASH);
+      expect(call.refs.get("lantern")).toEqual({ type: "npcs", id: ZOE });
+      // Converted before resolving: the resolver receives a BlockNote document, not markdown.
+      expect(JSON.parse(call.fields.description as string)[0].type).toBe("paragraph");
+      expect(data.attributes.description).toBe(RESOLVED);
+      expect(data.attributes.name).toBe("Marcus");
+      expect(result).toEqual({ id: data.id, type: "npcs", created: true });
+    });
+
+    it("a chip the Game Master deleted on the card is not saved: the edited document replaces the field", async () => {
+      const resolver = resolverDouble();
+      resolver.resolveFields.mockImplementation(async ({ fields }: { fields: Record<string, unknown> }) => fields);
+      const recorder: ToolCallRecord[] = [];
+      const { byName, tools, service } = buildRichtextTools({ resolver, recorder, ctx: THREAD_CTX });
+      const withoutChip = JSON.stringify([
+        { type: "paragraph", content: [{ type: "text", text: "Carries nothing.", styles: {} }] },
+      ]);
+
+      const edited = byName.get("create_entity")!.applyEdits!(
+        {
+          type: "npcs",
+          ref: "mara",
+          fields: { name: "Mara", description: "Carries the [Lantern](mention://items/new:lantern)." },
+        },
+        { description: withoutChip },
+      );
+      await tools.createEntity(edited as any, THREAD_CTX as any, recorder);
+
+      const saved = service.createFromDTO.mock.calls[0][0].data.attributes.description as string;
+      expect(saved).not.toContain("mention");
+      expect(JSON.parse(saved)[0].content).toEqual([{ type: "text", text: "Carries nothing.", styles: {} }]);
+    });
+
+    it("createEntity resolves with no runHash when the run has no thread id", async () => {
+      const resolver = resolverDouble();
+      const { tools } = buildRichtextTools({ resolver });
+
+      await tools.createEntity({ type: "npcs", fields: { name: "Marcus", description: "Text." } }, ctx as any, []);
+
+      expect(resolver.resolveFields.mock.calls[0][0].runHash).toBeUndefined();
+    });
+
+    it("after a create with a ref, settles the pending links that point at it", async () => {
+      const resolver = resolverDouble();
+      const recorder: ToolCallRecord[] = [];
+      const { tools } = buildRichtextTools({ resolver, recorder, ctx: THREAD_CTX });
+
+      const result: any = await tools.createEntity(
+        { type: "npcs", ref: "lantern", fields: { name: "Lantern" } },
+        THREAD_CTX as any,
+        recorder,
+      );
+
+      expect(resolver.fixUpPending).toHaveBeenCalledTimes(1);
+      expect(resolver.fixUpPending.mock.calls[0][0]).toMatchObject({
+        ref: "lantern",
+        target: { type: "npcs", id: result.id },
+        runHash: RUN_HASH,
+      });
+    });
+
+    it("a failing fix-up still reports the record as created", async () => {
+      const resolver = resolverDouble();
+      resolver.fixUpPending.mockRejectedValueOnce(new Error("patch failed"));
+      const { tools } = buildRichtextTools({ resolver, ctx: THREAD_CTX });
+
+      const result: any = await tools.createEntity(
+        { type: "npcs", ref: "lantern", fields: { name: "Lantern" } },
+        THREAD_CTX as any,
+        [],
+      );
+
+      expect(result).toEqual({ id: expect.any(String), type: "npcs", created: true });
+    });
+
+    it("a create without a ref or without a thread id runs no fix-up", async () => {
+      const resolver = resolverDouble();
+      const withThread = buildRichtextTools({ resolver, ctx: THREAD_CTX });
+      await withThread.tools.createEntity({ type: "npcs", fields: { name: "A" } }, THREAD_CTX as any, []);
+      const noThread = buildRichtextTools({ resolver });
+      await noThread.tools.createEntity({ type: "npcs", ref: "a", fields: { name: "A" } }, ctx as any, []);
+
+      expect(resolver.fixUpPending).not.toHaveBeenCalled();
+    });
+
+    it("updateEntity resolves with the record itself as self", async () => {
+      const resolver = resolverDouble();
+      const { tools, service } = buildRichtextTools({ resolver, ctx: THREAD_CTX });
+
+      await tools.updateEntity({ type: "npcs", id: MARCUS, fields: { description: "Text." } }, THREAD_CTX as any, []);
+
+      const call = resolver.resolveFields.mock.calls[0][0];
+      expect(call.self).toEqual({ type: "npcs", id: MARCUS });
+      expect(call.runHash).toBe(RUN_HASH);
+      expect(service.patchFromDTO.mock.calls[0][0].data.attributes.description).toBe(RESOLVED);
+    });
+
+    it("the create proposal shows the resolved document, with no id yet", async () => {
+      const resolver = resolverDouble();
+      const recorder = [createdRecord("lantern")];
+      const { byName } = buildRichtextTools({ resolver, recorder, ctx: THREAD_CTX });
+
+      const proposal: any = await byName.get("create_entity")!.present!({
+        type: "npcs",
+        ref: "marcus",
+        fields: { name: "Marcus", description: "A [Lantern](mention://npcs/new:lantern)." },
+      });
+
+      const call = resolver.resolveFields.mock.calls[0][0];
+      expect(call.self).toEqual({ type: "npcs", ref: "marcus" });
+      // The ref created earlier in the run is handed over, so the card shows its real id.
+      expect(call.refs.get("lantern")).toEqual({ type: "npcs", id: ZOE });
+      expect(JSON.parse(call.fields.description as string)[0].type).toBe("paragraph");
+      expect(proposal.attributes.description).toBe(RESOLVED);
+      expect(proposal.editable).toEqual({ name: "text", description: "richtext" });
+    });
+
+    it("the update proposal converts, resolves with the record as self, and stays read-only", async () => {
+      const resolver = resolverDouble();
+      const { byName } = buildRichtextTools({ resolver, ctx: THREAD_CTX });
+
+      const proposal: any = await byName.get("update_entity")!.present!({
+        type: "npcs",
+        id: MARCUS,
+        fields: { description: "A [Lantern](mention://npcs/new:lantern)." },
+      });
+
+      const call = resolver.resolveFields.mock.calls[0][0];
+      expect(call.self).toEqual({ type: "npcs", id: MARCUS });
+      expect(JSON.parse(call.fields.description as string)[0].type).toBe("paragraph");
+      expect(proposal.attributes.description).toBe(RESOLVED);
+      expect(proposal).not.toHaveProperty("editable");
+    });
   });
 });

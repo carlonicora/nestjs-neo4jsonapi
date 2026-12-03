@@ -211,7 +211,14 @@ export class SearchEntitiesTool {
     applied: SearchEntitiesApplied,
   ) {
     const baseItems = records.map((r) => {
-      const { fields, availableOnRead, generated } = this.formatter.build({ entity, record: r, stage: "list" });
+      const { fields, availableOnRead, generated } = this.formatter.build({
+        entity,
+        record: r,
+        stage: "list",
+        // Read per call: the registry sets it after building the tools.
+        preserveMentions: ctx.preserveMentions === true,
+        mentionRunHash: ctx.mentionRunHash,
+      });
       return {
         id: r.id,
         type: entity.type,

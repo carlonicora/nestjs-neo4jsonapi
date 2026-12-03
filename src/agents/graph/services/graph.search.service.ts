@@ -72,6 +72,11 @@ export interface ResolveEntityParams {
   types?: string[];
 }
 
+/** findNamedInText: shortest record name matched (shorter names are too often ordinary words). */
+export const NAMED_IN_TEXT_MIN_LENGTH = 3;
+/** findNamedInText: most records returned per type. */
+export const NAMED_IN_TEXT_MAX_PER_TYPE = 50;
+
 /** The sentence that accompanies `excludedTypes` on a resolve_entity reply. */
 export const EXCLUDED_TYPES_NOTE = "Personal communication types were not searched: pass types to include them.";
 
@@ -374,6 +379,81 @@ export class GraphSearchService {
    * Candidates are checked in windows, in parallel within a window, so order is
    * preserved without one sequential read per candidate.
    */
+  /**
+   * Records whose exact `name` (case-sensitive, at least NAMED_IN_TEXT_MIN_LENGTH
+   * characters) appears somewhere in `text`, across the visible, in-scope,
+   * non-personal app-database types that have a `name` field. Used by the
+   * operator's plain-name link safety net: one query per type, no index and no
+   * embedding. Every hit passes the same access check as a resolve_entity
+   * candidate. Whole-word matching is the caller's job.
+   */
+  async findNamedInText(params: {
+    text: string;
+    companyId: string;
+    userModuleIds: string[];
+    scopeId?: string;
+    scopeType?: string;
+  }): Promise<Array<{ type: string; id: string; name: string }>> {
+    if (params.text.trim().length < NAMED_IN_TEXT_MIN_LENGTH) return [];
+    const visible = this.catalog.getAllChatEnabledEntities().filter((e) => params.userModuleIds.includes(e.moduleId));
+    const scoped = !!params.scopeId && !!params.scopeType;
+    const entities = visible
+      .filter((e) => !scoped || e.scope?.rootType === params.scopeType || e.scopeShared)
+      .filter((e) => !e.personal && e.fields.some((field) => field.name === "name"))
+      .filter((e) => !isExternalEntitySource(this.registry?.get(e.type)));
+    const resolveParams: ResolveEntityParams = { ...params };
+
+    const perType = await Promise.all(
+      entities.map(async (entity) => {
+        try {
+          const scopeClause = this.scopeClauseFor({
+            entity,
+            text: params.text,
+            companyId: params.companyId,
+            limit: NAMED_IN_TEXT_MAX_PER_TYPE,
+            scopeId: params.scopeId,
+            scopeType: params.scopeType,
+          });
+          const result = await this.neo4j.read(
+            `
+            MATCH (node:${entity.labelName})-[:BELONGS_TO]->(:Company { id: $companyId })
+            WHERE node.name IS NOT NULL AND size(node.name) >= $minLength AND $text CONTAINS node.name
+              ${scopeClause?.cypher ?? ""}
+            RETURN node.id AS id, node.name AS name
+            LIMIT toInteger($limit)
+            `,
+            {
+              companyId: params.companyId,
+              text: params.text,
+              minLength: NAMED_IN_TEXT_MIN_LENGTH,
+              limit: NAMED_IN_TEXT_MAX_PER_TYPE,
+              ...(scopeClause?.params ?? {}),
+            },
+          );
+          const rows: Array<{ type: string; id: string; name: string }> = ((result as any).records ?? []).map(
+            (r: any) => ({ type: entity.type, id: r.get("id"), name: r.get("name") }),
+          );
+          const verdicts = await Promise.all(
+            rows.map((row) =>
+              this.isCandidateVisible({
+                candidate: { type: row.type, id: row.id, summary: row.name, score: 1 },
+                params: resolveParams,
+                external: false,
+                entity,
+              }),
+            ),
+          );
+          return rows.filter((_, index) => verdicts[index]);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.logger.warn(`findNamedInText: type=${entity.type} threw: ${message}`);
+          return [];
+        }
+      }),
+    );
+    return perType.flat();
+  }
+
   private async keepAccessible(params: {
     candidates: RankedCandidate[];
     params: ResolveEntityParams;

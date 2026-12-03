@@ -109,25 +109,52 @@ export class AssistantActionRepository extends AbstractRepository<
   }
 
   /**
-   * Cross-company sweep used by AssistantActionExpiryCron (runs outside any
-   * request, so there is no CLS company context). Mirrors
-   * CommunityRepository.findAllStaleCommunities(): the read returns
-   * id + companyId pairs so that every subsequent write stays company-scoped.
+   * The overdue pending actions of the CLS company, for AssistantActionExpiryCron,
+   * which runs it once per company with `companyId` set in CLS. Company scope comes
+   * from `buildDefaultMatch()`; there is no owner check because the cron has no user.
+   *
+   * Each row also carries what settling the run's pending mention links needs:
+   * the checkpoint thread, the stored run context (userModuleIds / contentScope
+   * JSON strings) and the thread owner, who the settle acts as.
    */
-  async findAllOverduePendingActions(): Promise<{ assistantActionId: string; companyId: string }[]> {
-    const query = this.neo4j.initQuery();
+  async findOverduePendingActions(): Promise<
+    {
+      assistantActionId: string;
+      companyId: string;
+      threadId: string;
+      ownerId?: string;
+      userModuleIds?: string;
+      contentScope?: string;
+    }[]
+  > {
+    const { nodeName } = assistantActionMeta;
+    const query = this.neo4j.initQuery({ serialiser: AssistantActionDescriptor.model });
     query.queryParams = { ...query.queryParams, pendingStatus: "pending" satisfies AssistantActionStatus };
     query.query += `
-      MATCH (${assistantActionMeta.nodeName}:${assistantActionMeta.labelName} {status: $pendingStatus})-[:BELONGS_TO]->(company:Company)
-      WHERE ${assistantActionMeta.nodeName}.expiresAt < datetime()
-      RETURN ${assistantActionMeta.nodeName}.id AS assistantActionId, company.id AS companyId
-      ORDER BY ${assistantActionMeta.nodeName}.expiresAt ASC
+      ${this.buildDefaultMatch()}
+      WITH ${nodeName}
+      WHERE ${nodeName}.status = $pendingStatus AND ${nodeName}.expiresAt < datetime()
+      OPTIONAL MATCH (assistant:Assistant)-[:HAS_ACTION]->(${nodeName}), (assistant)-[:CREATED_BY]->(owner:User)
+      RETURN ${nodeName}.id AS assistantActionId, $companyId AS companyId,
+             ${nodeName}.threadId AS threadId,
+             ${nodeName}.userModuleIds AS userModuleIds,
+             ${nodeName}.contentScope AS contentScope,
+             owner.id AS ownerId
+      ORDER BY ${nodeName}.expiresAt ASC
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    return result.records.map((record) => ({
-      assistantActionId: record.get("assistantActionId") as string,
-      companyId: record.get("companyId") as string,
-    }));
+    const optional = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({
+        assistantActionId: String(row.assistantActionId),
+        companyId: String(row.companyId),
+        threadId: String(row.threadId),
+        ownerId: optional(row.ownerId),
+        userModuleIds: optional(row.userModuleIds),
+        contentScope: optional(row.contentScope),
+      }),
+    });
   }
 
   /**

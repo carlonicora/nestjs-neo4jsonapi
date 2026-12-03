@@ -5,6 +5,7 @@ import { ConfigService } from "@nestjs/config";
 import { Redis } from "ioredis";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
 import { ConfigOperatorInterface } from "../../../config/interfaces/config.operator.interface";
+import type { ToolCallRecord } from "../../graph/tools/tool.factory";
 import { ConfigRedisInterface } from "../../../config/interfaces/config.redis.interface";
 
 /** Default number of days an operator approval may stay pending. */
@@ -47,6 +48,18 @@ export class OperatorCheckpointerService implements OnModuleDestroy {
     }
 
     return this.saverPromise;
+  }
+
+  /**
+   * The tool-call records of a thread's latest checkpoint (`channel_values.toolCalls`);
+   * `[]` when the thread has no checkpoint or the channel is empty. Used to settle a
+   * run's pending mention links after the run itself stopped (failure, expiry).
+   */
+  async readToolCalls(threadId: string): Promise<ToolCallRecord[]> {
+    const saver = await this.getSaver();
+    const tuple = await saver.getTuple({ configurable: { thread_id: threadId } });
+    const toolCalls = (tuple?.checkpoint?.channel_values as Record<string, unknown> | undefined)?.toolCalls;
+    return Array.isArray(toolCalls) ? (toolCalls as ToolCallRecord[]) : [];
   }
 
   /** Closes the Redis connection on shutdown; never throws. */

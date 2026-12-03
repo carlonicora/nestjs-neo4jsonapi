@@ -39,6 +39,19 @@ export interface UserContext {
    * is refused, as before.
    */
   describeOnFirstUse?: { seen: Set<string> };
+  /**
+   * Set by a caller whose model may write mention links: rich-text fields are
+   * rendered with mentions kept addressable (`[Alias](mention://type/id)`), so
+   * the model can copy a type and id back into a write. Absent = mentions are
+   * rendered as plain text, as before.
+   */
+  preserveMentions?: boolean;
+  /**
+   * With `preserveMentions`: the current run's hash. A stored pending link of this
+   * run (`new:<runHash>:<key>`) is shown to the model as `new:<key>`, the only form
+   * it writes. Other runs' pending links keep their stored id.
+   */
+  mentionRunHash?: string;
 }
 
 /** True when `type` was described in this run: given up front, or by a recorded describe_entity call (single or several types). */
@@ -109,6 +122,21 @@ export interface ToolCallRecord {
    * field values are the tool's own, never the model's copy.
    */
   entities?: RecordedEntity[];
+  /**
+   * What a successful write created, filled by capture() from a result with
+   * `created: true`, a string `id` and a string `type`. `ref` is the call's own
+   * `ref` argument (the key the model links a not-yet-created record with).
+   * The run's ref map is rebuilt from these records.
+   */
+  written?: { type: string; id: string; ref?: string };
+}
+
+/** `{ type, id, ref? }` of a successful create result; null for anything else. */
+function writtenOf(result: unknown, input: Record<string, unknown>): ToolCallRecord["written"] | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const r = result as Record<string, unknown>;
+  if (r.created !== true || typeof r.id !== "string" || typeof r.type !== "string") return null;
+  return { type: r.type, id: r.id, ...(typeof input.ref === "string" ? { ref: input.ref } : {}) };
 }
 
 function asRecordedEntity(value: unknown, stage: RecordedEntity["stage"]): RecordedEntity | null {
@@ -250,12 +278,14 @@ export class ToolFactory {
             ? String((result as any).error)
             : undefined;
         const entities = resultError ? [] : recordedEntitiesOf(result);
+        const written = resultError ? null : writtenOf(result, record.input);
         recorder.push({
           tool: record.tool,
           input: record.input,
           durationMs,
           ...(resultError ? { error: resultError } : {}),
           ...(entities.length ? { entities } : {}),
+          ...(written ? { written } : {}),
         });
         const hint =
           result && typeof result === "object" && "items" in (result as any) && Array.isArray((result as any).items)

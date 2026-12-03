@@ -121,7 +121,13 @@ export async function materialiseBridge(params: {
     const visible = records.slice(0, MATERIALISE_LIMIT);
     const summariser = target.summary ?? ((d: any) => String(d.name ?? d.id));
     const materialised = visible.map((r) => {
-      const { fields, availableOnRead } = deps.formatter.build({ entity: target, record: r, stage: "list" });
+      const { fields, availableOnRead } = deps.formatter.build({
+        entity: target,
+        record: r,
+        stage: "list",
+        preserveMentions: ctx.preserveMentions === true,
+        mentionRunHash: ctx.mentionRunHash,
+      });
       return {
         id: r.id,
         type: target.type,

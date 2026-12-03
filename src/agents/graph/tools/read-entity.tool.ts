@@ -183,7 +183,14 @@ export class ReadEntityTool {
           }
         }
 
-        const { fields: baseFields } = this.formatter.build({ entity, record, stage: "detail" });
+        const { fields: baseFields } = this.formatter.build({
+          entity,
+          record,
+          stage: "detail",
+          // Read per call: the registry sets it after building the tools.
+          preserveMentions: ctx.preserveMentions === true,
+          mentionRunHash: ctx.mentionRunHash,
+        });
 
         // Detail fields (chat.detailFields): values the type's service supplies on a
         // single-record read only. Assigned onto baseFields so the bridge path and the

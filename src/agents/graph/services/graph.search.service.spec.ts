@@ -162,3 +162,72 @@ describe("GraphSearchService — tier Cypher projection", () => {
     expect(tier1Params.term).toContain("\\&");
   });
 });
+
+describe("GraphSearchService.findNamedInText", () => {
+  const MODULE = "11111111-1111-1111-1111-111111111111";
+  const named = {
+    ...entityAccount,
+    fields: [{ name: "name", type: "string" }],
+    scope: { rootType: "campaigns", path: [] },
+  };
+  const rowsOf = (rows: Array<{ id: string; name: string }>) => ({
+    records: rows.map((row) => ({ get: (key: string) => (row as any)[key] })),
+  });
+
+  const build = (rows: Array<{ id: string; name: string }>, found: Record<string, boolean> = {}) => {
+    const neo4j = { read: vi.fn().mockResolvedValue(rowsOf(rows)) };
+    const scopeGuard = {
+      buildMatchClause: vi.fn(() => ({
+        cypher: "AND EXISTS { (node)-[:PART_OF]->(:Campaign { id: $scopeId }) }",
+        params: { scopeId: "camp" },
+      })),
+      filter: vi.fn(async (p: any) => p.records),
+    } as unknown as ScopeGuard;
+    const registry = {
+      get: vi.fn(() => ({ findRecordById: vi.fn(async ({ id }: any) => (found[id] === false ? null : { id })) })),
+    };
+    const svc = new GraphSearchService(
+      neo4j as any,
+      {} as any,
+      indexNames as any,
+      { getAllChatEnabledEntities: vi.fn(() => [named]) } as any,
+      scopeGuard,
+      registry as any,
+    );
+    return { svc, neo4j };
+  };
+  const run = (svc: GraphSearchService) =>
+    svc.findNamedInText({
+      text: "Jan is Draco's lover.",
+      companyId: "co1",
+      userModuleIds: [MODULE],
+      scopeId: "camp",
+      scopeType: "campaigns",
+    });
+
+  it("runs one company- and scope-filtered query per type that matches names contained in the text", async () => {
+    const { svc, neo4j } = build([{ id: "d1", name: "Draco" }]);
+    expect(await run(svc)).toEqual([{ type: "accounts", id: "d1", name: "Draco" }]);
+    expect(neo4j.read).toHaveBeenCalledTimes(1);
+    const [cypher, params] = neo4j.read.mock.calls[0] as [string, Record<string, unknown>];
+    expect(cypher).toContain("MATCH (node:Account)-[:BELONGS_TO]->(:Company { id: $companyId })");
+    expect(cypher).toContain("$text CONTAINS node.name");
+    expect(cypher).toContain("(node)-[:PART_OF]->(:Campaign { id: $scopeId })");
+    expect(params).toMatchObject({ companyId: "co1", text: "Jan is Draco's lover.", minLength: 3, scopeId: "camp" });
+  });
+
+  it("drops a hit the user cannot read", async () => {
+    const { svc } = build([{ id: "d1", name: "Draco" }], { d1: false });
+    expect(await run(svc)).toEqual([]);
+  });
+
+  it("skips types without a name field and types the user cannot see", async () => {
+    const { svc, neo4j } = build([{ id: "d1", name: "Draco" }]);
+    (svc as any).catalog.getAllChatEnabledEntities.mockReturnValue([
+      { ...named, fields: [{ name: "title", type: "string" }] },
+      { ...named, moduleId: "other" },
+    ]);
+    expect(await run(svc)).toEqual([]);
+    expect(neo4j.read).not.toHaveBeenCalled();
+  });
+});

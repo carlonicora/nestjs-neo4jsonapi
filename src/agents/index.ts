@@ -105,6 +105,16 @@ export { OperatorModule } from "./operator/operator.module";
 export { operatorMeta } from "./operator/entities/operator.meta";
 export { OperatorController } from "./operator/controllers/operator.controller";
 export { OperatorService } from "./operator/services/operator.service";
+export { MentionLinkResolver } from "./operator/services/mention-link.resolver";
+export {
+  PENDING_MENTION_PREFIX,
+  mapMentions,
+  collectMentions,
+  runHashOf,
+  parsePendingId,
+  pendingIdOf,
+} from "./graph/services/mention-links";
+export type { MentionProps, MentionReplacement } from "./graph/services/mention-links";
 export { OperatorTurnAbort } from "./operator/errors/operator-turn-abort.error";
 export type { OperatorRunResult } from "./operator/services/operator.service";
 export { OperatorContext } from "./operator/contexts/operator.context";

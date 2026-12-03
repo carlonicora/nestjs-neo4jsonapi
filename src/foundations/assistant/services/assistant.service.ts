@@ -971,6 +971,105 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
   }
 
   /**
+   * Expires one overdue pending action and settles the pending mention links its
+   * run left in saved records. Called by AssistantActionExpiryCron, once per
+   * action, inside a CLS context that already holds `isAutomatedJob` and the
+   * action's `companyId`.
+   *
+   * The settle acts as the thread owner (set as CLS `userId`), in the scope the
+   * run had, rebuilt from the stored userModuleIds / contentScope as
+   * resolveAction rebuilds it. It never reads the action through `findById`: that
+   * read is owner-checked and returns nothing without a request user. An action
+   * with no owner is expired and not settled.
+   */
+  async expireAndSettleAction(params: {
+    assistantActionId: string;
+    companyId: string;
+    threadId: string;
+    ownerId?: string;
+    userModuleIds?: string;
+    contentScope?: string;
+  }): Promise<void> {
+    // Settle first, expire last: an action stays pending until its links are settled,
+    // so a settle that throws (a checkpointer read failing) is retried by the next
+    // sweep. Settling twice is harmless: only this run's pending ids are touched.
+    if (params.ownerId) {
+      await this.settleExpiredRun({ ...params, ownerId: params.ownerId });
+    } else {
+      this.assistantLogger.warn(
+        `expireAndSettleAction: action=${params.assistantActionId} has no thread owner — expired without settling pending links`,
+      );
+    }
+
+    await this.assistantActionRepo.expireAction({
+      assistantActionId: params.assistantActionId,
+      companyId: params.companyId,
+    });
+  }
+
+  /**
+   * The overdue pending actions of the CLS company, with what settling each run
+   * needs. Called by AssistantActionExpiryCron once per company, which decides
+   * when; this service decides what is due.
+   */
+  async findOverduePendingActions(): Promise<
+    {
+      assistantActionId: string;
+      companyId: string;
+      threadId: string;
+      ownerId?: string;
+      userModuleIds?: string;
+      contentScope?: string;
+    }[]
+  > {
+    return this.assistantActionRepo.findOverduePendingActions();
+  }
+
+  private async settleExpiredRun(params: {
+    assistantActionId: string;
+    companyId: string;
+    threadId: string;
+    ownerId: string;
+    userModuleIds?: string;
+    contentScope?: string;
+  }): Promise<void> {
+    this.clsService.set("userId", params.ownerId);
+
+    let userModuleIds: string[] = [];
+    try {
+      userModuleIds = params.userModuleIds ? JSON.parse(params.userModuleIds) : [];
+    } catch {
+      this.assistantLogger.warn(
+        `expireAndSettleAction: corrupt userModuleIds JSON on action=${params.assistantActionId} — defaulting to []`,
+      );
+    }
+    let contentScope: { contentId?: string; contentType?: string } | undefined;
+    try {
+      contentScope = params.contentScope ? JSON.parse(params.contentScope) : undefined;
+    } catch {
+      this.assistantLogger.warn(
+        `expireAndSettleAction: corrupt contentScope JSON on action=${params.assistantActionId} — proceeding without content scope`,
+      );
+    }
+
+    const ctx = this.buildTurnContext({
+      companyId: params.companyId,
+      userId: params.ownerId,
+      userModuleIds,
+      boundContent: this.toBoundContent(contentScope ?? {}),
+    });
+
+    await this.operator.settlePendingLinks({
+      threadId: params.threadId,
+      companyId: params.companyId,
+      userId: params.ownerId,
+      userModuleIds,
+      scopeId: ctx.scopeId,
+      scopeType: ctx.scopeType,
+    });
+  }
+
+  /**
    * List the threads bound to one resource (e.g. every assistant thread for a
    * campaign). Delegates to the inherited `findByRelated` over the `content`
    * relationship — the BOUND_TO traversal already exists, so there is no new

@@ -16,6 +16,8 @@ import type { OperatorContextState } from "../../contexts/operator.context";
 import type { OperatorToolCallRecord, OperatorToolDefinition } from "../../interfaces/operator.tool.interface";
 import type { ToolCallRecord } from "../../../graph/tools/tool.factory";
 import { modelRegistry } from "../../../../common/registries/registry";
+import { MentionLinkResolver } from "../mention-link.resolver";
+import { runHashOf } from "../../../graph/services/mention-links";
 
 function aiMessageWithToolCall(name: string, args: Record<string, unknown>, id = "call_1"): AIMessage {
   return new AIMessage({
@@ -33,6 +35,8 @@ describe("OperatorService", () => {
   let readToolExecutions: number;
   let abortCause: unknown;
   let guardObservations: Array<"satisfied" | "blocked">;
+  let settleRun: Mock;
+  let readToolCalls: Mock;
 
   const baseParams = {
     companyId: "550e8400-e29b-41d4-a716-446655440000",
@@ -135,7 +139,10 @@ describe("OperatorService", () => {
     });
     const registry = { build: registryBuild };
     const saver = new MemorySaver();
-    const checkpointer = { getSaver: vi.fn(async () => saver) };
+    readToolCalls = vi.fn(async () => []);
+    const checkpointer = { getSaver: vi.fn(async () => saver), readToolCalls };
+    settleRun = vi.fn(async () => undefined);
+    const resolver = { settleRun };
     const llm = { callStep, call: llmCall };
     const configService = { get: vi.fn(() => ({})) };
 
@@ -146,6 +153,7 @@ describe("OperatorService", () => {
         { provide: OperatorToolRegistry, useValue: registry },
         { provide: OperatorCheckpointerService, useValue: checkpointer },
         { provide: ConfigService, useValue: configService },
+        { provide: MentionLinkResolver, useValue: resolver },
       ],
     }).compile();
 
@@ -1153,6 +1161,156 @@ describe("OperatorService", () => {
       expect(OPERATOR_INLINE_LINKS_INSTRUCTION).toContain("Link only records from tool results.");
       // The questions call never carries it.
       expect(llmCall.mock.calls[1][0].instructions).not.toContain("mention://");
+    });
+  });
+  describe("run lifecycle: thread id, settling pending links", () => {
+    const questions = () => llmCall.mockResolvedValueOnce({ questions: [], tokenUsage: { input: 1, output: 1 } });
+
+    it("builds the tool context with the run's thread id", async () => {
+      callStep.mockResolvedValueOnce({ message: new AIMessage("done"), tokenUsage: { input: 1, output: 1 } });
+      questions();
+
+      await service.run({ ...baseParams, threadId: "a:m" });
+
+      expect(registryBuild).toHaveBeenCalledWith(expect.objectContaining({ threadId: "a:m" }), expect.any(Array));
+    });
+
+    it("finalise settles the run's pending links with the run's tool calls and its run hash", async () => {
+      callStep
+        .mockResolvedValueOnce({
+          message: aiMessageWithToolCall("recorder_dependency", { note: "x" }),
+          tokenUsage: { input: 1, output: 1 },
+        })
+        .mockResolvedValueOnce({ message: new AIMessage("done"), tokenUsage: { input: 1, output: 1 } });
+      questions();
+
+      const result = await service.run({ ...baseParams, threadId: "a:m" });
+
+      expect(result.kind).toBe("completed");
+      expect(settleRun).toHaveBeenCalledTimes(1);
+      const args = settleRun.mock.calls[0][0];
+      expect(args.runHash).toBe(runHashOf("a:m"));
+      expect(args.records.map((r: ToolCallRecord) => r.tool)).toEqual(["recorder_dependency", "read_entity"]);
+      expect(args.ctx).toMatchObject({ threadId: "a:m", companyId: baseParams.companyId, userId: baseParams.userId });
+    });
+
+    it("still returns the answer when settling fails", async () => {
+      settleRun.mockRejectedValueOnce(new Error("settle down"));
+      callStep.mockResolvedValueOnce({ message: new AIMessage("done"), tokenUsage: { input: 1, output: 1 } });
+      questions();
+
+      const result = await service.run({ ...baseParams, threadId: "a:m" });
+
+      if (result.kind !== "completed") throw new Error("expected completed");
+      expect(result.answer).toBe("done");
+    });
+
+    it("settles pending links once and rethrows when the run fails", async () => {
+      const settle = vi.spyOn(service, "settlePendingLinks");
+      const failure = new Error("llm down");
+      callStep.mockRejectedValueOnce(failure);
+
+      await expect(service.run({ ...baseParams, threadId: "a:fail" })).rejects.toBe(failure);
+
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "a:fail",
+          companyId: baseParams.companyId,
+          userId: baseParams.userId,
+          userModuleIds: baseParams.userModuleIds,
+        }),
+      );
+    });
+
+    it("settles pending links once and rethrows when a resume fails", async () => {
+      callStep.mockResolvedValueOnce({
+        message: aiMessageWithToolCall("operator_test_action", { note: "n" }),
+        tokenUsage: { input: 1, output: 1 },
+      });
+      const paused = await service.run({ ...baseParams, threadId: "a:resume" });
+      expect(paused.kind).toBe("pending_approval");
+
+      const settle = vi.spyOn(service, "settlePendingLinks");
+      const failure = new Error("llm down on resume");
+      callStep.mockRejectedValueOnce(failure);
+
+      await expect(
+        service.resume({
+          threadId: "a:resume",
+          approved: true,
+          companyId: baseParams.companyId,
+          userId: baseParams.userId,
+          userModuleIds: baseParams.userModuleIds,
+        }),
+      ).rejects.toBe(failure);
+
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledWith(expect.objectContaining({ threadId: "a:resume" }));
+    });
+
+    it("settlePendingLinks reads the thread's checkpointed tool calls and settles them", async () => {
+      const records = [{ tool: "create_entity", input: { ref: "k" }, durationMs: 1 }];
+      readToolCalls.mockResolvedValueOnce(records);
+
+      await service.settlePendingLinks({
+        threadId: "a:m",
+        companyId: "c",
+        userId: "u",
+        userModuleIds: ["mod-1"],
+        scopeId: "camp-1",
+        scopeType: "campaigns",
+      });
+
+      expect(readToolCalls).toHaveBeenCalledWith("a:m");
+      expect(settleRun).toHaveBeenCalledWith({
+        records,
+        runHash: runHashOf("a:m"),
+        ctx: expect.objectContaining({
+          companyId: "c",
+          userId: "u",
+          userModuleIds: ["mod-1"],
+          scopeId: "camp-1",
+          scopeType: "campaigns",
+        }),
+      });
+    });
+
+    it("with inline links on, a link to a record not created yet becomes plain text", async () => {
+      modelRegistry.register({ nodeName: "item", labelName: "Item", type: "items" } as any);
+      const readItem = new DynamicStructuredTool({
+        name: "read_item",
+        description: "Read-only tool whose result mentions a pending id.",
+        schema: z.object({}),
+        func: async () => JSON.stringify({ type: "items", id: "new:k", note: "new:k" }),
+      });
+      registryBuild.mockImplementationOnce(() => [{ tool: readItem, destructive: false }]);
+      callStep
+        .mockResolvedValueOnce({ message: aiMessageWithToolCall("read_item", {}), tokenUsage: { input: 1, output: 1 } })
+        .mockResolvedValueOnce({
+          message: new AIMessage("Made [X](mention://items/new:k)."),
+          tokenUsage: { input: 1, output: 1 },
+        });
+      questions();
+
+      const result = await service.run({ ...baseParams, threadId: "a:on", inlineEntityLinks: true });
+
+      if (result.kind !== "completed") throw new Error("expected completed");
+      expect(result.answer).toBe("Made X.");
+    });
+
+    it("with inline links off, every mention link becomes plain text", async () => {
+      modelRegistry.register({ nodeName: "item", labelName: "Item", type: "items" } as any);
+      callStep.mockResolvedValueOnce({
+        message: new AIMessage("See [X](mention://items/i1)."),
+        tokenUsage: { input: 1, output: 1 },
+      });
+      questions();
+
+      const result = await service.run({ ...baseParams, threadId: "a:off" });
+
+      if (result.kind !== "completed") throw new Error("expected completed");
+      expect(result.answer).toBe("See X.");
     });
   });
 });
