@@ -1,3 +1,9 @@
+## [8.46.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.45.0...v8.46.0) (2026-12-04)
+
+### 🚀 Features
+
+* **assistant:** assistant messages accept sort on position, so a thread can be read newest first with sort=-position ([5651fbc](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/5651fbc90f78c2da60b343b6dfc8707d3408ff89))
+
 ## [8.45.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.44.0...v8.45.0) (2026-12-04)
 
 ### 🚀 Features
