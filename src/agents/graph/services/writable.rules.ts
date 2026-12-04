@@ -31,11 +31,14 @@ export const isFieldWritable = (entity: CatalogEntity, name: string): boolean =>
  * Why the generic write path must never touch a relationship:
  * - `reverse`: serialisation-only, with no edge on this side;
  * - `polymorphic`: a read-only chat traversal carrying no single target type
- *   (`targetType` is the `"*"` placeholder, which no scope check can honour);
+ *   (`targetType` is the `"*"` placeholder, which no scope check can honour).
+ *   A polymorphic relationship marked `createOnly` (a page-link writer is bound)
+ *   is the exception: it may be linked, never unlinked;
+ * - `readOnly`: the descriptor marks it read-only (it is set from the other side);
  * - `scope`: re-pointing it would move the record into another scope root;
  * - `notListed`: the descriptor's `chat.writable.relationships` omits it.
  */
-export type RelationshipRejection = "reverse" | "polymorphic" | "scope" | "notListed";
+export type RelationshipRejection = "reverse" | "polymorphic" | "scope" | "notListed" | "readOnly";
 
 /** The reason this relationship may not be written, or `null` when it may. */
 export const relationshipRejection = (
@@ -43,11 +46,49 @@ export const relationshipRejection = (
   relationship: CatalogRelationship,
 ): RelationshipRejection | null => {
   if (relationship.isReverse) return "reverse";
-  if (relationship.polymorphic) return "polymorphic";
+  if (relationship.polymorphic) return relationship.createOnly ? null : "polymorphic";
+  if (relationship.readOnly) return "readOnly";
   if (relationship.name === scopeKeyOf(entity)) return "scope";
   if (entity.writableRelationships && !entity.writableRelationships.includes(relationship.name)) return "notListed";
   return null;
 };
+
+/**
+ * The refusal text for a relationship the generic write path must never touch,
+ * or `null` when it may be written. Shared by the operator write tools and MCP,
+ * so both refuse with the same words.
+ */
+export const relationshipRejectionMessage = (
+  entity: CatalogEntity,
+  relationship: CatalogRelationship,
+): string | null => {
+  switch (relationshipRejection(entity, relationship)) {
+    case "reverse":
+    case "polymorphic":
+    case "readOnly":
+      return `Relationship "${relationship.name}" on ${entity.type} is read-only and cannot be written.`;
+    case "scope":
+      return `Relationship "${relationship.name}" on ${entity.type} cannot be changed.`;
+    case "notListed":
+      return `Relationship "${relationship.name}" on ${entity.type} is not writable. Writable relationships: [${writableRelationshipNames(
+        entity,
+      ).join(", ")}].`;
+    default:
+      return null;
+  }
+};
+
+/** The refusal for create, update or delete on a links-only type (operator and MCP). */
+export const linksOnlyRefusal = (type: string): string =>
+  `Records of type "${type}" cannot be created, changed or deleted by the assistant; only their links can be changed.`;
+
+/**
+ * A single link holds one record: a to-one relationship, or a to-many one the
+ * descriptor lists in `chat.writable.single`. Linking replaces it; it is never
+ * unlinked to empty.
+ */
+export const isSingleLink = (entity: CatalogEntity, relationship: CatalogRelationship): boolean =>
+  relationship.cardinality === "one" || (entity.singleRelationships ?? []).includes(relationship.name);
 
 export const isRelationshipWritable = (entity: CatalogEntity, relationship: CatalogRelationship): boolean =>
   relationshipRejection(entity, relationship) === null;

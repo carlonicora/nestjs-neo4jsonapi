@@ -157,6 +157,8 @@ export type {
   OperatorToolFilter,
   ProposalRef,
 } from "./operator/interfaces/operator.tool.interface";
+export { OPERATOR_RELATED_LINK_WRITER } from "./graph/interfaces/related-link-writer.interface";
+export type { OperatorRelatedLinkWriter } from "./graph/interfaces/related-link-writer.interface";
 export { SearchDocumentsTool } from "./operator/tools/search-documents.tool";
 export { SearchCommunitiesTool } from "./operator/tools/search-communities.tool";
 export { OperatorTestActionTool } from "./operator/tools/operator-test-action.tool";

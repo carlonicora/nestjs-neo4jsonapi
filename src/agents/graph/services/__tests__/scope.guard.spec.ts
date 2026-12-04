@@ -173,6 +173,32 @@ describe("ScopeGuard.filter", () => {
   });
 });
 
+describe("ScopeGuard.findRootId", () => {
+  it("reads the root a record sits under through the scope path", async () => {
+    const read = vi.fn().mockResolvedValue({ records: [{ get: () => "camp-1" }] });
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+
+    await expect(guard.findRootId({ type: "npcs", id: "n1", userModuleIds: [] })).resolves.toBe("camp-1");
+    const [cypher, params] = read.mock.calls[0];
+    expect(cypher).toContain("MATCH (node:Npc { id: $id })");
+    expect(cypher).toContain("(node)<-[:OWNS]-(scopeRoot:Campaign)");
+    expect(params).toEqual({ id: "n1" });
+  });
+
+  it("returns null when the record is not found", async () => {
+    const read = vi.fn().mockResolvedValue({ records: [] });
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+    await expect(guard.findRootId({ type: "npcs", id: "gone", userModuleIds: [] })).resolves.toBeNull();
+  });
+
+  it("returns null without querying for a type with no scope chain", async () => {
+    const read = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => ({ type: "x", labelName: "X" }) } as any, { read } as any);
+    await expect(guard.findRootId({ type: "x", id: "a", userModuleIds: [] })).resolves.toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
 describe("ScopeGuard on a viaService type", () => {
   const massima = {
     type: "massime",

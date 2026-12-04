@@ -660,6 +660,111 @@ describe("GraphCatalogService", () => {
         /chat\.writable relationship "campaign", which is the scope relationship/i,
       );
     });
+
+    /** `npcDescriptor` with extra options on its `scenes` relationship. */
+    const npcWithScenes = (chat: any, scenesExtra: Record<string, unknown>) => {
+      const base = npcDescriptor(chat);
+      return {
+        ...base,
+        relationships: { ...base.relationships, scenes: { ...base.relationships.scenes, ...scenesExtra } },
+      };
+    };
+
+    it("compiles linksOnly and single", () => {
+      const entity = build({
+        scope: "campaign",
+        writable: { linksOnly: true, relationships: ["scenes"], single: ["scenes"] },
+      });
+      expect(entity.linksOnly).toBe(true);
+      expect(entity.writable).toBe(true);
+      expect(entity.writableFields).toEqual([]);
+      expect(entity.writableRelationships).toEqual(["scenes"]);
+      expect(entity.singleRelationships).toEqual(["scenes"]);
+    });
+
+    it("leaves linksOnly and singleRelationships absent when not set", () => {
+      const entity = build({ scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"] } });
+      expect("linksOnly" in entity).toBe(false);
+      expect("singleRelationships" in entity).toBe(false);
+    });
+
+    it("throws when linksOnly declares fields", () => {
+      expect(() =>
+        build({ scope: "campaign", writable: { linksOnly: true, fields: ["name"], relationships: ["scenes"] } }),
+      ).toThrow(/Entity "npcs" declares chat\.writable linksOnly with fields/);
+    });
+
+    it("throws when single names a relationship not in relationships", () => {
+      expect(() =>
+        build({ scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"], single: ["campaign"] } }),
+      ).toThrow(/chat\.writable single "campaign", which is not in its writable relationships/);
+    });
+
+    it("throws when a writable relationship is readOnly", () => {
+      const svc = new GraphCatalogService({
+        loadAll: () => [
+          campaign,
+          sceneWithScope,
+          npcWithScenes(
+            { scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"] } },
+            { readOnly: true },
+          ),
+        ],
+      } as any);
+      expect(() => svc.buildCatalog()).toThrow(/chat\.writable relationship "scenes", which is read-only/);
+    });
+
+    it("carries edge fields and readOnly", () => {
+      const svc = new GraphCatalogService({
+        loadAll: () => [
+          campaign,
+          sceneWithScope,
+          npcWithScenes(
+            { scope: "campaign" },
+            { fields: [{ name: "tensionDescription", type: "string", required: true }], readOnly: true },
+          ),
+        ],
+      } as any);
+      svc.buildCatalog();
+      const scenes = svc.getEntityDetail("npcs", [writableModuleId])!.relationships.find((r) => r.name === "scenes")!;
+      expect(scenes.edgeFields).toEqual([{ name: "tensionDescription", type: "string", required: true }]);
+      expect(scenes.readOnly).toBe(true);
+    });
+
+    it("defaults an edge field's required to false and leaves plain relationships without the new keys", () => {
+      const svc = new GraphCatalogService({
+        loadAll: () => [
+          campaign,
+          sceneWithScope,
+          npcWithScenes({ scope: "campaign" }, { fields: [{ name: "note", type: "string" }] }),
+        ],
+      } as any);
+      svc.buildCatalog();
+      const npc = svc.getEntityDetail("npcs", [writableModuleId])!;
+      expect(npc.relationships.find((r) => r.name === "scenes")!.edgeFields).toEqual([
+        { name: "note", type: "string", required: false },
+      ]);
+      const campaignRel = npc.relationships.find((r) => r.name === "campaign")!;
+      expect("edgeFields" in campaignRel).toBe(false);
+      expect("readOnly" in campaignRel).toBe(false);
+    });
+
+    it("marks related createOnly only when a writer lists the type", () => {
+      const load = () => [campaign, sceneWithScope, npcDescriptor({ scope: "campaign", related: true })];
+      const related = (svc: GraphCatalogService, type: string) =>
+        svc.getEntityDetail(type, [writableModuleId])!.relationships.find((r) => r.name === "related")!;
+
+      const writer = { types: ["npcs"], check: async () => null, link: async () => undefined };
+      const bound = new GraphCatalogService({ loadAll: load } as any, writer);
+      bound.buildCatalog();
+      expect(related(bound, "npcs").createOnly).toBe(true);
+      expect("createOnly" in related(bound, "scenes")).toBe(false);
+
+      const unbound = new GraphCatalogService({ loadAll: load } as any);
+      unbound.buildCatalog();
+      expect("createOnly" in related(unbound, "npcs")).toBe(false);
+      expect("createOnly" in related(unbound, "scenes")).toBe(false);
+    });
   });
 
   describe("uncatalogued relationship targets", () => {

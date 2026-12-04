@@ -32,7 +32,11 @@ export type OperatorActionProposal = {
   type: string;
   /** update / delete / link / unlink: the target record's name. Absent on create. */
   target?: ProposalRef;
-  /** create / update: the field values being written (raw, as the tool received them). */
+  /**
+   * create / update: the field values being written (raw, as the tool received them).
+   * link: the edge values of each new target, keyed `edge:<targetId>:<field>`;
+   * absent when the relationship has no edge fields.
+   */
   attributes?: Record<string, unknown>;
   /** create: related records, resolved. The scope relationship (e.g. campaign) is STRIPPED here. */
   relationships?: Record<string, ProposalRef[]>;
@@ -41,10 +45,18 @@ export type OperatorActionProposal = {
   /** link / unlink: the resolved targets. */
   targets?: ProposalRef[];
   /**
+   * link on a single link (one record only): the record the link replaces,
+   * resolved. Absent when the relationship holds nothing yet, and on every other
+   * proposal.
+   */
+  replaces?: ProposalRef[];
+  /**
    * create: the attributes the user may edit on the approval card before
    * approving, by field name. `"richtext"` fields are presented in `attributes`
    * as a serialised BlockNote document string; `"text"` fields as plain text.
-   * Absent on update / delete / link / unlink.
+   * link: each new target's edge values, as `"text"`, keyed
+   * `edge:<targetId>:<field>` like their `attributes`.
+   * Absent on update / delete / unlink, and on a link without edge fields.
    */
   editable?: Record<string, OperatorEditableFieldKind>;
 };
@@ -80,7 +92,9 @@ export interface OperatorToolDefinition {
    * Merges the user's approval-card edits into the tool args, returning NEW args
    * (the input is never mutated). The operator runs `validate` again on the
    * result and invokes the tool with it. A destructive tool without it ignores
-   * edits: the approval endpoint refuses edits for any tool but `create_entity`.
+   * edits. `create_entity` takes field edits by field name; `link_entities` takes
+   * edge-value edits keyed `edge:<targetId>:<field>` and writes them into
+   * `edgeFields`.
    */
   applyEdits?: (args: Record<string, unknown>, edits: OperatorApprovalEdits) => Record<string, unknown>;
 }

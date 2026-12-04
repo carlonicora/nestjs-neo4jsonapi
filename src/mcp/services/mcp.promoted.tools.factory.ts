@@ -113,13 +113,18 @@ export class McpPromotedToolsFactory {
 
   /**
    * The default promotion set: every type the user can reach whose descriptor
-   * declares `chat.writable: true`, sorted alphabetically so the tool list is
-   * deterministic across boots.
+   * declares `chat.writable: true` and is not links-only (its records cannot be
+   * created or changed, so it gets no create_/update_ tool), sorted
+   * alphabetically so the tool list is deterministic across boots. A configured
+   * list is used as is; the write gate refuses a links-only type there.
    */
   private deriveWritableTypes(ctx: McpUserContext): string[] {
     return this.catalog
       .getAccessibleTypes(ctx.userModuleIds)
-      .filter((type) => this.catalog.getEntityDetail(type, ctx.userModuleIds)?.writable === true)
+      .filter((type) => {
+        const entity = this.catalog.getEntityDetail(type, ctx.userModuleIds);
+        return entity?.writable === true && !entity.linksOnly;
+      })
       .sort();
   }
 

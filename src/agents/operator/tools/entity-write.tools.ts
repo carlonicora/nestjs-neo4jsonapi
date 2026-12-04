@@ -1,12 +1,28 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
 import { BlockNoteService } from "../../../core/blocknote/services/blocknote.service";
 import type { JsonApiDTOData } from "../../../core/neo4j/abstracts/abstract.service";
 import { CatalogEntity, CatalogRelationship } from "../../graph/interfaces/graph.catalog.interface";
+import {
+  OPERATOR_RELATED_LINK_WRITER,
+  OperatorRelatedLinkWriter,
+} from "../../graph/interfaces/related-link-writer.interface";
 import { GraphCatalogService } from "../../graph/services/graph.catalog.service";
+import {
+  buildLinkPatch,
+  CurrentLink,
+  currentLinkLabels,
+  DUPLICATE_TARGET_REFUSAL,
+  matchesFieldType,
+  readCurrentLinks,
+  SELF_LINK_REFUSAL,
+  singleLinkRefusal,
+  validateEdgeFields,
+  validateTypedLink,
+} from "../../graph/services/link.patch";
 import { runHashOf } from "../../graph/services/mention-links";
 import {
   convertRichtextFields,
@@ -17,10 +33,12 @@ import {
 import { ScopeGuard } from "../../graph/services/scope.guard";
 import {
   isFieldWritable,
-  relationshipRejection,
+  isRelationshipWritable,
+  isSingleLink,
+  linksOnlyRefusal,
+  relationshipRejectionMessage,
   scopeKeyOf,
   writableFieldNames,
-  writableRelationshipNames,
 } from "../../graph/services/writable.rules";
 import { ToolCallRecord, ToolFactory, UserContext } from "../../graph/tools/tool.factory";
 import {
@@ -68,13 +86,35 @@ export interface DeleteEntityInput {
   id: string;
 }
 
-/** Payload of `link_entities` and `unlink_entities`. */
+/**
+ * Payload of `link_entities` and `unlink_entities`. `targetTypes` and
+ * `edgeFields` are link-only: unlink takes `{ type, id, relationship, targetIds }`.
+ */
 export interface LinkEntitiesInput {
   type: string;
   id: string;
   relationship: string;
   targetIds: string[];
+  /** Page links (`related`): the type of each target, parallel to `targetIds`. */
+  targetTypes?: string[];
+  /** Values stored on each new link's edge, parallel to `targetIds`. */
+  edgeFields?: Record<string, unknown>[];
 }
+
+/** Which tool a type list feeds: create/update/delete, link_entities or unlink_entities. */
+type WriteToolKind = "record" | "link" | "unlink";
+
+/** The `id` of a link names the source: the record whose page lists the link. */
+const LINK_ID_DESCRIPTION = "The record the user talks about; the link is listed on its page.";
+
+const PAGE_UNLINK_REFUSAL = "Page links can only be created by the assistant.";
+
+// A record's description can name a record ("happens at @X") that is not, or is
+// no longer, its link. The model trusted the text and refused real link changes.
+const LINKS_NOT_TEXT_RULE =
+  "A record's current links are only what read_entity returns under related when called with include set to that relationship; " +
+  "a record named in its description or other text is not a link. Never answer that a link already exists, or is missing, " +
+  "from the text: read the relationship first, or call this tool and let it refuse.";
 
 /** Shape every write method returns instead of throwing, matching the read tools. */
 type WriteError = { error: string };
@@ -111,11 +151,28 @@ interface PreparedDelete extends PreparedWrite {
   id: string;
 }
 
-interface PreparedLink extends PreparedWrite {
+/** A typed link: written as one `patchFromDTO` carrying the relationship's full new list. */
+interface PreparedTypedLink extends PreparedWrite {
+  kind: "typed";
   id: string;
   relationship: CatalogRelationship;
   targetIds: string[];
+  /** The related records the relationship holds now, with their edge values. */
+  current: CurrentLink[];
+  edgeFields?: Record<string, unknown>[];
 }
+
+/** A page link (`related`): written by the host's writer, once per target. */
+interface PreparedPageLink {
+  kind: "page";
+  entity: CatalogEntity;
+  id: string;
+  relationship: CatalogRelationship;
+  targets: { type: string; id: string }[];
+  writer: OperatorRelatedLinkWriter;
+}
+
+type PreparedLink = PreparedTypedLink | PreparedPageLink;
 
 /**
  * Generic, catalog-driven create/update/delete/link/unlink tools for the operator.
@@ -174,24 +231,43 @@ export class EntityWriteTools {
      * converted documents are saved as they are.
      */
     private readonly resolver?: MentionLinkResolver,
+    /**
+     * The host's page-link writer. Unbound, the polymorphic `related` stays
+     * read-only and the link schema has no `targetTypes`.
+     */
+    @Optional()
+    @Inject(OPERATOR_RELATED_LINK_WRITER)
+    private readonly relatedLinkWriter?: OperatorRelatedLinkWriter,
   ) {}
 
   /**
-   * Builds the five write tools for one operator turn.
+   * Builds the write tools for one operator turn.
    *
    * Returns `[]` when the caller can write nothing. This is what keeps hosts that
    * declare no `chat.writable` descriptor on exactly the behaviour they had before
-   * these tools existed.
+   * these tools existed. Each tool has its own type list: create/update/delete
+   * skip links-only types, link_entities adds the types a bound page-link writer
+   * opens, unlink_entities lists every writable type. A tool whose list is empty
+   * is not offered.
    */
   buildDefinitions(ctx: OperatorRetrievalContext, recorder: ToolCallRecord[]): OperatorToolDefinition[] {
-    const writableTypes = this.writableTypes(ctx);
-    if (!writableTypes.length) return [];
+    const recordTypes = this.typesFor("record", ctx);
+    const linkTypes = this.typesFor("link", ctx);
+    const unlinkTypes = this.typesFor("unlink", ctx);
+    if (!recordTypes.length && !linkTypes.length && !unlinkTypes.length) return [];
 
-    const types = writableTypes.join(", ");
-    const typeField = z.string().describe(`The entity type to write. Only these types may be written: ${types}.`);
+    const typeField = (types: string[]) =>
+      z.string().describe(`The entity type to write. Only these types may be written: ${types.join(", ")}.`);
+    const relationshipField = z
+      .string()
+      .describe(
+        "Relationship name as reported by describe_entity. " +
+          "Only relationships describe_entity marks writable may be set.",
+      );
+    const targetIdsField = z.array(z.string()).describe("Ids of the related records.");
 
     const createSchema = z.object({
-      type: typeField,
+      type: typeField(recordTypes),
       fields: z
         .record(z.string(), z.any())
         .describe(
@@ -215,7 +291,7 @@ export class EntityWriteTools {
     });
 
     const updateSchema = z.object({
-      type: typeField,
+      type: typeField(recordTypes),
       id: z.string().describe("Id of the record to update."),
       fields: z
         .record(z.string(), z.any())
@@ -226,82 +302,106 @@ export class EntityWriteTools {
     });
 
     const deleteSchema = z.object({
-      type: typeField,
+      type: typeField(recordTypes),
       id: z.string().describe("Id of the record to delete."),
     });
 
+    const edgeFieldsDescription = this.edgeFieldsDescription(linkTypes, ctx);
     const linkSchema = z.object({
-      type: typeField,
-      id: z.string().describe("Id of the record whose relationship changes."),
-      relationship: z
-        .string()
-        .describe(
-          "Relationship name as reported by describe_entity. " +
-            "Only relationships describe_entity marks writable may be set.",
-        ),
-      targetIds: z.array(z.string()).describe("Ids of the related records."),
+      type: typeField(linkTypes),
+      id: z.string().describe(LINK_ID_DESCRIPTION),
+      relationship: relationshipField,
+      targetIds: targetIdsField,
+      ...(this.relatedLinkWriter
+        ? {
+            targetTypes: z
+              .array(z.string())
+              .optional()
+              .describe(
+                'Required for relationship "related": the entity type of each record in targetIds, in the same order.',
+              ),
+          }
+        : {}),
+      ...(edgeFieldsDescription
+        ? { edgeFields: z.array(z.record(z.string(), z.any())).optional().describe(edgeFieldsDescription) }
+        : {}),
     });
 
-    return [
-      {
-        tool: new DynamicStructuredTool({
-          name: "create_entity",
-          description:
-            `Creates one new record. Writable types: ${types}. ` +
-            "Only fields describe_entity marks writable may be set, and only relationships describe_entity marks writable. " +
-            RICHTEXT_HINT +
-            " " +
-            OPERATOR_RICHTEXT_LINKS_HINT +
-            " This action requires user approval before it runs.",
-          schema: createSchema,
-          func: async (input: z.infer<typeof createSchema>) =>
-            JSON.stringify(await this.createEntity(input as CreateEntityInput, ctx, recorder)),
-        }),
-        destructive: true,
-        summarise: (args) => this.summariseCreate(args),
-        present: (args) => this.presentCreate(args, ctx, recorder),
-        validate: async (args) =>
-          this.rejection(await this.prepareCreate(args as unknown as CreateEntityInput, ctx, recorder)),
-        applyEdits: (args, edits) => this.applyCreateEdits(args, edits),
-      },
-      {
-        tool: new DynamicStructuredTool({
-          name: "update_entity",
-          description:
-            `Updates the given fields of one existing record, leaving every other field untouched. Writable types: ${types}. ` +
-            "Only fields describe_entity marks writable may be set. " +
-            RICHTEXT_HINT +
-            " " +
-            OPERATOR_RICHTEXT_LINKS_HINT +
-            " This action requires user approval before it runs.",
-          schema: updateSchema,
-          func: async (input: z.infer<typeof updateSchema>) =>
-            JSON.stringify(await this.updateEntity(input as UpdateEntityInput, ctx, recorder)),
-        }),
-        destructive: true,
-        summarise: (args) => this.summariseUpdate(args, ctx),
-        present: (args) => this.presentUpdate(args, ctx, recorder),
-        validate: async (args) => this.rejection(await this.prepareUpdate(args as unknown as UpdateEntityInput, ctx)),
-      },
-      {
-        tool: new DynamicStructuredTool({
-          name: "delete_entity",
-          description: `Permanently deletes one existing record. Writable types: ${types}. This action requires user approval before it runs.`,
-          schema: deleteSchema,
-          func: async (input: z.infer<typeof deleteSchema>) =>
-            JSON.stringify(await this.deleteEntity(input as DeleteEntityInput, ctx, recorder)),
-        }),
-        destructive: true,
-        summarise: (args) => this.summariseDelete(args, ctx),
-        present: (args) => this.presentDelete(args, ctx),
-        validate: async (args) => this.rejection(await this.prepareDelete(args as unknown as DeleteEntityInput, ctx)),
-      },
-      {
+    const unlinkSchema = z.object({
+      type: typeField(unlinkTypes),
+      id: z.string().describe("Id of the record whose relationship changes."),
+      relationship: relationshipField,
+      targetIds: targetIdsField,
+    });
+
+    const definitions: OperatorToolDefinition[] = [];
+    if (recordTypes.length) {
+      const types = recordTypes.join(", ");
+      definitions.push(
+        {
+          tool: new DynamicStructuredTool({
+            name: "create_entity",
+            description:
+              `Creates one new record. Writable types: ${types}. ` +
+              "Only fields describe_entity marks writable may be set, and only relationships describe_entity marks writable. " +
+              RICHTEXT_HINT +
+              " " +
+              OPERATOR_RICHTEXT_LINKS_HINT +
+              " This action requires user approval before it runs.",
+            schema: createSchema,
+            func: async (input: z.infer<typeof createSchema>) =>
+              JSON.stringify(await this.createEntity(input as CreateEntityInput, ctx, recorder)),
+          }),
+          destructive: true,
+          summarise: (args) => this.summariseCreate(args),
+          present: (args) => this.presentCreate(args, ctx, recorder),
+          validate: async (args) =>
+            this.rejection(await this.prepareCreate(args as unknown as CreateEntityInput, ctx, recorder)),
+          applyEdits: (args, edits) => this.applyCreateEdits(args, edits),
+        },
+        {
+          tool: new DynamicStructuredTool({
+            name: "update_entity",
+            description:
+              `Updates the given fields of one existing record, leaving every other field untouched. Writable types: ${types}. ` +
+              "Only fields describe_entity marks writable may be set. " +
+              RICHTEXT_HINT +
+              " " +
+              OPERATOR_RICHTEXT_LINKS_HINT +
+              " This action requires user approval before it runs.",
+            schema: updateSchema,
+            func: async (input: z.infer<typeof updateSchema>) =>
+              JSON.stringify(await this.updateEntity(input as UpdateEntityInput, ctx, recorder)),
+          }),
+          destructive: true,
+          summarise: (args) => this.summariseUpdate(args, ctx),
+          present: (args) => this.presentUpdate(args, ctx, recorder),
+          validate: async (args) => this.rejection(await this.prepareUpdate(args as unknown as UpdateEntityInput, ctx)),
+        },
+        {
+          tool: new DynamicStructuredTool({
+            name: "delete_entity",
+            description: `Permanently deletes one existing record. Writable types: ${types}. This action requires user approval before it runs.`,
+            schema: deleteSchema,
+            func: async (input: z.infer<typeof deleteSchema>) =>
+              JSON.stringify(await this.deleteEntity(input as DeleteEntityInput, ctx, recorder)),
+          }),
+          destructive: true,
+          summarise: (args) => this.summariseDelete(args, ctx),
+          present: (args) => this.presentDelete(args, ctx),
+          validate: async (args) => this.rejection(await this.prepareDelete(args as unknown as DeleteEntityInput, ctx)),
+        },
+      );
+    }
+    if (linkTypes.length) {
+      definitions.push({
         tool: new DynamicStructuredTool({
           name: "link_entities",
           description:
-            `Adds related records to one relationship of an existing record. Writable types: ${types}. ` +
+            `Adds related records to one relationship of an existing record. Writable types: ${linkTypes.join(", ")}. ` +
             "Only relationships describe_entity marks writable may be set. " +
+            LINKS_NOT_TEXT_RULE +
+            " " +
             "This action requires user approval before it runs.",
           schema: linkSchema,
           func: async (input: z.infer<typeof linkSchema>) =>
@@ -309,28 +409,34 @@ export class EntityWriteTools {
         }),
         destructive: true,
         summarise: (args) => this.summariseLink(args, "Link", ctx),
-        present: (args) => this.presentLink(args, ctx),
+        present: (args) => this.presentLink(args, ctx, "link"),
         validate: async (args) =>
           this.rejection(await this.prepareLink(args as unknown as LinkEntitiesInput, ctx, "link")),
-      },
-      {
+        applyEdits: (args, edits) => this.applyLinkEdits(args, edits),
+      });
+    }
+    if (unlinkTypes.length) {
+      definitions.push({
         tool: new DynamicStructuredTool({
           name: "unlink_entities",
           description:
-            `Removes related records from one relationship of an existing record. Writable types: ${types}. ` +
+            `Removes related records from one relationship of an existing record. Writable types: ${unlinkTypes.join(", ")}. ` +
             "Only relationships describe_entity marks writable may be set. " +
+            LINKS_NOT_TEXT_RULE +
+            " " +
             "This action requires user approval before it runs.",
-          schema: linkSchema,
-          func: async (input: z.infer<typeof linkSchema>) =>
+          schema: unlinkSchema,
+          func: async (input: z.infer<typeof unlinkSchema>) =>
             JSON.stringify(await this.unlinkEntities(input as LinkEntitiesInput, ctx, recorder)),
         }),
         destructive: true,
         summarise: (args) => this.summariseLink(args, "Unlink", ctx),
-        present: (args) => this.presentLink(args, ctx),
+        present: (args) => this.presentLink(args, ctx, "unlink"),
         validate: async (args) =>
           this.rejection(await this.prepareLink(args as unknown as LinkEntitiesInput, ctx, "unlink")),
-      },
-    ];
+      });
+    }
+    return definitions;
   }
 
   async createEntity(input: CreateEntityInput, ctx: UserContext, recorder: ToolCallRecord[]): Promise<unknown> {
@@ -440,6 +546,7 @@ export class EntityWriteTools {
   ): Promise<PreparedCreate | WriteError> {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
+    if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
 
     const ref = input?.ref;
     if (ref !== undefined && ref !== null) {
@@ -477,6 +584,7 @@ export class EntityWriteTools {
   private async prepareUpdate(input: UpdateEntityInput, ctx: UserContext): Promise<PreparedUpdate | WriteError> {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
+    if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
 
     const id = this.toId(input?.id);
     const outOfScope = await this.requireInScope(entity.type, [id], ctx);
@@ -495,6 +603,7 @@ export class EntityWriteTools {
   private async prepareDelete(input: DeleteEntityInput, ctx: UserContext): Promise<PreparedDelete | WriteError> {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
+    if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
 
     const id = this.toId(input?.id);
     const outOfScope = await this.requireInScope(entity.type, [id], ctx);
@@ -511,10 +620,18 @@ export class EntityWriteTools {
     ctx: UserContext,
     mode: "link" | "unlink",
   ): Promise<PreparedLink | WriteError> {
-    const entity = this.resolveWritable(input?.type, ctx);
-    if (isError(entity)) return entity;
+    const entity = this.catalog.getEntityDetail(input?.type, ctx.userModuleIds);
+    if (!entity) return { error: `Entity type "${input?.type}" is not available.` };
 
     const relationship = entity.relationships.find((candidate) => candidate.name === input?.relationship);
+    // A page link may be added on any type the writer opens, writable or not.
+    const page = !!relationship && this.isPageLink(relationship);
+    if (page && mode === "unlink") return { error: PAGE_UNLINK_REFUSAL };
+    if (!page) {
+      const writable = this.resolveWritable(input?.type, ctx, mode);
+      if (isError(writable)) return writable;
+    }
+
     if (!relationship) {
       return {
         error: `Relationship "${input?.relationship}" is not available on ${entity.type}. Valid relationships: [${entity.relationships
@@ -528,21 +645,28 @@ export class EntityWriteTools {
     const targetIds = Array.isArray(input?.targetIds) ? input.targetIds.map((id) => String(id)) : [];
     if (!targetIds.length) return { error: "targetIds must contain at least one id." };
 
-    if (relationship.cardinality === "one") {
-      if (mode === "unlink") {
-        // A to-one edge cannot be removed through the generic patch path: the
-        // repository maps an empty list to "no change", so the edge would survive
-        // while the tool reported success.
-        return {
-          error: `Relationship "${relationship.name}" on ${entity.type} holds a single record and cannot be cleared. Link a different record instead.`,
-        };
-      }
-      if (targetIds.length !== 1) {
-        return { error: `Relationship "${relationship.name}" on ${entity.type} accepts exactly one record.` };
-      }
-    }
-
     const id = this.toId(input?.id);
+    return page
+      ? this.preparePageLink({ entity, relationship, id, targetIds, input, ctx })
+      : this.prepareTypedLink({ entity, relationship, id, targetIds, input, ctx, mode });
+  }
+
+  /**
+   * A typed link: every refusal of spec Design 6 for typed links runs here,
+   * against the relationship's current records read through the service — the
+   * same read the write then builds its full new list from.
+   */
+  private async prepareTypedLink(params: {
+    entity: CatalogEntity;
+    relationship: CatalogRelationship;
+    id: string;
+    targetIds: string[];
+    input: LinkEntitiesInput;
+    ctx: UserContext;
+    mode: "link" | "unlink";
+  }): Promise<PreparedTypedLink | WriteError> {
+    const { entity, relationship, id, targetIds, input, ctx, mode } = params;
+
     const outOfScope =
       (await this.requireInScope(entity.type, [id], ctx)) ??
       (await this.requireInScope(relationship.targetType, targetIds, ctx));
@@ -551,11 +675,78 @@ export class EntityWriteTools {
     const service = this.registry.get(entity.type);
     if (!service) return { error: `Service not available for "${entity.type}".` };
 
-    return { entity, service, id, relationship, targetIds };
+    const record = await this.readRecord(service, id);
+    if (!record) return { error: `A ${entity.type} record with id "${id}" was not found.` };
+    const current = readCurrentLinks(record, relationship);
+
+    // Only the records a refusal could name are resolved: a target already in the
+    // relationship (link) or missing from it (unlink).
+    const linked = new Set(current.map((link) => link.id));
+    const labels = currentLinkLabels(record, relationship);
+    for (const targetId of targetIds) {
+      if (labels[targetId] || linked.has(targetId) !== (mode === "link")) continue;
+      labels[targetId] = (await this.resolveRef({ type: relationship.targetType, id: targetId, ctx })).label;
+    }
+
+    const edgeFields = mode === "link" ? this.toEdgeFields(input?.edgeFields) : undefined;
+    const refusal = validateTypedLink({ entity, relationship, id, mode, current, targetIds, edgeFields, labels });
+    if (refusal) return { error: refusal };
+
+    return { kind: "typed", entity, service, id, relationship, targetIds, current, edgeFields };
+  }
+
+  /**
+   * A page link (`related`): the source and every target must be a type the
+   * writer opens whose descriptor declares `chat.related`, each target is
+   * scope-checked on its OWN type, and the writer's own check runs last.
+   */
+  private async preparePageLink(params: {
+    entity: CatalogEntity;
+    relationship: CatalogRelationship;
+    id: string;
+    targetIds: string[];
+    input: LinkEntitiesInput;
+    ctx: UserContext;
+  }): Promise<PreparedPageLink | WriteError> {
+    const { entity, relationship, id, targetIds, input, ctx } = params;
+    const writer = this.relatedLinkWriter!;
+
+    const rawTypes: unknown = input?.targetTypes;
+    if (rawTypes === undefined || rawTypes === null) {
+      return { error: `targetTypes is required for relationship "${relationship.name}".` };
+    }
+    if (!Array.isArray(rawTypes) || rawTypes.length !== targetIds.length) {
+      return { error: "targetTypes must have one entry per id in targetIds." };
+    }
+    const targetTypes = rawTypes.map((type) => String(type));
+
+    if (!this.isPageLinkable(entity.type, ctx)) return { error: this.pageTypeRefusal(entity.type, relationship) };
+    const outOfScope = await this.requireInScope(entity.type, [id], ctx);
+    if (outOfScope) return outOfScope;
+
+    if (new Set(targetIds).size !== targetIds.length) return { error: DUPLICATE_TARGET_REFUSAL };
+    if (targetIds.includes(id)) return { error: SELF_LINK_REFUSAL };
+
+    for (const type of targetTypes) {
+      if (!this.isPageLinkable(type, ctx)) return { error: this.pageTypeRefusal(type, relationship) };
+    }
+    for (let index = 0; index < targetIds.length; index++) {
+      const targetOutOfScope = await this.requireInScope(targetTypes[index], [targetIds[index]], ctx);
+      if (targetOutOfScope) return targetOutOfScope;
+    }
+
+    const edgeRefusal = validateEdgeFields(relationship, targetIds, this.toEdgeFields(input?.edgeFields));
+    if (edgeRefusal) return { error: edgeRefusal };
+
+    const targets = targetIds.map((targetId, index) => ({ type: targetTypes[index], id: targetId }));
+    const refusal = await writer.check({ source: { type: entity.type, id }, targets });
+    if (refusal) return { error: refusal };
+
+    return { kind: "page", entity, id, relationship, targets, writer };
   }
 
   /** The `validate` hook's answer: the rejection message, or `null` when the call may proceed. */
-  private rejection(prepared: PreparedWrite | WriteError): string | null {
+  private rejection(prepared: unknown): string | null {
     return isError(prepared) ? prepared.error : null;
   }
 
@@ -563,13 +754,29 @@ export class EntityWriteTools {
   // Guards
   // ---------------------------------------------------------------------------
 
-  private resolveWritable(type: string, ctx: UserContext): CatalogEntity | WriteError {
+  private resolveWritable(type: string, ctx: UserContext, tool: WriteToolKind = "record"): CatalogEntity | WriteError {
     const entity = this.catalog.getEntityDetail(type, ctx.userModuleIds);
     if (!entity) return { error: `Entity type "${type}" is not available.` };
     if (!entity.writable) {
-      return { error: `Entity type "${type}" is read-only. Writable types: ${this.writableTypes(ctx).join(", ")}.` };
+      return { error: `Entity type "${type}" is read-only. Writable types: ${this.typesFor(tool, ctx).join(", ")}.` };
     }
     return entity;
+  }
+
+  /** A page link: the polymorphic `related`, opened by a bound writer. */
+  private isPageLink(relationship: CatalogRelationship): boolean {
+    return !!relationship.polymorphic && !!relationship.createOnly && !!this.relatedLinkWriter;
+  }
+
+  /** Whether a page link may join this type: the writer lists it and its `related` is create-only. */
+  private isPageLinkable(type: string, ctx: UserContext): boolean {
+    if (!this.relatedLinkWriter?.types.includes(type)) return false;
+    const entity = this.catalog.getEntityDetail(type, ctx.userModuleIds);
+    return !!entity?.relationships.some((relationship) => this.isPageLink(relationship));
+  }
+
+  private pageTypeRefusal(type: string, relationship: CatalogRelationship): string {
+    return `Records of type "${type}" cannot be linked through "${relationship.name}".`;
   }
 
   /**
@@ -618,10 +825,15 @@ export class EntityWriteTools {
           .map((candidate) => candidate.name)
           .join(", ")}].`;
       }
+      // A page link is never set on create: it has no single target type.
+      if (relationship.polymorphic) {
+        return `Relationship "${relationship.name}" on ${entity.type} is read-only and cannot be written.`;
+      }
       const rejection = this.rejectUnwritableRelationship(entity, relationship);
       if (rejection) return rejection;
 
       const ids = (Array.isArray(value) ? value : [value]).map((id) => String(id));
+      if (ids.length > 1 && isSingleLink(entity, relationship)) return singleLinkRefusal(entity, relationship, "link");
       const outOfScope = await this.requireInScope(relationship.targetType, ids, ctx);
       if (outOfScope) return outOfScope.error;
     }
@@ -635,19 +847,11 @@ export class EntityWriteTools {
    * is told and what is enforced here cannot drift.
    */
   private rejectUnwritableRelationship(entity: CatalogEntity, relationship: CatalogRelationship): string | null {
-    switch (relationshipRejection(entity, relationship)) {
-      case "reverse":
-      case "polymorphic":
-        return `Relationship "${relationship.name}" on ${entity.type} is read-only and cannot be written.`;
-      case "scope":
-        return `Relationship "${relationship.name}" on ${entity.type} cannot be changed.`;
-      case "notListed":
-        return `Relationship "${relationship.name}" on ${entity.type} is not writable. Writable relationships: [${writableRelationshipNames(
-          entity,
-        ).join(", ")}].`;
-      default:
-        return null;
+    // A create-only `related` is writable only while a writer is bound to write it.
+    if (relationship.polymorphic && !this.isPageLink(relationship)) {
+      return `Relationship "${relationship.name}" on ${entity.type} is read-only and cannot be written.`;
     }
+    return relationshipRejectionMessage(entity, relationship);
   }
 
   /** `null` when every id is inside the run's scope, otherwise the error to return. */
@@ -718,33 +922,71 @@ export class EntityWriteTools {
     return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
   }
 
-  private writableTypes(ctx: UserContext): string[] {
+  /**
+   * The types one tool may act on, among those the caller's modules reach:
+   * - `record` (create/update/delete): writable and not links-only;
+   * - `link`: writable, plus every type a bound writer opens to page links;
+   * - `unlink`: writable.
+   */
+  private typesFor(tool: WriteToolKind, ctx: UserContext): string[] {
     return this.catalog
       .getAllChatEnabledEntities()
-      .filter((entity) => entity.writable && ctx.userModuleIds.includes(entity.moduleId))
+      .filter((entity) => ctx.userModuleIds.includes(entity.moduleId))
+      .filter((entity) => {
+        if (tool === "record") return entity.writable && !entity.linksOnly;
+        if (tool === "unlink") return entity.writable;
+        return entity.writable || entity.relationships.some((relationship) => this.isPageLink(relationship));
+      })
       .map((entity) => entity.type);
+  }
+
+  /**
+   * The `edgeFields` description, naming every relationship with edge fields the
+   * caller may link; `undefined` when there is none, and the schema then has no
+   * `edgeFields` at all.
+   */
+  private edgeFieldsDescription(linkTypes: string[], ctx: UserContext): string | undefined {
+    const described: string[] = [];
+    const entities = this.catalog
+      .getAllChatEnabledEntities()
+      .filter((entity) => ctx.userModuleIds.includes(entity.moduleId) && linkTypes.includes(entity.type));
+    for (const entity of entities) {
+      if (!entity.writable) continue;
+      for (const relationship of entity.relationships) {
+        if (!relationship.edgeFields?.length || !isRelationshipWritable(entity, relationship)) continue;
+        const fields = relationship.edgeFields
+          .map((field) => `${field.name}: ${field.type}${field.required ? ", required" : ""}`)
+          .join("; ");
+        described.push(`${relationship.name} on ${entity.type} (${fields})`);
+      }
+    }
+    if (!described.length) return undefined;
+    return (
+      "Values stored on each new link, one object per id in targetIds, in the same order, keyed by edge-field name. " +
+      `Only for relationships with edge fields: ${described.join(", ")}.`
+    );
+  }
+
+  /** Edge values from raw tool args; anything malformed is passed on for the edge-field check to refuse. */
+  private toEdgeFields(value: unknown): Record<string, unknown>[] | undefined {
+    return value === undefined || value === null ? undefined : (value as Record<string, unknown>[]);
+  }
+
+  /** The record a link changes, read through its service; `null` when it cannot be read. */
+  private async readRecord(service: EntityService, id: string): Promise<Record<string, unknown> | null> {
+    try {
+      const record = await service.findRecordById({ id });
+      return record ? (record as unknown as Record<string, unknown>) : null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`entity-write: could not read record "${id}": ${message}`);
+      return null;
+    }
   }
 
   private matchesType(type: string, value: unknown): boolean {
     // An explicit null clears a field; the repository handles it per type.
-    if (value === null || value === undefined) return true;
-    if (type.endsWith("[]")) {
-      const base = type.slice(0, -2);
-      return Array.isArray(value) && value.every((item) => this.matchesType(base, item));
-    }
-    switch (type) {
-      case "string":
-      case "date":
-      case "datetime":
-        return typeof value === "string";
-      case "number":
-        return typeof value === "number" && Number.isFinite(value);
-      case "boolean":
-        return typeof value === "boolean";
-      default:
-        // "json" and any future scalar: the descriptor imposes no shape.
-        return true;
-    }
+    return matchesFieldType(type, value);
   }
 
   /** First 8 hex chars of sha1(threadId), or `undefined` outside a thread. */
@@ -802,37 +1044,72 @@ export class EntityWriteTools {
   private async applyLink(input: LinkEntitiesInput, ctx: UserContext, mode: "link" | "unlink"): Promise<unknown> {
     const prepared = await this.prepareLink(input, ctx, mode);
     if (isError(prepared)) return prepared;
+    if (prepared.kind === "page") return this.applyPageLink(prepared, ctx);
 
-    const { entity, service, id, relationship, targetIds } = prepared;
+    const { entity, service, id, relationship, targetIds, current, edgeFields } = prepared;
+    const single = isSingleLink(entity, relationship);
+    // A single link replaces its record: say which, or the model reports both as linked.
+    const replacedIds =
+      single && mode === "link" ? current.map((link) => link.id).filter((linkId) => !targetIds.includes(linkId)) : [];
     return this.dispatch(async () => {
-      if (relationship.cardinality === "one") {
-        // The framework's add/remove relationship helpers are to-many only, so a
-        // to-one edge is repointed with patch, which replaces the single edge.
-        await service.patchFromDTO({
-          data: {
-            type: entity.type,
-            id,
-            relationships: {
-              [relationship.dtoKey]: { data: { type: relationship.targetType, id: targetIds[0] } },
-            },
-          },
-        });
-      } else if (mode === "link") {
-        await service.addToRelationshipFromDTO({
+      // One patch with the relationship's full new list: the path the manual
+      // editors use, so every follow-up the host service runs on save also runs.
+      // Never the add/remove helpers, which skip those follow-ups.
+      await service.patchFromDTO({
+        data: buildLinkPatch({
+          entity,
+          relationship,
           id,
-          relationship: relationship.name,
-          data: targetIds.map((targetId) => ({ id: targetId, type: relationship.targetType })),
-        });
-      } else {
-        await service.removeFromRelationshipFromDTO({
-          id,
-          relationship: relationship.name,
-          data: targetIds.map((targetId) => ({ id: targetId, type: relationship.targetType })),
-        });
-      }
+          mode,
+          current,
+          targetIds,
+          edgeFields,
+          single,
+        }),
+      });
 
-      return { id, type: entity.type, relationship: relationship.name, targetIds, [mode + "ed"]: true };
+      return {
+        id,
+        type: entity.type,
+        relationship: relationship.name,
+        targetIds,
+        [mode + "ed"]: true,
+        ...(replacedIds.length ? { replacedIds, replacedNote: "These records are no longer linked." } : {}),
+      };
     });
+  }
+
+  /**
+   * Page links go through the host's writer, one target at a time, in order. The
+   * first failure stops the run; the error names what was and was not linked.
+   * The linked ones stay.
+   */
+  private async applyPageLink(prepared: PreparedPageLink, ctx: UserContext): Promise<unknown> {
+    const { entity, id, relationship, targets, writer } = prepared;
+    const source = { type: entity.type, id };
+    for (let index = 0; index < targets.length; index++) {
+      try {
+        await writer.link({ source, target: targets[index] });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`entity-write: page link rejected: ${message}`);
+        const names = async (list: { type: string; id: string }[]) => {
+          const labels: string[] = [];
+          for (const target of list) labels.push((await this.resolveRef({ ...target, ctx })).label);
+          return labels.length ? labels.join(", ") : "none";
+        };
+        return {
+          error: `Linked: ${await names(targets.slice(0, index))}. Not linked: ${await names(targets.slice(index))}. ${message}`,
+        };
+      }
+    }
+    return {
+      id,
+      type: entity.type,
+      relationship: relationship.name,
+      targetIds: targets.map((target) => target.id),
+      linked: true,
+    };
   }
 
   /**
@@ -1104,23 +1381,128 @@ export class EntityWriteTools {
     };
   }
 
-  private async presentLink(args: Record<string, unknown>, ctx: UserContext): Promise<OperatorActionProposal> {
-    return {
+  private async presentLink(
+    args: Record<string, unknown>,
+    ctx: UserContext,
+    mode: "link" | "unlink",
+  ): Promise<OperatorActionProposal> {
+    const proposal: OperatorActionProposal = {
       type: this.argType(args),
       target: await this.resolveTargetRef(args, ctx),
       relationship: typeof args.relationship === "string" ? args.relationship : "",
       targets: await this.resolveLinkTargets(args, ctx),
     };
+    if (mode === "unlink") return proposal;
+
+    const entity = this.catalog.getEntityDetail(proposal.type, ctx.userModuleIds);
+    const relationship = entity?.relationships.find((candidate) => candidate.name === proposal.relationship);
+    if (!entity || !relationship || relationship.polymorphic) return proposal;
+
+    if (isSingleLink(entity, relationship)) {
+      const replaces = await this.resolveReplaces({ entity, relationship, id: proposal.target!.id, ctx });
+      if (replaces.length) proposal.replaces = replaces;
+    }
+
+    const edges = this.presentEdgeFields(args, relationship);
+    if (Object.keys(edges.editable).length) {
+      proposal.attributes = edges.attributes;
+      proposal.editable = edges.editable;
+    }
+    return proposal;
+  }
+
+  /** The record(s) a single link holds now, which linking replaces. Empty when unreadable. */
+  private async resolveReplaces(params: {
+    entity: CatalogEntity;
+    relationship: CatalogRelationship;
+    id: string;
+    ctx: UserContext;
+  }): Promise<ProposalRef[]> {
+    const { entity, relationship, id, ctx } = params;
+    if (!id) return [];
+    try {
+      if (!(await this.scopeGuard.isInScope({ type: entity.type, id, ctx }))) return [];
+      const service = this.registry.get(entity.type);
+      if (!service) return [];
+      const record = await this.readRecord(service, id);
+      const refs: ProposalRef[] = [];
+      for (const link of readCurrentLinks(record, relationship)) {
+        refs.push(await this.resolveRef({ type: relationship.targetType, id: link.id, ctx }));
+      }
+      return refs;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`link proposal: could not read the record a single link replaces: ${message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Each new target's edge values keyed `edge:<targetId>:<field>`. String fields
+   * are editable text (the card sends edits back under the same key); other
+   * fields show read-only, as non-string values do on create cards.
+   */
+  private presentEdgeFields(
+    args: Record<string, unknown>,
+    relationship: CatalogRelationship,
+  ): { attributes: Record<string, unknown>; editable: Record<string, OperatorEditableFieldKind> } {
+    const attributes: Record<string, unknown> = {};
+    const editable: Record<string, OperatorEditableFieldKind> = {};
+    const fields = relationship.edgeFields ?? [];
+    const values = Array.isArray(args.edgeFields) ? args.edgeFields : [];
+    this.toIdList(args.targetIds).forEach((targetId, index) => {
+      const entry = this.toValueMap(values[index]);
+      for (const field of fields) {
+        const key = `edge:${targetId}:${field.name}`;
+        const value = entry[field.name];
+        if (field.type !== "string") {
+          if (value !== undefined && value !== null) attributes[key] = value;
+          continue;
+        }
+        attributes[key] = typeof value === "string" ? value : "";
+        editable[key] = "text";
+      }
+    });
+    return { attributes, editable };
+  }
+
+  /**
+   * link_entities: the approval-card edits keyed `edge:<targetId>:<field>` replace
+   * that target's edge value. Returns new args; an unparsable key, or one naming
+   * an id not in targetIds, is ignored.
+   */
+  private applyLinkEdits(args: Record<string, unknown>, edits: OperatorApprovalEdits): Record<string, unknown> {
+    const targetIds = this.toIdList(args.targetIds);
+    const original = Array.isArray(args.edgeFields) ? args.edgeFields : undefined;
+    const edgeFields = original
+      ? original.map((entry) => this.toValueMap(entry))
+      : targetIds.map(() => ({}) as Record<string, unknown>);
+    let edited = false;
+    for (const [key, value] of Object.entries(edits)) {
+      const match = /^edge:([^:]+):(.+)$/.exec(key);
+      if (!match) continue;
+      const index = targetIds.indexOf(match[1]);
+      if (index < 0 || index >= edgeFields.length) continue;
+      edgeFields[index][match[2]] = value;
+      edited = true;
+    }
+    return edited || original ? { ...args, edgeFields } : { ...args };
   }
 
   private async resolveLinkTargets(args: Record<string, unknown>, ctx: UserContext): Promise<ProposalRef[]> {
     const entity = this.catalog.getEntityDetail(this.argType(args), ctx.userModuleIds);
     const name = typeof args.relationship === "string" ? args.relationship : "";
-    const targetType =
-      entity?.relationships.find((relationship) => relationship.name === name)?.targetType ?? (name || "record");
+    const relationship = entity?.relationships.find((candidate) => candidate.name === name);
+    const targetType = relationship?.targetType ?? (name || "record");
+    // A page link's targets carry their own types.
+    const targetTypes = relationship?.polymorphic && Array.isArray(args.targetTypes) ? args.targetTypes : undefined;
 
     const refs: ProposalRef[] = [];
-    for (const id of this.toIdList(args.targetIds)) refs.push(await this.resolveRef({ type: targetType, id, ctx }));
+    const ids = this.toIdList(args.targetIds);
+    for (let index = 0; index < ids.length; index++) {
+      const type = targetTypes?.[index] !== undefined ? String(targetTypes[index]) : targetType;
+      refs.push(await this.resolveRef({ type, id: ids[index], ctx }));
+    }
     return refs;
   }
 

@@ -6,6 +6,7 @@ import {
   CatalogScope,
   CatalogScopeHop,
 } from "../interfaces/graph.catalog.interface";
+import type { OperatorRelatedLinkWriter } from "../interfaces/related-link-writer.interface";
 import {
   ChatScopeHop,
   ChatWritableConfig,
@@ -62,6 +63,10 @@ export interface DescriptorSource {
         dtoKey?: string;
         /** Set when the value is filled from CLS instead of the DTO. */
         contextKey?: string;
+        /** Values stored on the edge (edge properties). */
+        fields?: { name: string; type: string; required?: boolean }[];
+        /** Never written by the generic descriptor-driven paths. */
+        readOnly?: boolean;
       }
     >;
     chat?: {
@@ -106,7 +111,14 @@ export class GraphCatalogService implements OnApplicationBootstrap {
   /** Keyed by `moduleId` (UUID), value is the pre-rendered text fragment. */
   private renderedByModuleId = new Map<string, string>();
 
-  constructor(private readonly source: DescriptorSource) {}
+  /**
+   * `relatedLinkWriter` is the app's optional page-link writer: when bound, the
+   * `related` relationship of every type it lists is compiled `createOnly`.
+   */
+  constructor(
+    private readonly source: DescriptorSource,
+    private readonly relatedLinkWriter?: OperatorRelatedLinkWriter,
+  ) {}
 
   onApplicationBootstrap() {
     this.buildCatalog();
@@ -198,6 +210,16 @@ export class GraphCatalogService implements OnApplicationBootstrap {
           cypherDirection: rel.direction,
           cypherLabel: rel.relationship,
           isReverse: false,
+          ...(rel.fields?.length
+            ? {
+                edgeFields: rel.fields.map((field) => ({
+                  name: field.name,
+                  type: field.type,
+                  required: field.required === true,
+                })),
+              }
+            : {}),
+          ...(rel.readOnly ? { readOnly: true as const } : {}),
         });
       }
 
@@ -220,6 +242,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
           cypherLabel: "RELATES_TO",
           isReverse: false,
           polymorphic: true,
+          ...(this.relatedLinkWriter?.types.includes(d.model.type) ? { createOnly: true as const } : {}),
         });
       }
 
@@ -257,8 +280,10 @@ export class GraphCatalogService implements OnApplicationBootstrap {
         ...(d.chat?.scopeShared ? { scopeShared: true } : {}),
         ...(writableConfig
           ? {
-              writableFields: [...writableConfig.fields],
+              writableFields: [...(writableConfig.fields ?? [])],
               writableRelationships: [...(writableConfig.relationships ?? [])],
+              ...(writableConfig.linksOnly ? { linksOnly: true } : {}),
+              ...(writableConfig.single?.length ? { singleRelationships: [...writableConfig.single] } : {}),
             }
           : {}),
         ...(d.chat?.list ? { list: [...d.chat.list] } : {}),
@@ -430,10 +455,16 @@ export class GraphCatalogService implements OnApplicationBootstrap {
    */
   private validateWritableAllowLists(): void {
     for (const entity of this.entities.values()) {
-      if (!entity.writableFields) continue;
+      if (!entity.writableFields && !entity.writableRelationships) continue;
+
+      if (entity.linksOnly && entity.writableFields?.length) {
+        throw new Error(
+          `Entity "${entity.type}" declares chat.writable linksOnly with fields; a links-only type has no writable fields.`,
+        );
+      }
 
       const described = new Set(entity.fields.map((field) => field.name));
-      for (const name of entity.writableFields) {
+      for (const name of entity.writableFields ?? []) {
         if (!described.has(name)) {
           throw new Error(
             `Entity "${entity.type}" declares chat.writable field "${name}", which is not a described field on it.`,
@@ -449,7 +480,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
             `Entity "${entity.type}" declares chat.writable relationship "${name}", which is not a catalogued relationship on it.`,
           );
         }
-        if (relationship.isReverse || relationship.polymorphic) {
+        if (relationship.isReverse || relationship.polymorphic || relationship.readOnly) {
           throw new Error(
             `Entity "${entity.type}" declares chat.writable relationship "${name}", which is read-only and cannot be written.`,
           );
@@ -457,6 +488,15 @@ export class GraphCatalogService implements OnApplicationBootstrap {
         if (name === scopeKey) {
           throw new Error(
             `Entity "${entity.type}" declares chat.writable relationship "${name}", which is the scope relationship and cannot be changed.`,
+          );
+        }
+      }
+
+      const listed = new Set(entity.writableRelationships ?? []);
+      for (const name of entity.singleRelationships ?? []) {
+        if (!listed.has(name)) {
+          throw new Error(
+            `Entity "${entity.type}" declares chat.writable single "${name}", which is not in its writable relationships.`,
           );
         }
       }

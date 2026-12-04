@@ -74,12 +74,20 @@ export function describeCatalogEntity(
   // entirely for a read-only type: a host that opts nothing in sees the
   // response it has always seen.
   const writable = entity.writable === true;
+  // The link marks below are given only on relationships the type lists as
+  // writable. A to-one relationship is marked `single` only when the type uses
+  // one of the new options (linksOnly or single), so an app that sets none of
+  // them sees exactly the description it has always seen.
+  const listed = new Set(entity.writableRelationships ?? []);
+  const singles = entity.singleRelationships ?? [];
+  const marksToOne = entity.linksOnly === true || singles.length > 0;
   // A service whose records live outside the app database may support
   // fewer filters than the field types allow; advertise only those.
   // When it declares capabilities, a field is filterable only if it has operators.
   return {
     type: entity.type,
     description: entity.description,
+    ...(entity.linksOnly ? { linksOnly: true as const } : {}),
     fields: entity.fields.map((f) => {
       const operators = filterOperators(f, capabilities);
       const values = capabilities?.find((c) => c.field === f.name)?.values;
@@ -101,13 +109,31 @@ export function describeCatalogEntity(
         ...(writable ? { writable: isFieldWritable(entity, f.name) } : {}),
       };
     }),
-    relationships: entity.relationships.map((r) => ({
-      name: r.name,
-      targetType: r.targetType,
-      cardinality: r.cardinality,
-      description: r.description,
-      ...(writable ? { writable: isRelationshipWritable(entity, r) } : {}),
-    })),
+    relationships: entity.relationships.map((r) => {
+      // A page link the bound writer can add: linkable, never unlinkable,
+      // whether or not the type itself is writable.
+      if (r.createOnly) {
+        return {
+          name: r.name,
+          targetType: r.targetType,
+          cardinality: r.cardinality,
+          description: r.description,
+          writable: true,
+          createOnly: true as const,
+        };
+      }
+      const isListed = listed.has(r.name);
+      const single = isListed && (singles.includes(r.name) || (r.cardinality === "one" && marksToOne));
+      return {
+        name: r.name,
+        targetType: r.targetType,
+        cardinality: r.cardinality,
+        description: r.description,
+        ...(writable ? { writable: isRelationshipWritable(entity, r) } : {}),
+        ...(single ? { single: true as const } : {}),
+        ...(isListed && r.edgeFields?.length ? { edgeFields: r.edgeFields.map((field) => ({ ...field })) } : {}),
+      };
+    }),
     // Detail fields are filled by the type's service on read_entity only: they
     // cannot be filtered, sorted, searched or listed, so they stay out of `fields`.
     ...(entity.detailFields?.length

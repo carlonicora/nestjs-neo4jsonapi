@@ -192,6 +192,23 @@ describe("McpPromotedToolsFactory", () => {
     expect(factory.build(ctx)).toEqual([]);
   });
 
+  it("derived promoted types exclude links-only types", () => {
+    config.get.mockReturnValueOnce({ promotedEntities: [] });
+    catalog.getAccessibleTypes.mockReturnValueOnce(["invoices", "orders"]);
+    catalog.getEntityDetail.mockImplementation((type: string) => {
+      if (type === "orders") return writableOrderEntity;
+      if (type === "invoices") return { ...invoiceEntity, writable: true, linksOnly: true };
+      return null;
+    });
+
+    expect(
+      factory
+        .build(ctx)
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(["create_orders", "get_orders", "search_orders", "update_orders"]);
+  });
+
   it("a non-empty config is an explicit override: a non-writable type listed there is still promoted", () => {
     config.get.mockReturnValueOnce({ promotedEntities: ["orders"] });
 

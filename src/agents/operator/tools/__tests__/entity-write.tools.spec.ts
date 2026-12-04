@@ -275,9 +275,10 @@ describe("EntityWriteTools — chat.writable allow-lists", () => {
     });
     expect(service.create).not.toHaveBeenCalled();
     expect(linked.linked).toBe(true);
-    expect(service.addToRelationshipFromDTO).toHaveBeenCalledWith(
-      expect.objectContaining({ id: MARCUS, relationship: "scenes" }),
-    );
+    expect(service.patchFromDTO).toHaveBeenCalledWith({
+      data: { type: "npcs", id: MARCUS, relationships: { scenes: { data: [{ type: "scenes", id: ZOE }] } } },
+    });
+    expect(service.addToRelationshipFromDTO).not.toHaveBeenCalled();
   });
 
   it("leaves the legacy chat.writable: true unchanged — every field and forward relationship", async () => {
@@ -1042,9 +1043,10 @@ describe("EntityWriteTools — richtext fields", () => {
       relationships: { related: ZOE },
     });
     expect(args.fields.name).toBe("Marcus");
-    for (const name of ["update_entity", "delete_entity", "link_entities", "unlink_entities"]) {
+    for (const name of ["update_entity", "delete_entity", "unlink_entities"]) {
       expect(byName.get(name)!.applyEdits).toBeUndefined();
     }
+    expect(typeof byName.get("link_entities")!.applyEdits).toBe("function");
   });
 
   it("the update proposal presents a richtext field as a BlockNote document", async () => {
@@ -1286,5 +1288,669 @@ describe("EntityWriteTools — richtext fields", () => {
       expect(proposal.attributes.description).toBe(RESOLVED);
       expect(proposal).not.toHaveProperty("editable");
     });
+  });
+});
+
+/**
+ * WYR-149: links-only types, single links, edge fields, and page links (the
+ * polymorphic `related`) written through a host-bound writer.
+ */
+describe("EntityWriteTools — links", () => {
+  const SCENE = "a1a1a1a1-5555-4b0e-9f11-0000000000b1";
+  const SCENE_B = "a1a1a1a1-5555-4b0e-9f11-0000000000b2";
+  const SCENE_C = "a1a1a1a1-5555-4b0e-9f11-0000000000b3";
+  const OLD_LOC = "b2b2b2b2-6666-4b0e-9f11-0000000000c1";
+  const NEW_LOC = "b2b2b2b2-6666-4b0e-9f11-0000000000c2";
+  const VEY = "c3c3c3c3-7777-4b0e-9f11-0000000000d1";
+  const SESSION = "d4d4d4d4-8888-4b0e-9f11-0000000000e1";
+  const ITEM = "e5e5e5e5-9999-4b0e-9f11-0000000000f1";
+  const ITEM_B = "e5e5e5e5-9999-4b0e-9f11-0000000000f2";
+
+  const LINK_NAMES: Record<string, string> = {
+    ...NAMES,
+    [SCENE]: "Ambush at the Old Mill",
+    [SCENE_B]: "The Bridge",
+    [SCENE_C]: "The Cellar",
+    [OLD_LOC]: "Crossroads Inn",
+    [NEW_LOC]: "Old Mill",
+    [VEY]: "Captain Vey",
+    [SESSION]: "Session One",
+    [ITEM]: "Silver Key",
+    [ITEM_B]: "Brass Lamp",
+  };
+
+  const campaignRel = (sourceType: string) =>
+    relationship({ name: "campaign", sourceType, targetType: "campaigns", cardinality: "one", cypherLabel: "PART_OF" });
+  const relatedRel = (sourceType: string, createOnly = true) =>
+    relationship({
+      name: "related",
+      sourceType,
+      targetType: "*",
+      cypherLabel: "RELATES_TO",
+      polymorphic: true,
+      ...(createOnly ? { createOnly: true } : {}),
+    });
+
+  const scene = {
+    ...npc,
+    type: "scenes",
+    owner: undefined,
+    linksOnly: true,
+    writableFields: [],
+    writableRelationships: ["happensAtLocation", "tensionNpcs", "enabledByScenes"],
+    singleRelationships: ["happensAtLocation"],
+    relationships: [
+      campaignRel("scenes"),
+      relationship({ name: "happensAtLocation", sourceType: "scenes", targetType: "locations" }),
+      relationship({
+        name: "tensionNpcs",
+        sourceType: "scenes",
+        targetType: "npcs",
+        edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+      }),
+      relationship({ name: "enabledByScenes", sourceType: "scenes", targetType: "scenes" }),
+      relationship({ name: "knives", sourceType: "scenes", targetType: "knives", readOnly: true }),
+    ],
+  } as any;
+
+  /** Writable, with a page-linkable `related`. */
+  const npcPage = { ...npc, relationships: [campaignRel("npcs"), relatedRel("npcs")] } as any;
+  /** Not writable, but page-linkable: `related` is create-only. */
+  const sessions = { ...npc, type: "sessions", writable: false, relationships: [relatedRel("sessions")] } as any;
+  const items = { ...npc, type: "items", writable: false, relationships: [relatedRel("items")] } as any;
+  /** Page-linkable through the writer, but its descriptor declares no `chat.related`. */
+  const characters = { ...npc, type: "characters", writable: false, relationships: [relatedRel("characters")] } as any;
+
+  const sceneRecord = () => ({
+    id: SCENE,
+    name: LINK_NAMES[SCENE],
+    happensAtLocation: [{ id: OLD_LOC, name: "Crossroads Inn" }],
+    tensionNpcs: [{ id: VEY, name: "Captain Vey" }],
+    tensionNpcsEdgeProps: { [VEY]: { tensionDescription: "Old text" } },
+    enabledByScenes: [{ id: SCENE_B, name: "The Bridge" }],
+  });
+
+  const makeWriter = () => ({
+    types: ["npcs", "items", "sessions"],
+    check: vi.fn(async (_params: { source: unknown; targets: unknown[] }) => null as string | null),
+    link: vi.fn(async (_params: { source: unknown; target: unknown }) => undefined),
+  });
+
+  function buildLinkTools(
+    options: {
+      entities?: any[];
+      writer?: ReturnType<typeof makeWriter> | null;
+      record?: () => Record<string, unknown>;
+    } = {},
+  ) {
+    const entities = options.entities ?? [scene, npcPage, sessions, items];
+    const writer = options.writer === undefined ? makeWriter() : options.writer;
+    const record = options.record ?? sceneRecord;
+    const service = {
+      create: vi.fn(async () => undefined),
+      patch: vi.fn(async () => undefined),
+      createFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
+      patchFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
+      delete: vi.fn(async () => undefined),
+      addToRelationshipFromDTO: vi.fn(async () => undefined),
+      removeFromRelationshipFromDTO: vi.fn(async () => undefined),
+      findRecordById: vi.fn(async ({ id }: { id: string }) =>
+        id === SCENE ? record() : { id, name: LINK_NAMES[id] ?? "Someone" },
+      ),
+    };
+    const catalog = {
+      getAllChatEnabledEntities: () => entities,
+      getEntityDetail: (type: string) => entities.find((entity) => entity.type === type) ?? null,
+    };
+    const scopeGuard = { isInScope: vi.fn(async (_params: { type: string; id: string }) => true) };
+    const tools = new EntityWriteTools(
+      catalog as any,
+      { get: () => service } as any,
+      scopeGuard as any,
+      undefined,
+      undefined,
+      undefined,
+      (writer ?? undefined) as any,
+    );
+    const byName = new Map(tools.buildDefinitions(ctx as any, []).map((d) => [d.tool.name, d]));
+    return { tools, service, byName, writer, scopeGuard };
+  }
+
+  const typeDescription = (definition: any): string => definition.tool.schema.shape.type.description;
+  const patchOf = (service: any) => service.patchFromDTO.mock.calls[0][0].data;
+
+  it("refuses create, update and delete on a links-only type", async () => {
+    const { tools, service, byName } = buildLinkTools();
+    const refusal =
+      'Records of type "scenes" cannot be created, changed or deleted by the assistant; only their links can be changed.';
+
+    expect(((await tools.createEntity({ type: "scenes", fields: {} }, ctx as any, [])) as any).error).toBe(refusal);
+    expect(((await tools.updateEntity({ type: "scenes", id: SCENE, fields: {} }, ctx as any, [])) as any).error).toBe(
+      refusal,
+    );
+    expect(((await tools.deleteEntity({ type: "scenes", id: SCENE }, ctx as any, [])) as any).error).toBe(refusal);
+    await expect(byName.get("delete_entity")!.validate!({ type: "scenes", id: SCENE })).resolves.toBe(refusal);
+    expect(writeCalls(service)).toBe(0);
+  });
+
+  it("type lists per tool", () => {
+    const { byName } = buildLinkTools();
+    for (const name of ["create_entity", "update_entity", "delete_entity"]) {
+      const description = typeDescription(byName.get(name));
+      expect(description).toContain("npcs");
+      expect(description).not.toContain("scenes");
+      expect(description).not.toContain("sessions");
+      expect(byName.get(name)!.tool.description).not.toContain("scenes");
+    }
+    const link = typeDescription(byName.get("link_entities"));
+    expect(link).toContain("scenes");
+    expect(link).toContain("sessions");
+    expect(byName.get("link_entities")!.tool.description).toContain("sessions");
+    const unlink = typeDescription(byName.get("unlink_entities"));
+    expect(unlink).toContain("scenes");
+    expect(unlink).not.toContain("sessions");
+  });
+
+  it("unlink schema has no edgeFields or targetTypes", () => {
+    const { byName } = buildLinkTools();
+    expect(Object.keys((byName.get("link_entities")!.tool.schema as any).shape)).toEqual([
+      "type",
+      "id",
+      "relationship",
+      "targetIds",
+      "targetTypes",
+      "edgeFields",
+    ]);
+    expect(Object.keys((byName.get("unlink_entities")!.tool.schema as any).shape)).toEqual([
+      "type",
+      "id",
+      "relationship",
+      "targetIds",
+    ]);
+  });
+
+  it("links a many relationship through one patchFromDTO with the full list", async () => {
+    const { tools, service } = buildLinkTools();
+    const result: any = await tools.linkEntities(
+      { type: "scenes", id: SCENE, relationship: "enabledByScenes", targetIds: [SCENE_C] },
+      ctx as any,
+      [],
+    );
+
+    expect(result.linked).toBe(true);
+    expect(service.patchFromDTO).toHaveBeenCalledTimes(1);
+    expect(patchOf(service)).toEqual({
+      type: "scenes",
+      id: SCENE,
+      relationships: {
+        enabledByScenes: {
+          data: [
+            { type: "scenes", id: SCENE_B },
+            { type: "scenes", id: SCENE_C },
+          ],
+        },
+      },
+    });
+    expect(service.addToRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("keeps existing tension texts when a new tension is linked", async () => {
+    const { tools, service } = buildLinkTools();
+    const result: any = await tools.linkEntities(
+      {
+        type: "scenes",
+        id: SCENE,
+        relationship: "tensionNpcs",
+        targetIds: [ZOE],
+        edgeFields: [{ tensionDescription: "Wants the ledger" }],
+      },
+      ctx as any,
+      [],
+    );
+
+    expect(result.linked).toBe(true);
+    expect(patchOf(service).relationships.tensionNpcs.data).toEqual([
+      { id: VEY, type: "npcs", meta: { tensionDescription: "Old text" } },
+      { id: ZOE, type: "npcs", meta: { tensionDescription: "Wants the ledger" } },
+    ]);
+  });
+
+  describe("edge-field refusals", () => {
+    const link = (overrides: Record<string, unknown>) => ({
+      type: "scenes",
+      id: SCENE,
+      relationship: "tensionNpcs",
+      targetIds: [ZOE],
+      ...overrides,
+    });
+
+    it("refuses a required edge field that is blank", async () => {
+      const { byName, service } = buildLinkTools();
+      const expected = 'Relationship "tensionNpcs" needs "tensionDescription" for every record linked.';
+      await expect(
+        byName.get("link_entities")!.validate!(link({ edgeFields: [{ tensionDescription: "   " }] })),
+      ).resolves.toBe(expected);
+      await expect(byName.get("link_entities")!.validate!(link({}))).resolves.toBe(expected);
+      expect(writeCalls(service)).toBe(0);
+    });
+
+    it("refuses an unknown edge-field key", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(link({ edgeFields: [{ tensionDescription: "x", mood: "grim" }] })),
+      ).resolves.toBe('Relationship "tensionNpcs" has no edge field "mood". Edge fields: [tensionDescription].');
+    });
+
+    it("refuses a wrong value type", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(link({ edgeFields: [{ tensionDescription: 42 }] })),
+      ).resolves.toBe('Edge field "tensionDescription" on relationship "tensionNpcs" must be a string.');
+    });
+
+    it("refuses an edgeFields length mismatch", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(
+          link({ targetIds: [ZOE, BOB], edgeFields: [{ tensionDescription: "x" }] }),
+        ),
+      ).resolves.toBe("edgeFields must have one entry per id in targetIds.");
+    });
+
+    it("refuses edgeFields on a relationship without edge fields", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(
+          link({ relationship: "enabledByScenes", targetIds: [SCENE_C], edgeFields: [{ x: "y" }] }),
+        ),
+      ).resolves.toBe('Relationship "enabledByScenes" has no edge fields.');
+    });
+  });
+
+  it("single link replaces and presents the record it replaces", async () => {
+    const { tools, service, byName } = buildLinkTools();
+    const args = { type: "scenes", id: SCENE, relationship: "happensAtLocation", targetIds: [NEW_LOC] };
+
+    await expect(byName.get("link_entities")!.validate!(args)).resolves.toBeNull();
+    const proposal: any = await byName.get("link_entities")!.present!(args);
+    expect(proposal.replaces).toEqual([{ id: OLD_LOC, type: "locations", label: "Crossroads Inn" }]);
+    expect(proposal.targets).toEqual([{ id: NEW_LOC, type: "locations", label: "Old Mill" }]);
+
+    const result: any = await tools.linkEntities(args, ctx as any, []);
+    expect(result.linked).toBe(true);
+    // The model is told which record is gone, so it does not report both as linked.
+    expect(result.replacedIds).toEqual([OLD_LOC]);
+    expect(patchOf(service).relationships.happensAtLocation.data).toEqual([{ type: "locations", id: NEW_LOC }]);
+  });
+
+  it("link and unlink tell the model that text mentions are not links", () => {
+    const { byName } = buildLinkTools();
+    for (const name of ["link_entities", "unlink_entities"]) {
+      const description = byName.get(name)!.tool.description;
+      expect(description).toContain("a record named in its description or other text is not a link");
+      expect(description).toContain("include set to that relationship");
+    }
+  });
+
+  it("a many link presents no replaces", async () => {
+    const { byName } = buildLinkTools();
+    const proposal: any = await byName.get("link_entities")!.present!({
+      type: "scenes",
+      id: SCENE,
+      relationship: "enabledByScenes",
+      targetIds: [SCENE_C],
+    });
+    expect(proposal).not.toHaveProperty("replaces");
+    expect(proposal).not.toHaveProperty("editable");
+  });
+
+  it("single link to the current record is refused", async () => {
+    const { byName } = buildLinkTools();
+    await expect(
+      byName.get("link_entities")!.validate!({
+        type: "scenes",
+        id: SCENE,
+        relationship: "happensAtLocation",
+        targetIds: [OLD_LOC],
+      }),
+    ).resolves.toBe("Already linked: Crossroads Inn");
+  });
+
+  it("single link with two ids is refused", async () => {
+    const { byName } = buildLinkTools();
+    await expect(
+      byName.get("link_entities")!.validate!({
+        type: "scenes",
+        id: SCENE,
+        relationship: "happensAtLocation",
+        targetIds: [NEW_LOC, OLD_LOC],
+      }),
+    ).resolves.toBe('Relationship "happensAtLocation" on scenes holds a single record; link exactly one.');
+  });
+
+  it("unlink of a single link is refused", async () => {
+    const { tools, service } = buildLinkTools();
+    const result: any = await tools.unlinkEntities(
+      { type: "scenes", id: SCENE, relationship: "happensAtLocation", targetIds: [OLD_LOC] },
+      ctx as any,
+      [],
+    );
+    expect(result.error).toBe(
+      'Relationship "happensAtLocation" on scenes holds a single record and cannot be cleared. Link a different record instead.',
+    );
+    expect(writeCalls(service)).toBe(0);
+  });
+
+  it("create_entity refuses two ids on a single link", async () => {
+    const npcSingle = {
+      ...npc,
+      relationships: [
+        campaignRel("npcs"),
+        relationship({ name: "home", targetType: "locations", cypherLabel: "LIVES_AT" }),
+      ],
+      singleRelationships: ["home"],
+    } as any;
+    const { byName } = buildLinkTools({ entities: [npcSingle], writer: null });
+    await expect(
+      byName.get("create_entity")!.validate!({
+        type: "npcs",
+        fields: { name: "Marcus" },
+        relationships: { home: [OLD_LOC, NEW_LOC] },
+      }),
+    ).resolves.toBe('Relationship "home" on npcs holds a single record; link exactly one.');
+    await expect(
+      byName.get("create_entity")!.validate!({
+        type: "npcs",
+        fields: { name: "Marcus" },
+        relationships: { home: OLD_LOC },
+      }),
+    ).resolves.toBeNull();
+  });
+
+  describe("typed refusals", () => {
+    it("typed link to an already-linked record", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!({
+          type: "scenes",
+          id: SCENE,
+          relationship: "tensionNpcs",
+          targetIds: [VEY],
+          edgeFields: [{ tensionDescription: "Again" }],
+        }),
+      ).resolves.toBe("Already linked: Captain Vey");
+    });
+
+    it("unlink of a record not linked", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("unlink_entities")!.validate!({
+          type: "scenes",
+          id: SCENE,
+          relationship: "tensionNpcs",
+          targetIds: [ZOE],
+        }),
+      ).resolves.toBe("Not linked: Zoe");
+    });
+
+    it("duplicate id in targetIds is refused", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!({
+          type: "scenes",
+          id: SCENE,
+          relationship: "enabledByScenes",
+          targetIds: [SCENE_C, SCENE_C],
+        }),
+      ).resolves.toBe("targetIds lists the same record more than once.");
+    });
+
+    it("self link on a same-type relationship is refused", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!({
+          type: "scenes",
+          id: SCENE,
+          relationship: "enabledByScenes",
+          targetIds: [SCENE],
+        }),
+      ).resolves.toBe("A record cannot be linked to itself.");
+    });
+
+    it("readOnly relationship is refused", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!({
+          type: "scenes",
+          id: SCENE,
+          relationship: "knives",
+          targetIds: [ZOE],
+        }),
+      ).resolves.toContain("read-only");
+    });
+  });
+
+  it("unlink goes through patchFromDTO with the record removed", async () => {
+    const { tools, service } = buildLinkTools({
+      record: () => ({
+        ...sceneRecord(),
+        enabledByScenes: [
+          { id: SCENE_B, name: "The Bridge" },
+          { id: SCENE_C, name: "The Cellar" },
+        ],
+      }),
+    });
+    const result: any = await tools.unlinkEntities(
+      { type: "scenes", id: SCENE, relationship: "enabledByScenes", targetIds: [SCENE_B] },
+      ctx as any,
+      [],
+    );
+    expect(result.unlinked).toBe(true);
+    expect(patchOf(service).relationships.enabledByScenes.data).toEqual([{ type: "scenes", id: SCENE_C }]);
+    expect(service.removeFromRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("unlinking the only linked record sends an empty list", async () => {
+    const { tools, service } = buildLinkTools();
+    const result: any = await tools.unlinkEntities(
+      { type: "scenes", id: SCENE, relationship: "tensionNpcs", targetIds: [VEY] },
+      ctx as any,
+      [],
+    );
+    expect(result.unlinked).toBe(true);
+    expect(patchOf(service).relationships.tensionNpcs.data).toEqual([]);
+  });
+
+  it("link_entities is offered when only create-only related types exist", () => {
+    const { byName } = buildLinkTools({ entities: [sessions, items] });
+    expect([...byName.keys()]).toEqual(["link_entities"]);
+  });
+
+  describe("page links (related)", () => {
+    const pageArgs = (overrides: Record<string, unknown> = {}) => ({
+      type: "sessions",
+      id: SESSION,
+      relationship: "related",
+      targetIds: [ITEM],
+      targetTypes: ["items"],
+      ...overrides,
+    });
+
+    it("related link on a non-writable type when the writer is bound", async () => {
+      const { tools, byName, writer, service } = buildLinkTools();
+
+      await expect(byName.get("link_entities")!.validate!(pageArgs())).resolves.toBeNull();
+      expect(writer!.check).toHaveBeenCalledWith({
+        source: { type: "sessions", id: SESSION },
+        targets: [{ type: "items", id: ITEM }],
+      });
+
+      const result: any = await tools.linkEntities(
+        pageArgs({ targetIds: [ITEM, VEY], targetTypes: ["items", "npcs"] }) as any,
+        ctx as any,
+        [],
+      );
+      expect(result.linked).toBe(true);
+      expect(writer!.link.mock.calls.map((call) => call[0])).toEqual([
+        { source: { type: "sessions", id: SESSION }, target: { type: "items", id: ITEM } },
+        { source: { type: "sessions", id: SESSION }, target: { type: "npcs", id: VEY } },
+      ]);
+      expect(writeCalls(service)).toBe(0);
+    });
+
+    it("related refuses a target type outside writer.types", async () => {
+      const { byName, writer } = buildLinkTools({ entities: [scene, npcPage, sessions, items, characters] });
+      await expect(byName.get("link_entities")!.validate!(pageArgs({ targetTypes: ["characters"] }))).resolves.toBe(
+        'Records of type "characters" cannot be linked through "related".',
+      );
+      expect(writer!.check).not.toHaveBeenCalled();
+    });
+
+    it("related refuses a target type without chat.related", async () => {
+      const itemsPlain = { ...items, relationships: [] };
+      const { byName } = buildLinkTools({ entities: [scene, npcPage, sessions, itemsPlain] });
+      await expect(byName.get("link_entities")!.validate!(pageArgs())).resolves.toBe(
+        'Records of type "items" cannot be linked through "related".',
+      );
+    });
+
+    it("related scope-checks each target with its own targetTypes[i]", async () => {
+      const { byName, scopeGuard } = buildLinkTools();
+      await byName.get("link_entities")!.validate!(
+        pageArgs({ targetIds: [ITEM, VEY], targetTypes: ["items", "npcs"] }),
+      );
+      const checked = scopeGuard.isInScope.mock.calls.map((call) => [call[0].type, call[0].id]);
+      expect(checked).toEqual(
+        expect.arrayContaining([
+          ["sessions", SESSION],
+          ["items", ITEM],
+          ["npcs", VEY],
+        ]),
+      );
+      expect(checked.some(([type]) => type === "*")).toBe(false);
+    });
+
+    it("related requires targetTypes of the same length", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(pageArgs({ targetIds: [ITEM, ITEM_B], targetTypes: ["items"] })),
+      ).resolves.toBe("targetTypes must have one entry per id in targetIds.");
+      await expect(byName.get("link_entities")!.validate!(pageArgs({ targetTypes: undefined }))).resolves.toBe(
+        'targetTypes is required for relationship "related".',
+      );
+    });
+
+    it("related refuses the source as target", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("link_entities")!.validate!(pageArgs({ targetIds: [SESSION], targetTypes: ["sessions"] })),
+      ).resolves.toBe("A record cannot be linked to itself.");
+    });
+
+    it("writer.check message is returned as the refusal", async () => {
+      const writer = makeWriter();
+      writer.check.mockResolvedValueOnce("Already linked: Silver Key");
+      const { byName } = buildLinkTools({ writer });
+      await expect(byName.get("link_entities")!.validate!(pageArgs())).resolves.toBe("Already linked: Silver Key");
+    });
+
+    it("related stops at the first failing link", async () => {
+      const writer = makeWriter();
+      writer.link.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Campaign mismatch."));
+      const { tools } = buildLinkTools({ writer });
+      const result: any = await tools.linkEntities(
+        pageArgs({ targetIds: [ITEM, ITEM_B, VEY], targetTypes: ["items", "items", "npcs"] }) as any,
+        ctx as any,
+        [],
+      );
+      expect(writer.link).toHaveBeenCalledTimes(2);
+      expect(result.error).toBe("Linked: Silver Key. Not linked: Brass Lamp, Captain Vey. Campaign mismatch.");
+    });
+
+    it("related unlink is refused", async () => {
+      const { byName } = buildLinkTools();
+      await expect(
+        byName.get("unlink_entities")!.validate!({
+          type: "npcs",
+          id: MARCUS,
+          relationship: "related",
+          targetIds: [ITEM],
+        }),
+      ).resolves.toBe("Page links can only be created by the assistant.");
+    });
+
+    it("related presents each target with its own type", async () => {
+      const { byName } = buildLinkTools();
+      const proposal: any = await byName.get("link_entities")!.present!(
+        pageArgs({ targetIds: [ITEM, VEY], targetTypes: ["items", "npcs"] }),
+      );
+      expect(proposal.target).toEqual({ id: SESSION, type: "sessions", label: "Session One" });
+      expect(proposal.targets).toEqual([
+        { id: ITEM, type: "items", label: "Silver Key" },
+        { id: VEY, type: "npcs", label: "Captain Vey" },
+      ]);
+    });
+  });
+
+  it("link_entities applyEdits writes edge edits back", async () => {
+    const { byName } = buildLinkTools();
+    const link = byName.get("link_entities")!;
+    const args = {
+      type: "scenes",
+      id: SCENE,
+      relationship: "tensionNpcs",
+      targetIds: [BOB, ZOE],
+      edgeFields: [{ tensionDescription: "Bob's" }, { tensionDescription: "Zoe's" }],
+    };
+
+    const edited = link.applyEdits!(args, { [`edge:${ZOE}:tensionDescription`]: "Edited", "not-an-edge": "x" });
+    expect(edited.edgeFields).toEqual([{ tensionDescription: "Bob's" }, { tensionDescription: "Edited" }]);
+    expect(args.edgeFields[1].tensionDescription).toBe("Zoe's");
+
+    const proposal: any = await link.present!(args);
+    expect(proposal.attributes[`edge:${ZOE}:tensionDescription`]).toBe("Zoe's");
+    expect(proposal.editable[`edge:${ZOE}:tensionDescription`]).toBe("text");
+    expect(proposal.editable[`edge:${BOB}:tensionDescription`]).toBe("text");
+  });
+
+  it("link_entities shows a non-string edge field read-only and keeps string ones editable", async () => {
+    const weighted = {
+      ...scene,
+      relationships: scene.relationships.map((candidate: any) =>
+        candidate.name === "tensionNpcs"
+          ? {
+              ...candidate,
+              edgeFields: [...candidate.edgeFields, { name: "weight", type: "number", required: false }],
+            }
+          : candidate,
+      ),
+    };
+    const { byName } = buildLinkTools({ entities: [weighted, npcPage, sessions, items] });
+    const proposal: any = await byName.get("link_entities")!.present!({
+      type: "scenes",
+      id: SCENE,
+      relationship: "tensionNpcs",
+      targetIds: [ZOE],
+      edgeFields: [{ tensionDescription: "Zoe's", weight: 3 }],
+    });
+    expect(proposal.attributes[`edge:${ZOE}:weight`]).toBe(3);
+    expect(proposal.editable[`edge:${ZOE}:weight`]).toBeUndefined();
+    expect(proposal.editable[`edge:${ZOE}:tensionDescription`]).toBe("text");
+  });
+
+  it("with no writer bound and no edge fields, related stays read-only and the link schema is unchanged", async () => {
+    const npcPolymorphic = { ...npc, relationships: [campaignRel("npcs"), relatedRel("npcs", false)] } as any;
+    const { byName } = buildLinkTools({ entities: [npcPolymorphic], writer: null });
+    await expect(
+      byName.get("link_entities")!.validate!({ type: "npcs", id: MARCUS, relationship: "related", targetIds: [ZOE] }),
+    ).resolves.toBe('Relationship "related" on npcs is read-only and cannot be written.');
+
+    const legacy = buildTools(npcLimited);
+    expect(Object.keys((legacy.byName.get("link_entities")!.tool.schema as any).shape)).toEqual([
+      "type",
+      "id",
+      "relationship",
+      "targetIds",
+    ]);
   });
 });

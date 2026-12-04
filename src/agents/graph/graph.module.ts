@@ -3,6 +3,7 @@ import { Global, Module } from "@nestjs/common";
 import { SCOPE_PREDICATE_SOURCE } from "../../common/repositories/scope-predicate.source";
 import { BlockNoteModule } from "../../core/blocknote/blocknote.module";
 import { LLMModule } from "../../core/llm/llm.module";
+import { OPERATOR_RELATED_LINK_WRITER, OperatorRelatedLinkWriter } from "./interfaces/related-link-writer.interface";
 import { UserModulesRepository } from "./repositories/user-modules.repository";
 import { GraphIndexManager } from "./services/graph.index.manager";
 import { GraphSearchService } from "./services/graph.search.service";
@@ -34,8 +35,9 @@ import { TraverseTool } from "./tools/traverse.tool";
     GraphDescriptorRegistry,
     {
       provide: GraphCatalogService,
-      useFactory: (src: GraphDescriptorRegistry) => new GraphCatalogService(src),
-      inject: [GraphDescriptorRegistry],
+      useFactory: (src: GraphDescriptorRegistry, writer?: OperatorRelatedLinkWriter) =>
+        new GraphCatalogService(src, writer),
+      inject: [GraphDescriptorRegistry, { token: OPERATOR_RELATED_LINK_WRITER, optional: true }],
     },
     ToolFactory,
     ResolveEntityTool,

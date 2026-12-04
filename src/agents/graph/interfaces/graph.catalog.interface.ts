@@ -50,6 +50,18 @@ export interface CatalogRelationship {
    * from `chat.related`; never declared on a descriptor relationship.
    */
   polymorphic?: true;
+  /**
+   * Values stored on the edge itself, from the descriptor relationship's `fields`
+   * (`required` defaults to false). Absent when the relationship declares none.
+   */
+  edgeFields?: { name: string; type: string; required: boolean }[];
+  /** Mirrors the descriptor's `readOnly`: the generic writers never write it. */
+  readOnly?: true;
+  /**
+   * On the polymorphic `related` only: an `OperatorRelatedLinkWriter` is bound and
+   * lists this type, so the assistant may add a page link (never remove one).
+   */
+  createOnly?: true;
 }
 
 export interface CatalogScopeHop {
@@ -141,6 +153,17 @@ export interface CatalogEntity {
    * non-polymorphic relationship except the scope one.
    */
   writableRelationships?: string[];
+  /**
+   * From `chat.writable.linksOnly`: records of this type cannot be created, changed
+   * or deleted by the assistant; only the listed relationships can be linked or
+   * unlinked. Absent when not set.
+   */
+  linksOnly?: boolean;
+  /**
+   * From `chat.writable.single`: relationship keys that hold one record although
+   * stored as `many`. Absent when none are declared.
+   */
+  singleRelationships?: string[];
   /** Mirrors chat.list — stage-1 field names for list-returning tools. */
   list?: string[];
   /**

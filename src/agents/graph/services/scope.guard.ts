@@ -63,6 +63,32 @@ export class ScopeGuard {
     };
   }
 
+  /**
+   * The id of the scope root a record sits under (e.g. its campaign), for a
+   * caller with no scope of its own that must keep a write inside the record's
+   * root. `null` when the type has no scope chain, is scoped by its service,
+   * or the record is not found.
+   */
+  async findRootId(params: { type: string; id: string; userModuleIds: string[] }): Promise<string | null> {
+    const entity = this.catalog.getEntityDetail(params.type, params.userModuleIds);
+    const scope = entity?.scope;
+    if (!entity || !scope || scope.viaService) return null;
+    if (scope.path.length === 0) return params.id;
+
+    const pattern = buildScopePattern({ scope, alias: "node", rootAlias: "scopeRoot" });
+    const result = await this.neo4j.read(
+      `
+      MATCH (node:${entity.labelName} { id: $id })
+      MATCH ${pattern}
+      RETURN scopeRoot.id AS id
+      LIMIT 1
+      `,
+      { id: params.id },
+    );
+    const row = ((result as any).records ?? [])[0];
+    return row ? (row.get("id") as string) : null;
+  }
+
   async isInScope(params: { type: string; id: string; ctx: UserContext }): Promise<boolean> {
     const kept = await this.filter({ type: params.type, records: [{ id: params.id }], ctx: params.ctx });
     return kept.length === 1;

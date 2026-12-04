@@ -394,4 +394,109 @@ describe("renderCompactDescriptions", () => {
     expect(output).not.toContain("`");
     expect(output).not.toContain("${");
   });
+
+  describe("link marks", () => {
+    /** A links-only type: no writable field, one single link, one link with an edge field, a create-only related. */
+    const scenes: EntityDescription = {
+      type: "scenes",
+      description: "A scene.",
+      linksOnly: true,
+      fields: [
+        {
+          name: "name",
+          type: "string",
+          description: "Name.",
+          filterable: true,
+          sortable: true,
+          operators: STRING_OPS,
+          writable: false,
+        },
+      ],
+      relationships: [
+        {
+          name: "location",
+          targetType: "locations",
+          cardinality: "many",
+          description: "Where.",
+          writable: true,
+          single: true,
+        },
+        {
+          name: "tensionNpcs",
+          targetType: "npcs",
+          cardinality: "many",
+          description: "Npcs adding tension.",
+          writable: true,
+          edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+        },
+        {
+          name: "related",
+          targetType: "*",
+          cardinality: "many",
+          description: RELATED,
+          writable: true,
+          createOnly: true,
+        },
+      ],
+    };
+
+    /** Not writable: its only writable mark is the create-only related. */
+    const factions: EntityDescription = {
+      type: "factions",
+      description: "A faction.",
+      fields: [
+        { name: "name", type: "string", description: "Name.", filterable: true, sortable: true, operators: STRING_OPS },
+      ],
+      relationships: [
+        {
+          name: "related",
+          targetType: "*",
+          cardinality: "many",
+          description: RELATED,
+          writable: true,
+          createOnly: true,
+        },
+      ],
+    };
+
+    it("marks links-only, single, create-only and edge fields", () => {
+      const output = renderCompactDescriptions([scenes, factions], { standalone: true });
+      const block = blockOf(output, "scenes");
+      expect(block.split("\n")[0]).toContain("links-only");
+      expect(lineOf(block, "location")).toContain("single");
+      expect(lineOf(block, "related")).toContain("create-only");
+      expect(lineOf(block, "tensionNpcs")).toContain("edge: tensionDescription (required)");
+      const preamble = preambleOf(output);
+      expect(preamble).toContain("links-only");
+      expect(preamble).toContain("single:");
+      expect(preamble).toContain("create-only:");
+      expect(preamble).toContain("edge:");
+    });
+
+    it("does not mark a type writable when its only writable mark is a create-only related", () => {
+      const output = renderCompactDescriptions([factions], { standalone: true });
+      expect(blockOf(output, "factions").split("\n")[0]).toBe("## factions");
+      expect(lineOf(blockOf(output, "factions"), "related")).toContain("create-only");
+    });
+
+    it("renders no new guide lines when no new mark is used", () => {
+      const output = renderCompactDescriptions(fixture, { standalone: false });
+      const guide = preambleOf(output).split("\nOperator lists:")[0].split("\n").slice(1);
+      expect(guide).toEqual([
+        "- Fields: name (type) [marks]: description. Relationships: name -> target type (one or many) [marks]: description.",
+        "- see Dn: the shared description Dn below.",
+        "- filter On: filterable with the operators of list On below. No filter mark: not filterable.",
+        "- Filterable fields are sortable unless marked no sort; other fields are not sortable unless marked sort.",
+        "- values [...]: the only values accepted.",
+        "- money(N): an integer in minor units with N decimals (divide by 10^N to display); plain money: 2 decimals.",
+        "- richtext: rich text. markdown: read and written as markdown.",
+        "- list stage (on a type): search_entities and traverse return only the fields marked list; read_entity returns all.",
+        "- writable (on a type): the write tools may set only the fields and relationships marked writable.",
+        "- -> *: records of any type; each result carries its own type.",
+        "- Detail fields: returned only by the tool in their heading; never filtered, sorted, searched or listed.",
+        "- Bridge, materialiseTo: a junction type; its reads inline the targets of the named relationships.",
+      ]);
+      for (const mark of ["links-only", "single", "create-only", "edge:"]) expect(output).not.toContain(mark);
+    });
+  });
 });

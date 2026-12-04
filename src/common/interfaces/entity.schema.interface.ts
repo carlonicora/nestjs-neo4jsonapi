@@ -133,10 +133,17 @@ export interface ChatScopeHop {
  * `describe_entity`, enforced by the write tools before any approval is asked.
  */
 export interface ChatWritableConfig {
-  /** Field names the assistant may write on create and update. Every other field is refused. */
-  fields: string[];
+  /**
+   * Field names the assistant may write on create and update. Every other field is refused.
+   * Omitted only with linksOnly.
+   */
+  fields?: string[];
   /** Relationship keys the assistant may set on create and through link/unlink. Omitted: none. */
   relationships?: string[];
+  /** Only the listed relationships may be linked/unlinked; create, update and delete are refused. */
+  linksOnly?: boolean;
+  /** Relationship keys that hold one record although stored as `many`. Each must be in `relationships`. */
+  single?: string[];
 }
 
 /**

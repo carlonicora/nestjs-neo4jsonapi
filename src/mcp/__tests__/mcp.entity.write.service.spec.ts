@@ -44,7 +44,7 @@ describe("McpEntityWriteService", () => {
     removeFromRelationshipFromDTO: vi.fn(),
   };
   const registry = { get: vi.fn() };
-  const catalog = { getEntityDetail: vi.fn() };
+  const catalog = { getEntityDetail: vi.fn(), getAccessibleTypes: vi.fn(() => ["orders"]) };
   const rbac = { can: vi.fn() };
 
   beforeEach(() => {
@@ -298,7 +298,7 @@ describe("McpEntityWriteService — richtext attributes", () => {
     findRecordById: vi.fn(),
   };
   const registry = { get: vi.fn() };
-  const catalog = { getEntityDetail: vi.fn() };
+  const catalog = { getEntityDetail: vi.fn(), getAccessibleTypes: vi.fn(() => ["notes"]) };
   const rbac = { can: vi.fn() };
   let svc: McpEntityWriteService;
 
@@ -393,5 +393,304 @@ describe("McpEntityWriteService.hasWritableTypes", () => {
 
   it("ignores a writable type in a module the user cannot read", () => {
     expect(serviceWith([readOnlyEntity, otherModuleWritable]).hasWritableTypes(ctx)).toBe(false);
+  });
+});
+
+/**
+ * WYR-149: on a links-only type, and for a relationship listed as single on any
+ * type, add/remove_relationship follow the assistant's link rules and write
+ * through one patchFromDTO.
+ */
+describe("McpEntityWriteService — link rules", () => {
+  const rel = (overrides: Record<string, unknown>) => ({
+    sourceType: "orders",
+    cardinality: "many",
+    description: "",
+    cypherDirection: "out",
+    cypherLabel: "REL",
+    isReverse: false,
+    dtoKey: overrides.name,
+    ...overrides,
+  });
+  const relationships = [
+    rel({ name: "account", targetType: "accounts", cypherLabel: "BELONGS_TO" }),
+    rel({ name: "linkedOrders", targetType: "orders" }),
+    rel({ name: "lines", targetType: "products", edgeFields: [{ name: "note", type: "string", required: true }] }),
+    rel({ name: "invoices", targetType: "invoices" }),
+  ];
+  /** Links-only: no create/update; only the listed relationships may be linked. */
+  const linksOnlyOrder = {
+    ...orderEntity,
+    relationships,
+    linksOnly: true,
+    writableFields: [],
+    writableRelationships: ["account", "linkedOrders", "lines"],
+    singleRelationships: ["account"],
+  };
+  /** Not links-only, with one relationship listed as single (an event's location). */
+  const singleOrder = { ...orderEntity, relationships, singleRelationships: ["account"] };
+
+  const LINKS_ONLY =
+    'Records of type "orders" cannot be created, changed or deleted by the assistant; only their links can be changed.';
+
+  const entityService = {
+    createFromDTO: vi.fn(),
+    patchFromDTO: vi.fn(),
+    findRecordById: vi.fn(),
+    addToRelationshipFromDTO: vi.fn(),
+    removeFromRelationshipFromDTO: vi.fn(),
+  };
+  const registry = { get: vi.fn() };
+  const catalog = { getEntityDetail: vi.fn(), getAccessibleTypes: vi.fn(() => ["orders"]) };
+  const rbac = { can: vi.fn() };
+  let svc: McpEntityWriteService;
+
+  const payload = (res: { content: Array<{ text: string }> }) => JSON.parse(res.content[0].text);
+  const add = (overrides: Record<string, unknown>) =>
+    svc.addRelationship(
+      {
+        type: "orders",
+        id: "o1",
+        relationship: "linkedOrders",
+        relatedType: "orders",
+        relatedIds: ["o2"],
+        ...overrides,
+      },
+      ctx,
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    entityService.patchFromDTO.mockResolvedValue({ data: { id: "o1", type: "orders" } });
+    entityService.createFromDTO.mockResolvedValue({ data: { id: "new", type: "orders" } });
+    entityService.addToRelationshipFromDTO.mockResolvedValue({ data: { id: "o1", type: "orders" } });
+    entityService.findRecordById.mockResolvedValue({
+      id: "o1",
+      name: "Order 1",
+      account: [{ id: "a1", name: "Acme" }],
+      linkedOrders: [{ id: "o3", name: "Order 3" }],
+      lines: [{ id: "p1", name: "Widget" }],
+      linesEdgeProps: { p1: { note: "Two please" } },
+    });
+    registry.get.mockReturnValue(entityService);
+    catalog.getEntityDetail.mockReturnValue(linksOnlyOrder);
+    rbac.can.mockResolvedValue(true);
+    svc = new McpEntityWriteService(registry as any, catalog as any, rbac as any);
+  });
+
+  it("mcp create and update refuse a links-only type", async () => {
+    const created = await svc.createEntity({ type: "orders", attributes: {} }, ctx);
+    const updated = await svc.updateEntity({ type: "orders", id: "o1", attributes: {} }, ctx);
+    for (const res of [created, updated]) {
+      expect(res.isError).toBe(true);
+      expect(payload(res)).toMatchObject({ code: "links_only", message: LINKS_ONLY });
+    }
+    expect(entityService.createFromDTO).not.toHaveBeenCalled();
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship on a links-only type goes through patchFromDTO", async () => {
+    const res = await add({});
+    expect(res.isError).toBeUndefined();
+    expect(entityService.patchFromDTO).toHaveBeenCalledTimes(1);
+    expect(entityService.patchFromDTO).toHaveBeenCalledWith({
+      data: {
+        type: "orders",
+        id: "o1",
+        relationships: {
+          linkedOrders: {
+            data: [
+              { type: "orders", id: "o3" },
+              { type: "orders", id: "o2" },
+            ],
+          },
+        },
+      },
+    });
+    expect(entityService.addToRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship refuses a target record that cannot be read, before writing", async () => {
+    const record = await entityService.findRecordById({ id: "o1" });
+    entityService.findRecordById.mockImplementation(async ({ id }: { id: string }) => (id === "o1" ? record : null));
+    const res = await add({ relatedIds: ["gone"] });
+    expect(payload(res)).toMatchObject({ code: "not_found", message: "No orders record with id gone." });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship refuses a target under another scope root than the record", async () => {
+    const scoped = { ...linksOnlyOrder, scope: { rootType: "campaigns", rootLabel: "Campaign", path: [] } };
+    catalog.getEntityDetail.mockReturnValue(scoped);
+    const scopeGuard = {
+      findRootId: vi.fn(async () => "camp-1"),
+      isInScope: vi.fn(async ({ id }: { id: string }) => id !== "o9"),
+    };
+    svc = new McpEntityWriteService(registry as any, catalog as any, rbac as any, undefined, scopeGuard as any);
+
+    const res = await add({ relatedIds: ["o9"] });
+    expect(payload(res)).toMatchObject({
+      code: "not_found",
+      message: "No orders record with id o9 in the same campaigns record as orders o1.",
+    });
+    expect(scopeGuard.findRootId).toHaveBeenCalledWith({ type: "orders", id: "o1", userModuleIds: ctx.userModuleIds });
+    expect(scopeGuard.isInScope).toHaveBeenCalledWith({
+      type: "orders",
+      id: "o9",
+      ctx: { ...ctx, scopeId: "camp-1", scopeType: "campaigns" },
+    });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+
+    const ok = await add({ relatedIds: ["o2"] });
+    expect(ok.isError).toBeUndefined();
+    expect(entityService.patchFromDTO).toHaveBeenCalledTimes(1);
+  });
+
+  it("mcp add_relationship refuses a relationship not listed on a links-only type", async () => {
+    const res = await add({ relationship: "invoices", relatedType: "invoices" });
+    expect(payload(res)).toMatchObject({
+      code: "not_writable",
+      message:
+        'Relationship "invoices" on orders is not writable. Writable relationships: [account, linkedOrders, lines].',
+    });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship refuses a related type that is not the relationship's", async () => {
+    const res = await add({ relatedType: "accounts" });
+    expect(payload(res)).toMatchObject({
+      code: "not_writable",
+      message: 'Relationship "linkedOrders" on orders links orders records.',
+    });
+  });
+
+  it("mcp add_relationship replaces on a single link", async () => {
+    const res = await add({ relationship: "account", relatedType: "accounts", relatedIds: ["a2"] });
+    expect(res.isError).toBeUndefined();
+    expect(entityService.patchFromDTO).toHaveBeenCalledTimes(1);
+    expect(entityService.patchFromDTO.mock.calls[0][0].data.relationships).toEqual({
+      account: { data: [{ type: "accounts", id: "a2" }] },
+    });
+
+    const two = await add({ relationship: "account", relatedType: "accounts", relatedIds: ["a2", "a3"] });
+    expect(payload(two)).toMatchObject({
+      code: "single_link",
+      message: 'Relationship "account" on orders holds a single record; link exactly one.',
+    });
+    expect(entityService.patchFromDTO).toHaveBeenCalledTimes(1);
+  });
+
+  it("mcp remove_relationship refuses a single link", async () => {
+    const res = await svc.removeRelationship(
+      { type: "orders", id: "o1", relationship: "account", relatedType: "accounts", relatedIds: ["a1"] },
+      ctx,
+    );
+    expect(payload(res)).toMatchObject({
+      code: "single_link",
+      message:
+        'Relationship "account" on orders holds a single record and cannot be cleared. Link a different record instead.',
+    });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+    expect(entityService.removeFromRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp remove_relationship on a links-only type goes through patchFromDTO", async () => {
+    const res = await svc.removeRelationship(
+      { type: "orders", id: "o1", relationship: "linkedOrders", relatedType: "orders", relatedIds: ["o3"] },
+      ctx,
+    );
+    expect(res.isError).toBeUndefined();
+    expect(entityService.patchFromDTO.mock.calls[0][0].data.relationships).toEqual({ linkedOrders: { data: [] } });
+    expect(entityService.removeFromRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship on a single relationship of a non-links-only type goes through patchFromDTO", async () => {
+    catalog.getEntityDetail.mockReturnValue(singleOrder);
+    const res = await add({ relationship: "account", relatedType: "accounts", relatedIds: ["a2"] });
+    expect(res.isError).toBeUndefined();
+    expect(entityService.patchFromDTO.mock.calls[0][0].data.relationships).toEqual({
+      account: { data: [{ type: "accounts", id: "a2" }] },
+    });
+    expect(entityService.addToRelationshipFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship refuses an already-linked record, a duplicate id and a self link on a links-only type", async () => {
+    expect(payload(await add({ relatedIds: ["o3"] }))).toMatchObject({
+      code: "not_writable",
+      message: "Already linked: Order 3",
+    });
+    expect(payload(await add({ relatedIds: ["o2", "o2"] }))).toMatchObject({
+      code: "not_writable",
+      message: "targetIds lists the same record more than once.",
+    });
+    expect(payload(await add({ relatedIds: ["o1"] }))).toMatchObject({
+      code: "not_writable",
+      message: "A record cannot be linked to itself.",
+    });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp create refuses two ids on a single link", async () => {
+    catalog.getEntityDetail.mockReturnValue(singleOrder);
+    const res = await svc.createEntity(
+      {
+        type: "orders",
+        attributes: { name: "N" },
+        relationships: {
+          account: {
+            data: [
+              { type: "accounts", id: "a1" },
+              { type: "accounts", id: "a2" },
+            ],
+          },
+        },
+      },
+      ctx,
+    );
+    expect(payload(res)).toMatchObject({
+      code: "single_link",
+      message: 'Relationship "account" on orders holds a single record; link exactly one.',
+    });
+    expect(entityService.createFromDTO).not.toHaveBeenCalled();
+  });
+
+  it("mcp add_relationship requires required edge fields on a links-only type", async () => {
+    const schema = svc.buildTools(ctx as any).find((t) => t.name === "add_relationship")!.inputSchema as any;
+    expect(Object.keys(schema.properties)).toContain("edgeFields");
+    expect(schema.required).not.toContain("edgeFields");
+
+    const missing = await add({ relationship: "lines", relatedType: "products", relatedIds: ["p2"] });
+    expect(payload(missing)).toMatchObject({
+      code: "not_writable",
+      message: 'Relationship "lines" needs "note" for every record linked.',
+    });
+
+    const res = await add({
+      relationship: "lines",
+      relatedType: "products",
+      relatedIds: ["p2"],
+      edgeFields: [{ note: "One" }],
+    });
+    expect(res.isError).toBeUndefined();
+    expect(entityService.patchFromDTO.mock.calls[0][0].data.relationships.lines.data).toEqual([
+      { type: "products", id: "p1", meta: { note: "Two please" } },
+      { type: "products", id: "p2", meta: { note: "One" } },
+    ]);
+  });
+
+  it("a type that is not links-only keeps today's add_relationship path", async () => {
+    catalog.getEntityDetail.mockReturnValue(singleOrder);
+    const res = await add({});
+    expect(res.isError).toBeUndefined();
+    expect(entityService.addToRelationshipFromDTO).toHaveBeenCalledWith({
+      id: "o1",
+      relationship: "linkedOrders",
+      data: [{ type: "orders", id: "o2" }],
+    });
+    expect(entityService.patchFromDTO).not.toHaveBeenCalled();
+
+    // and no edgeFields in the schema when no links-only or single relationship carries edge fields
+    catalog.getEntityDetail.mockReturnValue(orderEntity);
+    const schema = svc.buildTools(ctx as any).find((t) => t.name === "add_relationship")!.inputSchema as any;
+    expect(Object.keys(schema.properties)).not.toContain("edgeFields");
   });
 });

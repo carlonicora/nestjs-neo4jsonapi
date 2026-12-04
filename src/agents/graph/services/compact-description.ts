@@ -27,8 +27,14 @@ export interface EntityRelationshipDescription {
   targetType: string;
   cardinality: "one" | "many";
   description: string;
-  /** Present only when the type is writable. */
+  /** Present only when the type is writable, or on a create-only relationship. */
   writable?: boolean;
+  /** Holds one record: linking a different record replaces it; it cannot be cleared. */
+  single?: true;
+  /** Can be linked, never unlinked (a page link through the app's writer). */
+  createOnly?: true;
+  /** Values stored on the link, given per linked record. */
+  edgeFields?: { name: string; type: string; required: boolean }[];
 }
 
 /** A field filled by the type's service on `read_entity` only. */
@@ -46,6 +52,8 @@ export interface EntityDetailFieldDescription {
 export interface EntityDescription {
   type: string;
   description: string;
+  /** Records cannot be created, changed or deleted; only the writable relationships can be linked or unlinked. */
+  linksOnly?: true;
   fields: EntityFieldDescription[];
   relationships: EntityRelationshipDescription[];
   detailFields?: EntityDetailFieldDescription[];
@@ -72,6 +80,11 @@ const GUIDE = {
   richtext: "richtext: rich text. markdown: read and written as markdown.",
   list: "list stage (on a type): search_entities and traverse return only the fields marked list; read_entity returns all.",
   writable: "writable (on a type): the write tools may set only the fields and relationships marked writable.",
+  linksOnly:
+    "links-only (on a type): its records cannot be created, changed or deleted; only its relationships marked writable can be linked or unlinked.",
+  single: "single: holds one record; linking a different record replaces the current one, and it cannot be cleared.",
+  createOnly: "create-only: records can be linked through it but never unlinked.",
+  edge: "edge: name (required): a value stored on the link itself, given once per record linked; a string unless its type is stated.",
   polymorphic: "-> *: records of any type; each result carries its own type.",
   detail: "Detail fields: returned only by the tool in their heading; never filtered, sorted, searched or listed.",
   bridge: "Bridge, materialiseTo: a junction type; its reads inline the targets of the named relationships.",
@@ -80,13 +93,20 @@ const GUIDE = {
 type GuideKey = keyof typeof GUIDE;
 
 /** Guide lines for marks the description builder never produces today: printed only when a type uses them. */
-const ONLY_WHEN_USED = new Set<GuideKey>(["filterOdd"]);
+const ONLY_WHEN_USED = new Set<GuideKey>(["filterOdd", "linksOnly", "single", "createOnly", "edge"]);
 
 /** Code-unit order: identical on every machine, whatever the locale. */
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** A relationship whose only mark is create-only does not make its type writable. */
 const isWritableType = (d: EntityDescription): boolean =>
-  d.fields.some((f) => f.writable !== undefined) || d.relationships.some((r) => r.writable !== undefined);
+  d.fields.some((f) => f.writable !== undefined) ||
+  d.relationships.some((r) => r.writable !== undefined && !r.createOnly);
+
+function edgeMark(field: { name: string; type: string; required: boolean }): string {
+  const details = [...(field.type === "string" ? [] : [field.type]), ...(field.required ? ["required"] : [])];
+  return `edge: ${field.name}${details.length ? ` (${details.join(", ")})` : ""}`;
+}
 
 const hasListStage = (d: EntityDescription): boolean => d.fields.some((f) => f.stage !== undefined);
 
@@ -161,6 +181,10 @@ export function renderCompactDescriptions(descriptions: EntityDescription[], opt
       typeMarks.push("list stage");
       used.add("list");
     }
+    if (d.linksOnly) {
+      typeMarks.push("links-only");
+      used.add("linksOnly");
+    }
     const lines = [`## ${d.type}${typeMarks.length ? ` [${typeMarks.join(", ")}]` : ""}`];
     if (d.description) lines.push(d.description);
     if (d.bridge) {
@@ -210,9 +234,22 @@ export function renderCompactDescriptions(descriptions: EntityDescription[], opt
       lines.push("Relationships:");
       for (const r of d.relationships) {
         if (r.targetType === "*") used.add("polymorphic");
-        lines.push(
-          `- ${r.name} -> ${r.targetType} (${r.cardinality})${tail(r.writable ? ["writable"] : [], r.description)}`,
-        );
+        const marks: string[] = [];
+        if (r.createOnly) {
+          marks.push("create-only");
+          used.add("createOnly");
+        } else if (r.writable) {
+          marks.push("writable");
+        }
+        if (r.single) {
+          marks.push("single");
+          used.add("single");
+        }
+        for (const field of r.edgeFields ?? []) {
+          marks.push(edgeMark(field));
+          used.add("edge");
+        }
+        lines.push(`- ${r.name} -> ${r.targetType} (${r.cardinality})${tail(marks, r.description)}`);
       }
     }
 

@@ -1,4 +1,4 @@
-import { DescribeEntityTool } from "../describe-entity.tool";
+import { DescribeEntityTool, describeCatalogEntity } from "../describe-entity.tool";
 import { renderCompactDescriptions } from "../../services/compact-description";
 
 describe("DescribeEntityTool", () => {
@@ -480,6 +480,146 @@ describe("DescribeEntityTool", () => {
       });
       for (const field of out.fields) expect(field).not.toHaveProperty("writable");
       for (const relationship of out.relationships) expect(relationship).not.toHaveProperty("writable");
+    });
+
+    /** Two extra forward relationships: a to-one `location` and a `tension` carrying an edge field. */
+    const extraRelationships = [
+      {
+        name: "location",
+        sourceType: "npcs",
+        targetType: "locations",
+        cardinality: "one",
+        description: "Where this npc is.",
+        cypherDirection: "out",
+        cypherLabel: "AT",
+        isReverse: false,
+      },
+      {
+        name: "tension",
+        sourceType: "npcs",
+        targetType: "scenes",
+        cardinality: "many",
+        description: "Scenes this npc adds tension to.",
+        cypherDirection: "out",
+        cypherLabel: "TENSION_IN",
+        isReverse: false,
+        edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+      },
+    ];
+
+    const withRelationships = (overrides: Record<string, unknown>, relatedExtra: Record<string, unknown> = {}) => {
+      const base: any = npc(overrides);
+      return {
+        ...base,
+        relationships: [
+          ...base.relationships.map((r: any) => (r.name === "related" ? { ...r, ...relatedExtra } : r)),
+          ...extraRelationships,
+        ],
+      };
+    };
+
+    it("marks a links-only type, single links, edge fields and a create-only related", () => {
+      const out: any = describeCatalogEntity(
+        withRelationships(
+          {
+            linksOnly: true,
+            writableFields: [],
+            writableRelationships: ["scenes", "location", "tension"],
+            singleRelationships: ["scenes"],
+          },
+          { createOnly: true },
+        ) as any,
+        undefined,
+      );
+      const byName = Object.fromEntries(out.relationships.map((r: any) => [r.name, r]));
+      expect(out.linksOnly).toBe(true);
+      expect(byName.scenes.single).toBe(true);
+      expect(byName.location.single).toBe(true);
+      expect(byName.tension).not.toHaveProperty("single");
+      expect(byName.tension.edgeFields).toEqual([{ name: "tensionDescription", type: "string", required: true }]);
+      expect(byName.campaign).not.toHaveProperty("single");
+      expect(byName.related).toMatchObject({ writable: true, createOnly: true });
+
+      // A non-writable type still offers the create-only related, and nothing else.
+      const readOnly: any = describeCatalogEntity(
+        withRelationships({ writable: undefined }, { createOnly: true }) as any,
+        undefined,
+      );
+      const readOnlyByName = Object.fromEntries(readOnly.relationships.map((r: any) => [r.name, r]));
+      expect(readOnlyByName.related).toMatchObject({ writable: true, createOnly: true });
+      expect(readOnlyByName.scenes).not.toHaveProperty("writable");
+      expect(readOnlyByName.tension).not.toHaveProperty("edgeFields");
+      expect(readOnly).not.toHaveProperty("linksOnly");
+    });
+
+    it("describe output is unchanged for a catalog with no new options", () => {
+      const out = describeCatalogEntity(
+        withRelationships({ writableFields: ["name"], writableRelationships: ["location"] }) as any,
+        undefined,
+      );
+      const stringOps = ["eq", "ne", "in", "like", "isNull", "isNotNull"];
+      expect(out).toStrictEqual({
+        type: "npcs",
+        description: "A non-player character.",
+        fields: [
+          {
+            name: "name",
+            type: "string",
+            description: "Name.",
+            filterable: true,
+            sortable: true,
+            operators: stringOps,
+            writable: true,
+          },
+          {
+            name: "tldr",
+            type: "string",
+            description: "Generated one-liner.",
+            filterable: false,
+            sortable: false,
+            operators: [],
+            writable: false,
+          },
+        ],
+        relationships: [
+          { name: "campaign", targetType: "campaigns", cardinality: "one", description: "Scope.", writable: false },
+          {
+            name: "scenes",
+            targetType: "scenes",
+            cardinality: "many",
+            description: "Scenes this npc appears in.",
+            writable: false,
+          },
+          {
+            name: "clues",
+            targetType: "clues",
+            cardinality: "many",
+            description: "Clues carried by this npc.",
+            writable: false,
+          },
+          {
+            name: "related",
+            targetType: "*",
+            cardinality: "many",
+            description: "Records linked to this one.",
+            writable: false,
+          },
+          {
+            name: "location",
+            targetType: "locations",
+            cardinality: "one",
+            description: "Where this npc is.",
+            writable: true,
+          },
+          {
+            name: "tension",
+            targetType: "scenes",
+            cardinality: "many",
+            description: "Scenes this npc adds tension to.",
+            writable: false,
+          },
+        ],
+      });
     });
   });
 

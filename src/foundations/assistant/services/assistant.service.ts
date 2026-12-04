@@ -703,22 +703,16 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
   /**
    * Refuses approval-card edits the action cannot take, with a plain message:
-   * only a `create_entity` action, only fields the model proposed as text, only
-   * string values, and a field the model filled may not be emptied.
+   * only a `create_entity` action (fields the model proposed as text) or a
+   * `link_entities` action (the edge fields its stored proposal marks editable),
+   * only string values, and a field the model filled may not be emptied.
    */
   private checkApprovalEdits(action: AssistantAction, edits: Record<string, string>): Record<string, string> {
-    if (action.toolName !== "create_entity") {
-      throw new BadRequestException("Only a new record can be edited before approving.");
+    if (action.toolName !== "create_entity" && action.toolName !== "link_entities") {
+      throw new BadRequestException("Only a new record or a new link can be edited before approving.");
     }
-    let fields: Record<string, unknown> = {};
-    try {
-      const args = JSON.parse(action.toolArgs ?? "{}") as { fields?: unknown };
-      if (args?.fields && typeof args.fields === "object" && !Array.isArray(args.fields)) {
-        fields = args.fields as Record<string, unknown>;
-      }
-    } catch {
-      throw new BadRequestException("This action cannot be edited.");
-    }
+    const fields =
+      action.toolName === "create_entity" ? this.createEditableValues(action) : this.linkEditableValues(action);
     for (const [name, value] of Object.entries(edits)) {
       if (!Object.prototype.hasOwnProperty.call(fields, name) || typeof fields[name] !== "string") {
         throw new BadRequestException(`The field "${name}" cannot be edited on this action.`);
@@ -733,10 +727,67 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     return edits;
   }
 
+  /** A `create_entity` action's editable values: the fields the model proposed. */
+  private createEditableValues(action: AssistantAction): Record<string, unknown> {
+    try {
+      const args = JSON.parse(action.toolArgs ?? "{}") as { fields?: unknown };
+      if (args?.fields && typeof args.fields === "object" && !Array.isArray(args.fields)) {
+        return args.fields as Record<string, unknown>;
+      }
+      return {};
+    } catch {
+      throw new BadRequestException("This action cannot be edited.");
+    }
+  }
+
+  /**
+   * A `link_entities` action's editable values: every key the stored proposal
+   * marks editable (`edge:<targetId>:<fieldName>`), with its current value from
+   * the proposal's attributes.
+   */
+  private linkEditableValues(action: AssistantAction): Record<string, unknown> {
+    try {
+      const proposal = JSON.parse(action.proposal ?? "{}") as { editable?: unknown; attributes?: unknown };
+      const editable =
+        proposal?.editable && typeof proposal.editable === "object" && !Array.isArray(proposal.editable)
+          ? (proposal.editable as Record<string, unknown>)
+          : {};
+      const attributes =
+        proposal?.attributes && typeof proposal.attributes === "object" && !Array.isArray(proposal.attributes)
+          ? (proposal.attributes as Record<string, unknown>)
+          : {};
+      const values: Record<string, unknown> = {};
+      for (const key of Object.keys(editable)) values[key] = attributes[key];
+      return values;
+    } catch {
+      throw new BadRequestException("This action cannot be edited.");
+    }
+  }
+
+  /** The tool args with the edits applied: create fields, or link edge fields by target index. */
+  private applyEditsToArgs(action: AssistantAction, edits: Record<string, string>): Record<string, unknown> {
+    const args = JSON.parse(action.toolArgs) as Record<string, unknown>;
+    if (action.toolName !== "link_entities") {
+      return { ...args, fields: { ...(args.fields as Record<string, unknown>), ...edits } };
+    }
+    const targetIds = Array.isArray(args.targetIds) ? (args.targetIds as unknown[]) : [];
+    const edgeFields = targetIds.map((_, index) => {
+      const current = Array.isArray(args.edgeFields) ? (args.edgeFields as unknown[])[index] : undefined;
+      return current && typeof current === "object" ? { ...(current as Record<string, unknown>) } : {};
+    });
+    for (const [key, value] of Object.entries(edits)) {
+      const match = /^edge:(.+):([^:]+)$/.exec(key);
+      if (!match) continue;
+      const index = targetIds.indexOf(match[1]);
+      if (index === -1) continue;
+      edgeFields[index][match[2]] = value;
+    }
+    return { ...args, edgeFields };
+  }
+
   /** Writes the approved, edited call back onto the action (toolArgs + proposal attributes). */
   private async storeApprovedEdits(action: AssistantAction, edits: Record<string, string>): Promise<void> {
-    const args = JSON.parse(action.toolArgs) as Record<string, unknown>;
-    const toolArgs = JSON.stringify({ ...args, fields: { ...(args.fields as Record<string, unknown>), ...edits } });
+    const toolArgs = JSON.stringify(this.applyEditsToArgs(action, edits));
 
     let proposal: string | undefined;
     if (action.proposal) {
@@ -764,7 +815,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
    * and pushed over the websocket so any open chat updates live.
    *
    * `edits` (approve only): the values the user typed on a `create_entity`
-   * approval card. They are checked BEFORE the transition, so a bad edit is a
+   * or `link_entities` (edge fields) approval card. They are checked BEFORE the transition, so a bad edit is a
    * 400 and the action stays pending; once approved, the stored toolArgs and
    * proposal take the edited values and the resumed run writes them.
    */

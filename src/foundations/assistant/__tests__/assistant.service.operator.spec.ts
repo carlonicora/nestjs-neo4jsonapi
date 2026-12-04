@@ -885,6 +885,74 @@ describe("AssistantService — operator turns", () => {
       await service.resolveAction({ actionId: "act-1", approved: true, edits: { name: "Zed" } });
       expect(assistantActionRepo.resolveStatus).toHaveBeenCalledWith({ id: "act-1", from: "approved", to: "failed" });
     });
+
+    const linkAction = (overrides: Partial<any> = {}) =>
+      makePersistedAction({
+        toolName: "link_entities",
+        toolArgs: JSON.stringify({
+          type: "scenes",
+          id: "S",
+          relationship: "tensionNpcs",
+          targetIds: ["Z"],
+          edgeFields: [{ tensionDescription: "Wants" }],
+        }),
+        proposal: JSON.stringify({
+          type: "scenes",
+          attributes: { "edge:Z:tensionDescription": "Wants" },
+          editable: { "edge:Z:tensionDescription": "text" },
+        }),
+        ...overrides,
+      });
+
+    it("accepts edits on a link card when every key is editable in the stored proposal", async () => {
+      const { service, operator, assistantActionRepo } = buildSut();
+      (assistantActionRepo.findById as any).mockResolvedValue(linkAction());
+      const edits = { "edge:Z:tensionDescription": "Edited" };
+
+      await service.resolveAction({ actionId: "act-1", approved: true, edits });
+
+      expect(assistantActionRepo.updateApprovedCall).toHaveBeenCalledTimes(1);
+      const stored = (assistantActionRepo.updateApprovedCall as any).mock.calls[0][0];
+      expect(JSON.parse(stored.toolArgs)).toEqual({
+        type: "scenes",
+        id: "S",
+        relationship: "tensionNpcs",
+        targetIds: ["Z"],
+        edgeFields: [{ tensionDescription: "Edited" }],
+      });
+      expect(JSON.parse(stored.proposal).attributes["edge:Z:tensionDescription"]).toBe("Edited");
+      expect(operator.resume).toHaveBeenCalledWith(expect.objectContaining({ approved: true, edits }));
+    });
+
+    it("refuses a link edit whose key is not editable", async () => {
+      const { service, operator, assistantActionRepo } = buildSut();
+      (assistantActionRepo.findById as any).mockResolvedValue(linkAction());
+      await expect(service.resolveAction({ actionId: "act-1", approved: true, edits: { x: "y" } })).rejects.toThrow(
+        'The field "x" cannot be edited on this action.',
+      );
+      expect(assistantActionRepo.resolveStatus).not.toHaveBeenCalled();
+      expect(operator.resume).not.toHaveBeenCalled();
+    });
+
+    it("refuses emptying a link edge field", async () => {
+      const { service, assistantActionRepo } = buildSut();
+      (assistantActionRepo.findById as any).mockResolvedValue(linkAction());
+      await expect(
+        service.resolveAction({ actionId: "act-1", approved: true, edits: { "edge:Z:tensionDescription": "  " } }),
+      ).rejects.toThrow('The field "edge:Z:tensionDescription" cannot be left empty.');
+      expect(assistantActionRepo.resolveStatus).not.toHaveBeenCalled();
+    });
+
+    it("still refuses edits on update, delete and unlink", async () => {
+      for (const toolName of ["update_entity", "delete_entity", "unlink_entities"]) {
+        const { service, assistantActionRepo } = buildSut();
+        (assistantActionRepo.findById as any).mockResolvedValue(linkAction({ toolName }));
+        await expect(
+          service.resolveAction({ actionId: "act-1", approved: true, edits: { "edge:Z:tensionDescription": "E" } }),
+        ).rejects.toThrow("Only a new record or a new link can be edited before approving.");
+        expect(assistantActionRepo.resolveStatus).not.toHaveBeenCalled();
+      }
+    });
   });
   describe("expireAndSettleAction", () => {
     const row = {
