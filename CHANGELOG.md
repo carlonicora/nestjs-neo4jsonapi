@@ -1,3 +1,9 @@
+## [8.45.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.44.0...v8.45.0) (2026-12-04)
+
+### 🚀 Features
+
+* **assistant:** link_entities and unlink_entities add or remove records on one relationship of an existing record, after approval: a host opens relationships with chat.writable (linksOnly for a type with no writable fields, single for a relationship that holds one record, edgeFields for text stored on the link), describe_entity lists them, and the approval proposal names the records, the record a single link replaces and the editable link text; a page link (related) goes through the new OPERATOR_RELATED_LINK_WRITER; MCP writes the same typed links and refuses a missing target or one outside the source record's campaign (new ScopeGuard.findRootId); the link tools tell the model a record named in a text is not a link, and a single link's result names the record it replaced; listing a read-only relationship as writable stops startup ([88b2d46](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/88b2d46b1e1a8b03926fc297d9157c271b0b8f6e))
+
 ## [8.44.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.43.0...v8.44.0) (2026-12-03)
 
 ### 🚀 Features
