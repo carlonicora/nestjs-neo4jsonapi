@@ -38,7 +38,7 @@ export const AssistantMessageDescriptor = defineEntity<AssistantMessage>()({
   fields: {
     role: { type: "string", required: true },
     content: { type: "string", required: true },
-    position: { type: "number", required: true },
+    position: { type: "number", required: true, sortable: true },
     suggestedQuestions: { type: "string[]" },
     skillsUsed: { type: "string[]" },
     inputTokens: { type: "number" },
