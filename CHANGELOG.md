@@ -1,3 +1,9 @@
+## [8.47.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.46.0...v8.47.0) (2026-12-06)
+
+### 🚀 Features
+
+* **discord-user:** DiscordUserService.findByDiscordId returns the Discord account linked to a Discord id, or null when none is; the repository method now declares the null it can return ([21d5c55](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/21d5c554fd0d4ba92b4a3574d20c5c416e0cf1ce))
+
 ## [8.46.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.45.0...v8.46.0) (2026-12-04)
 
 ### 🚀 Features
