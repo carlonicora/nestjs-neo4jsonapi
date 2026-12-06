@@ -83,7 +83,7 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
     return users[0];
   }
 
-  async findByDiscordId(params: { discordId: string }): Promise<DiscordUser> {
+  async findByDiscordId(params: { discordId: string }): Promise<DiscordUser | null> {
     const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
 
     query.queryParams = {

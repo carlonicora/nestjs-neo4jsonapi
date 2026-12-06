@@ -284,6 +284,25 @@ describe("DiscordUserService", () => {
       ).rejects.toThrow("Discord user creation failed");
     });
   });
+  describe("findByDiscordId", () => {
+    it("forwards to the repository and returns its result", async () => {
+      discordUserRepository.findByDiscordId.mockResolvedValue({ id: "du-1" } as DiscordUser);
+
+      const result = await service.findByDiscordId({ discordId: TEST_IDS.discordId });
+
+      expect(discordUserRepository.findByDiscordId).toHaveBeenCalledWith({ discordId: TEST_IDS.discordId });
+      expect(result).toEqual({ id: "du-1" });
+    });
+
+    it("returns null when no Discord account has that id", async () => {
+      discordUserRepository.findByDiscordId.mockResolvedValue(null);
+
+      const result = await service.findByDiscordId({ discordId: "unknown" });
+
+      expect(result).toBeNull();
+    });
+  });
+
   describe("findByUserIdForWorker", () => {
     it("reads through the company-scoped repository method, not the unscoped one", async () => {
       discordUserRepository.findByUserIdInCompany.mockResolvedValue({ id: "du-1" } as DiscordUser);

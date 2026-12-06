@@ -57,6 +57,14 @@ export class DiscordUserService {
   }
 
   /**
+   * Returns the Discord account entity with this Discord id (with its user hydrated), or a falsy value
+   * when none is linked, for Discord interaction entry points.
+   */
+  async findByDiscordId(params: { discordId: string }): Promise<DiscordUser | null> {
+    return this.discordUserRepository.findByDiscordId(params);
+  }
+
+  /**
    * Returns the user's Discord account entity, or undefined when the user never linked Discord, for
    * worker code. Scoped to the company the worker put in CLS: DiscordUser is company-scoped.
    */
