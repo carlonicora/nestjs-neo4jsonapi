@@ -1,3 +1,9 @@
+## [8.48.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.2...v8.48.0) (2026-12-07)
+
+### 🚀 Features
+
+* **entities:** a field can be of type time, a time of day stored as a Neo4j LocalTime and exchanged as "HH:mm", filters, OpenAPI and MCP tools included; filters on date, datetime and time fields cast the value and refuse a malformed one; a many relationship declaring readAs: "list" is read as list columns and never multiplies rows; chat.scope takes several paths and inline hops, and search_entities applies the scope inside the query so its limit counts only in-scope rows; an extraWhere param that collides with a framework key is logged and dropped instead of replacing it; ChunkService exposes findChunkByContentIdAndType, claimContentFinalisation and clearFinalisationClaim, which the how-to and handbook processors now use ([2622ccb](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/2622ccb95e1d4dfcc1465cf59c62a1e37b197297))
+
 ## [8.47.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.1...v8.47.2) (2026-12-07)
 
 ### 🐛 Bug Fixes
