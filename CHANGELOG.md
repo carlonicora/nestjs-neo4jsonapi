@@ -1,3 +1,9 @@
+## [8.47.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.1...v8.47.2) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* **neo4j:** when two CREATE ... IF NOT EXISTS of the same index or constraint run at once on an empty database, the one that loses the race runs again and does nothing instead of failing app startup ([a5dede3](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/a5dede3672a83f655bbd7a04e0bd97f52fa90ee9))
+
 ## [8.47.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.0...v8.47.1) (2026-12-07)
 
 ### 🐛 Bug Fixes
