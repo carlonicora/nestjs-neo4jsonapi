@@ -1,4 +1,4 @@
-import type { FilterCriterion, SortCriterion } from "../../core/neo4j/types/filter.criterion";
+import type { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../../core/neo4j/types/filter.criterion";
 
 /**
  * External entity sources: optional capabilities an `AbstractService` subclass
@@ -56,6 +56,12 @@ export interface ExternalSearchParams {
   orderByFields?: SortCriterion[];
   limit?: number;
   term?: string;
+  /**
+   * The run's Cypher scope as a WHERE condition on the entity node, sent by
+   * search_entities in a scoped run. A source MUST apply it before the limit;
+   * rows it returns outside the scope are dropped and logged as an error.
+   */
+  extraWhere?: ExtraWhereCondition;
 }
 
 /** The result of {@link ExternalEntitySource.findRecordsWithWarnings}. */
@@ -126,7 +132,8 @@ export interface ExternalEntitySource {
   filterCapabilities?(): ExternalFilterCapability[];
   /**
    * search_entities for this type, with warnings. When present, search_entities
-   * calls it INSTEAD of `findRecords` for an unscoped search (same input) and
+   * calls it INSTEAD of `findRecords` for an unscoped search and for a search
+   * scoped with a Cypher condition (`extraWhere`) (same input) and
    * returns `warnings` in its reply when the list is not empty. The warnings
    * come from the same search that produced the records: no extra round trip
    * and no state kept on the service between calls. Without this hook

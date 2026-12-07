@@ -4,7 +4,7 @@ import { EntityServiceRegistry } from "../../../common/registries/entity.service
 import type { ExternalEntitySource } from "../../../common/interfaces/external.entity.source.interface";
 import { CatalogEntity } from "../interfaces/graph.catalog.interface";
 import { GraphCatalogService } from "./graph.catalog.service";
-import { buildScopePattern } from "./scope.pattern";
+import { buildScopeExists, buildScopePattern, scopePaths } from "./scope.pattern";
 import { UserContext } from "../tools/tool.factory";
 
 /**
@@ -56,9 +56,8 @@ export class ScopeGuard {
     // The caller must post-filter through `filter`.
     if (scope.viaService) return null;
 
-    const pattern = this.buildPattern(scope, params.nodeAlias);
     return {
-      cypher: `AND EXISTS { MATCH ${pattern} }`,
+      cypher: `AND ${buildScopeExists({ scope, alias: params.nodeAlias, paramName: "scopeId" })}`,
       params: { scopeId: params.ctx.scopeId },
     };
   }
@@ -67,7 +66,8 @@ export class ScopeGuard {
    * The id of the scope root a record sits under (e.g. its campaign), for a
    * caller with no scope of its own that must keep a write inside the record's
    * root. `null` when the type has no scope chain, is scoped by its service,
-   * or the record is not found.
+   * or the record is not found. A type with several scope paths tries each in
+   * declaration order and returns the first root found (they share one root type).
    */
   async findRootId(params: { type: string; id: string; userModuleIds: string[] }): Promise<string | null> {
     const entity = this.catalog.getEntityDetail(params.type, params.userModuleIds);
@@ -75,18 +75,21 @@ export class ScopeGuard {
     if (!entity || !scope || scope.viaService) return null;
     if (scope.path.length === 0) return params.id;
 
-    const pattern = buildScopePattern({ scope, alias: "node", rootAlias: "scopeRoot" });
-    const result = await this.neo4j.read(
-      `
+    for (const path of scopePaths(scope)) {
+      const pattern = buildScopePattern({ scope, path, alias: "node", rootAlias: "scopeRoot" });
+      const rootIds = await this.neo4j.readScalars({
+        query: `
       MATCH (node:${entity.labelName} { id: $id })
       MATCH ${pattern}
       RETURN scopeRoot.id AS id
       LIMIT 1
       `,
-      { id: params.id },
-    );
-    const row = ((result as any).records ?? [])[0];
-    return row ? (row.get("id") as string) : null;
+        queryParams: { id: params.id },
+        map: (row) => row.id as string,
+      });
+      if (rootIds.length > 0) return rootIds[0];
+    }
+    return null;
   }
 
   async isInScope(params: { type: string; id: string; ctx: UserContext }): Promise<boolean> {
@@ -118,18 +121,18 @@ export class ScopeGuard {
       return params.records.filter((record) => record.id === params.ctx.scopeId);
     }
 
-    const pattern = this.buildPattern(scope, "node");
-    const result = await this.neo4j.read(
-      `
+    const allowedIds = await this.neo4j.readScalars({
+      query: `
       MATCH (node:${entity.labelName})
       WHERE node.id IN $ids
-        AND EXISTS { MATCH ${pattern} }
+        AND ${buildScopeExists({ scope, alias: "node", paramName: "scopeId" })}
       RETURN node.id AS id
       `,
-      { ids: params.records.map((record) => record.id), scopeId: params.ctx.scopeId },
-    );
+      queryParams: { ids: params.records.map((record) => record.id), scopeId: params.ctx.scopeId },
+      map: (row) => row.id as string,
+    });
 
-    const allowed = new Set<string>(((result as any).records ?? []).map((row: any) => row.get("id")));
+    const allowed = new Set<string>(allowedIds);
     return params.records.filter((record) => allowed.has(record.id));
   }
 
@@ -157,10 +160,5 @@ export class ScopeGuard {
     });
     const allowed = new Set<string>(allowedIds);
     return params.records.filter((record) => allowed.has(record.id));
-  }
-
-  /** `(alias)-[:REL]->(:Label)…-[:REL]->(:Root { id: $scopeId })` */
-  private buildPattern(scope: NonNullable<CatalogEntity["scope"]>, alias: string): string {
-    return buildScopePattern({ scope, alias, paramName: "scopeId" });
   }
 }

@@ -81,6 +81,23 @@ describe("GraphCatalogService", () => {
     expect(accountDetail?.fields.map((f) => f.name)).toEqual(["name"]);
   });
 
+  it("marks a time field filterable and sortable, like date and datetime", () => {
+    const meeting = descriptor({
+      type: "meetings",
+      moduleId: "11111111-1111-1111-1111-111111111111",
+      description: "A meeting.",
+      fields: {
+        startTime: { type: "time", description: "Start time of day." },
+        day: { type: "date", description: "Day." },
+      },
+    });
+    const svc = new GraphCatalogService({ loadAll: () => [meeting] } as any);
+    svc.buildCatalog();
+    const entity = svc.getEntityDetail("meetings", ["11111111-1111-1111-1111-111111111111"]);
+    const startTime = entity?.fields.find((f) => f.name === "startTime");
+    expect(startTime).toMatchObject({ type: "time", filterable: true, sortable: true });
+  });
+
   it("compiles chat.detailFields into CatalogEntity.detailFields", () => {
     const mail = descriptor({
       type: "mails",

@@ -95,6 +95,7 @@ describe("ChunkService", () => {
   const createMockChunkRepository = () => ({
     findChunkById: vi.fn(),
     findChunks: vi.fn(),
+    findChunkByContentIdAndType: vi.fn(),
     findStaleFinalisationRuns: vi.fn().mockResolvedValue([]),
     closeFinalisationRun: vi.fn().mockResolvedValue(true),
     findParentName: vi.fn(),
@@ -104,6 +105,7 @@ describe("ChunkService", () => {
     updateDates: vi.fn(),
     enrichContentAndEmbedBatch: vi.fn(),
     clearFinalisationClaim: vi.fn(),
+    claimContentFinalisation: vi.fn(),
     claimFinalisationRun: vi.fn().mockResolvedValue(true),
     releaseFinalisationRun: vi.fn(),
     clearFinalisationRun: vi.fn(),
@@ -331,6 +333,72 @@ describe("ChunkService", () => {
 
       expect(chunkRepository.findChunks).toHaveBeenCalledWith({ id: TEST_IDS.contentId, nodeType: "Article" });
       expect(result).toBe(chunks);
+    });
+  });
+
+  describe("findChunkByContentIdAndType", () => {
+    it("delegates to the repository and returns its chunks", async () => {
+      const chunks = [{ id: TEST_IDS.chunkId }] as unknown as Chunk[];
+      chunkRepository.findChunkByContentIdAndType.mockResolvedValue(chunks);
+
+      const result = await service.findChunkByContentIdAndType({ id: TEST_IDS.contentId, type: "Document" });
+
+      expect(chunkRepository.findChunkByContentIdAndType).toHaveBeenCalledTimes(1);
+      expect(chunkRepository.findChunkByContentIdAndType).toHaveBeenCalledWith({
+        id: TEST_IDS.contentId,
+        type: "Document",
+      });
+      expect(result).toBe(chunks);
+    });
+
+    it("propagates a repository failure", async () => {
+      chunkRepository.findChunkByContentIdAndType.mockRejectedValue(new Error("read failed"));
+
+      await expect(service.findChunkByContentIdAndType({ id: TEST_IDS.contentId, type: "Document" })).rejects.toThrow(
+        "read failed",
+      );
+    });
+  });
+
+  describe("claimContentFinalisation", () => {
+    it.each([true, false])("delegates to the repository and returns its outcome (%s)", async (claimed) => {
+      chunkRepository.claimContentFinalisation.mockResolvedValue(claimed);
+
+      const result = await service.claimContentFinalisation({ id: TEST_IDS.contentId, nodeType: "Document" });
+
+      expect(chunkRepository.claimContentFinalisation).toHaveBeenCalledTimes(1);
+      expect(chunkRepository.claimContentFinalisation).toHaveBeenCalledWith({
+        id: TEST_IDS.contentId,
+        nodeType: "Document",
+      });
+      expect(result).toBe(claimed);
+    });
+
+    it("propagates a repository failure", async () => {
+      chunkRepository.claimContentFinalisation.mockRejectedValue(new Error("lock failed"));
+
+      await expect(service.claimContentFinalisation({ id: TEST_IDS.contentId, nodeType: "Document" })).rejects.toThrow(
+        "lock failed",
+      );
+    });
+  });
+
+  describe("clearFinalisationClaim", () => {
+    it("delegates to the repository", async () => {
+      chunkRepository.clearFinalisationClaim.mockResolvedValue(undefined);
+
+      await service.clearFinalisationClaim({ id: TEST_IDS.contentId, nodeType: "Memo" });
+
+      expect(chunkRepository.clearFinalisationClaim).toHaveBeenCalledTimes(1);
+      expect(chunkRepository.clearFinalisationClaim).toHaveBeenCalledWith({ id: TEST_IDS.contentId, nodeType: "Memo" });
+    });
+
+    it("propagates a repository failure", async () => {
+      chunkRepository.clearFinalisationClaim.mockRejectedValue(new Error("write failed"));
+
+      await expect(service.clearFinalisationClaim({ id: TEST_IDS.contentId, nodeType: "Memo" })).rejects.toThrow(
+        "write failed",
+      );
     });
   });
 

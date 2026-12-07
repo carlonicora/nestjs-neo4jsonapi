@@ -91,6 +91,8 @@ function generateScalarExample(fieldName: string, type: string): unknown {
       return "2024-01-15";
     case "datetime":
       return "2024-01-15T10:30:00Z";
+    case "time":
+      return "09:30";
     case "json":
       return { key: "value" };
     default:

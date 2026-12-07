@@ -3,9 +3,11 @@ import { DataMeta, DataModelInterface } from "./datamodel.interface";
 import type { DetailFieldDef } from "./detail.fields.source.interface";
 
 /**
- * Neo4j/Cypher base data types for field definitions (scalar)
+ * Neo4j/Cypher base data types for field definitions (scalar).
+ * `time` is a time of day (no date, no zone): stored as a native Neo4j LocalTime,
+ * exchanged on the wire as "HH:mm" (24-hour).
  */
-export type CypherBaseType = "string" | "number" | "boolean" | "date" | "datetime" | "json";
+export type CypherBaseType = "string" | "number" | "boolean" | "date" | "datetime" | "time" | "json";
 
 /**
  * Neo4j/Cypher array data types for field definitions
@@ -120,12 +122,24 @@ export interface FieldDef {
  * relationships, never read by repositories and never serialised.
  */
 export interface ChatScopeHop {
-  /** Meta of the type one hop closer to the root. It must itself declare chat.scope. */
+  /**
+   * Meta of the type one hop closer to the root. It must itself declare
+   * chat.scope (so a path may run through another model, e.g. two hops).
+   */
   model: DataMeta;
   direction: "in" | "out";
   /** Neo4j relationship type(s); "A|B" allowed. */
   relationship: string;
+  /**
+   * Keep only the target's scope paths whose first hop is this relationship
+   * type (compared literally). Use it when a record should be in scope through
+   * one of its target's paths, not all of them.
+   */
+  onlyThrough?: string;
 }
+
+/** One scope path: "self", a relationship key of this descriptor, or an inline hop. */
+export type ChatScopeDeclaration = string | ChatScopeHop;
 
 /**
  * Which parts of a `chat.writable` entity the operator's write tools may set.
@@ -270,9 +284,27 @@ export interface RelationshipDef {
    *   include: ["npc"]          // 3rd level: turn.npc
    *   include: ["npc", "user"]  // turn.npc + turn.user
    *   include: ["npc.faction"]  // 4th level: turn.npc.faction
-   * Not allowed together with edge `fields` on the same relationship (v1).
+   * Not allowed together with edge `fields` on the same relationship, unless the
+   * relationship declares `readAs: "list"`.
    */
   include?: string[];
+  /**
+   * How generic reads (`buildReturnStatement()`) return a `many` relationship. Default: `"rows"`.
+   *
+   * - `"rows"`: an OPTIONAL MATCH per relationship (and per nested include), so a root node comes
+   *   back on one row per combination of related nodes; edge fields are aggregated with a WITH
+   *   and the related nodes UNWOUND again.
+   * - `"list"`: one pattern-comprehension column per relationship holding the list of related
+   *   nodes (nested includes nested inside each item), plus a separate
+   *   `<root>_<name>_edgePropsCollection` column for edge fields. The relationship adds no row.
+   *   Allows `include` together with edge `fields`. Nested include segments are resolved on the
+   *   target descriptor by JSON:API type first; a segment named `node`, `hasParent` or
+   *   `discTarget` is refused (the item map uses those keys).
+   *
+   * `"list"` is only allowed on a `cardinality: "many"` relationship. Relationships of one
+   * descriptor may mix both modes.
+   */
+  readAs?: "rows" | "list";
 }
 
 /**
@@ -386,8 +418,12 @@ export interface EntitySchemaInput<T, R extends Record<string, RelationshipDef> 
      * root), the key of a relationship on THIS descriptor pointing one hop
      * closer to the root, or an inline {@link ChatScopeHop} for a scope path
      * that is not a descriptor relationship. The catalog walks the chain at boot.
+     *
+     * An array declares several paths to the same scope root; a record is in
+     * scope when any path reaches the root. `"self"` cannot be part of an array,
+     * and a `writable` type takes exactly one path.
      */
-    scope?: string | ChatScopeHop;
+    scope?: ChatScopeDeclaration | ChatScopeDeclaration[];
     /**
      * Reference data: visible in every scoped run, whatever the root.
      * Mutually exclusive with `scope`; not allowed on a `writable` type.
@@ -521,8 +557,12 @@ export interface EntityDescriptor<T, R extends Record<string, RelationshipDef> =
      * root), the key of a relationship on THIS descriptor pointing one hop
      * closer to the root, or an inline {@link ChatScopeHop} for a scope path
      * that is not a descriptor relationship. The catalog walks the chain at boot.
+     *
+     * An array declares several paths to the same scope root; a record is in
+     * scope when any path reaches the root. `"self"` cannot be part of an array,
+     * and a `writable` type takes exactly one path.
      */
-    scope?: string | ChatScopeHop;
+    scope?: ChatScopeDeclaration | ChatScopeDeclaration[];
     /**
      * Reference data: visible in every scoped run, whatever the root.
      * Mutually exclusive with `scope`; not allowed on a `writable` type.

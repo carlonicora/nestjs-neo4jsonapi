@@ -8,7 +8,7 @@ import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { CommunityRepository } from "../../../foundations/community/repositories/community.repository";
 import { CommunityLayerService } from "../../../foundations/community/services/community-layer.service";
 import { GraphCatalogService } from "../../graph/services/graph.catalog.service";
-import { buildScopePattern } from "../../graph/services/scope.pattern";
+import { buildScopePattern, scopePaths } from "../../graph/services/scope.pattern";
 
 interface DetectedCommunity {
   id: string;
@@ -378,19 +378,22 @@ export class CommunityDetectorService {
       return { id: contentId, type: scope.rootType, label: scope.rootLabel };
     }
 
-    const pattern = buildScopePattern({ scope, alias: "content", rootAlias: "scopeRoot" });
-    const result = await this.neo4j.read(
-      `
+    // Several scope paths: try each in declaration order; they share one root type.
+    for (const path of scopePaths(scope)) {
+      const pattern = buildScopePattern({ scope, path, alias: "content", rootAlias: "scopeRoot" });
+      const rootIds = await this.neo4j.readScalars({
+        query: `
       MATCH (content:${entity.labelName} { id: $contentId })
       MATCH ${pattern}
       RETURN scopeRoot.id AS id
       LIMIT 1
       `,
-      { contentId },
-    );
-
-    const id = result.records[0]?.get("id");
-    return typeof id === "string" ? { id, type: scope.rootType, label: scope.rootLabel } : undefined;
+        queryParams: { contentId },
+        map: (row) => row.id as string,
+      });
+      if (rootIds.length > 0) return { id: rootIds[0], type: scope.rootType, label: scope.rootLabel };
+    }
+    return undefined;
   }
 
   /**

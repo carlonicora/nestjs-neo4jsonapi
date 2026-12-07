@@ -537,6 +537,28 @@ describe("EntityWriteTools — the validate hook", () => {
     expect(writeCalls(service)).toBe(0);
   });
 
+  it("accepts an HH:mm value for a time field and refuses any other shape", async () => {
+    const npcWithTime = {
+      ...npcLimited,
+      fields: [
+        ...npcLimited.fields,
+        { name: "wakeAt", type: "time", description: "Wake-up time.", filterable: true, sortable: true },
+      ],
+      writableFields: ["name", "description", "wakeAt"],
+    } as any;
+    const { byName, service } = buildTools(npcWithTime);
+    const validate = (wakeAt: unknown) =>
+      byName.get("create_entity")!.validate!({ type: "npcs", fields: { name: "Marcus", wakeAt } });
+
+    await expect(validate("09:30")).resolves.toBeNull();
+    await expect(validate("23:59")).resolves.toBeNull();
+    await expect(validate(null)).resolves.toBeNull();
+    for (const wrong of ["24:00", "9:30", "09:30:00", "09:60", "2026-05-11T09:30:00Z", 930]) {
+      await expect(validate(wrong)).resolves.toBe('Field "wakeAt" on npcs expects time.');
+    }
+    expect(writeCalls(service)).toBe(0);
+  });
+
   it("does not throw on args the model malformed — they are not zod-validated yet", async () => {
     const { byName } = buildTools(npcLimited);
 

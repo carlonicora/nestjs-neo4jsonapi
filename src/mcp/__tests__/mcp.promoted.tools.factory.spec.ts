@@ -232,6 +232,17 @@ describe("descriptorFieldToJsonSchema", () => {
     expect(descriptorFieldToJsonSchema({ type: "datetime" })).toEqual({ type: "string", format: "date-time" });
   });
 
+  it("maps time to an HH:mm string pattern, not format time (RFC 3339 with offset)", () => {
+    const schema = descriptorFieldToJsonSchema({ type: "time" });
+    expect(schema).toEqual({ type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" });
+    const pattern = new RegExp(schema.pattern as string);
+    expect(pattern.test("09:30")).toBe(true);
+    expect(pattern.test("23:59")).toBe(true);
+    expect(pattern.test("24:00")).toBe(false);
+    expect(pattern.test("9:30")).toBe(false);
+    expect(pattern.test("09:30:00")).toBe(false);
+  });
+
   it("falls back to string for unknown types and carries description through", () => {
     expect(descriptorFieldToJsonSchema({ type: "string[]" })).toEqual({ type: "string" });
     expect(descriptorFieldToJsonSchema({ type: "number", description: "Total" })).toEqual({

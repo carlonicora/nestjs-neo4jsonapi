@@ -145,3 +145,43 @@ describe("defineEntity — externalSource", () => {
     ).toThrow(/externalSource/);
   });
 });
+
+describe("defineEntity — readAs", () => {
+  const round = (turns: Record<string, unknown>) =>
+    defineEntity<{ id: string }>()({
+      type: "rounds",
+      endpoint: "rounds",
+      nodeName: "round",
+      labelName: "Round",
+      isCompanyScoped: false,
+      fields: {},
+      relationships: {
+        turns: { model: turnMeta, direction: "in", relationship: "PART_OF", cardinality: "many", ...turns } as any,
+      },
+    });
+
+  it('accepts include together with edge fields when the relationship declares readAs: "list"', () => {
+    const descriptor = round({ fields: [{ name: "position", type: "number" }], include: ["npc"], readAs: "list" });
+    expect(descriptor.relationships.turns.include).toEqual(["npc"]);
+    expect(descriptor.relationships.turns.fields).toEqual([{ name: "position", type: "number" }]);
+  });
+
+  it('still throws on include with edge fields under readAs: "rows", and names the opt-in', () => {
+    expect(() => round({ fields: [{ name: "position", type: "number" }], include: ["npc"], readAs: "rows" })).toThrow(
+      /not supported \(v1\)\. Declare readAs: "list"/,
+    );
+  });
+
+  it('throws when readAs: "list" is declared on a cardinality "one" relationship', () => {
+    expect(() => round({ cardinality: "one", readAs: "list" })).toThrow(
+      /relationship "turns" declares readAs: "list"; it is only supported on a cardinality "many" relationship/,
+    );
+  });
+
+  it("carries readAs onto RelationshipInfo only when declared", () => {
+    const listed = round({ readAs: "list" }).model.childrenRelationships!.find((r) => r.relationshipName === "turns");
+    expect(listed!.readAs).toBe("list");
+    const plain = round({}).model.childrenRelationships!.find((r) => r.relationshipName === "turns");
+    expect(plain).not.toHaveProperty("readAs");
+  });
+});

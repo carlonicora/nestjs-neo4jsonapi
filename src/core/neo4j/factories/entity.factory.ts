@@ -138,6 +138,86 @@ export class EntityFactory {
     return null;
   }
 
+  /**
+   * Maps the column `name` of a record read through a `readAs: "list"` relationship (or nested
+   * inside one), whatever its shape:
+   * - a node (or an `{ labels, properties }` node-shaped map) or a relationship: one entity, read
+   *   from the record as is;
+   * - a list (the pattern-comprehension column `buildReturnStatement` returns for a `many`
+   *   relationship): one entity per item;
+   * - an item map `{ node, <key>: … }` (a list item carrying nested includes or polymorphic
+   *   discriminator data): the entity of `node`, mapped against an overlay record where `name`
+   *   reads `node` and `name_<key>` reads `item[key]`, every other column falling through to the
+   *   record. createOrMerge, the `_hasParent` / `_discTarget` reads, the mappers and the edge props
+   *   then read an item exactly as they read separate columns.
+   *
+   * Every entity it maps is mapped with `listRead`, so its own relationships are read the same way.
+   * A relationship without `readAs: "list"` keeps the single-column read of `createOrMerge`.
+   */
+  private createOrMergeAll<T extends DataModelInterface<any>>(params: {
+    model: T;
+    record: any;
+    name: string;
+    nodeMap: Map<string, any>;
+    polymorphic?: PolymorphicConfig;
+  }): ReturnType<T["mapper"]>[] {
+    if (!params.record?.has?.(params.name)) return [];
+    const value = params.record.get(params.name);
+    if (value === null || value === undefined) return [];
+
+    if (!Array.isArray(value) && !EntityFactory.isItemMap(value)) {
+      const entity = this.createOrMerge({ ...params, listRead: true });
+      return entity ? [entity] : [];
+    }
+
+    const entities: ReturnType<T["mapper"]>[] = [];
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === null || item === undefined) continue;
+      const overlay: Record<string, unknown> = {};
+      if (EntityFactory.isItemMap(item)) {
+        overlay[params.name] = item.node;
+        for (const [key, itemValue] of Object.entries(item)) {
+          if (key !== "node") overlay[`${params.name}_${key}`] = itemValue;
+        }
+      } else {
+        overlay[params.name] = item;
+      }
+      const entity = this.createOrMerge({
+        ...params,
+        record: EntityFactory.overlayRecord(params.record, overlay),
+        listRead: true,
+      });
+      if (entity) entities.push(entity);
+    }
+    return entities;
+  }
+
+  /** A list item map `{ node, … }` built by `buildReturnStatement`, as opposed to a node-shaped value. */
+  private static isItemMap(value: unknown): value is { node: unknown; [key: string]: unknown } {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      "node" in value &&
+      !("labels" in value) &&
+      !("properties" in value)
+    );
+  }
+
+  /**
+   * A record whose `overlay` columns shadow the record's own. `keys` lists the overlay columns
+   * first, so a lookup by key suffix finds the item's own column before an outer one.
+   */
+  private static overlayRecord(record: any, overlay: Record<string, unknown>): any {
+    const overlayKeys = Object.keys(overlay);
+    const baseKeys: string[] = (record?.keys ?? []).filter((key: string) => !(key in overlay));
+    return {
+      keys: [...overlayKeys, ...baseKeys],
+      has: (key: string) => key in overlay || !!record?.has?.(key),
+      get: (key: string) => (key in overlay ? overlay[key] : record?.get?.(key)),
+    };
+  }
+
   private createOrMerge<T extends DataModelInterface<any>>(params: {
     model: T;
     record: any;
@@ -153,6 +233,11 @@ export class EntityFactory {
      * because all candidates share a single Neo4j shape.
      */
     polymorphic?: PolymorphicConfig;
+    /**
+     * Set when the entity was reached through a `readAs: "list"` relationship (or nested inside
+     * one): its relationships are list columns or item-map keys, read by `createOrMergeAll`.
+     */
+    listRead?: boolean;
   }): ReturnType<T["mapper"]> | undefined {
     if (!params.record.has(params.name)) return undefined;
 
@@ -266,13 +351,14 @@ export class EntityFactory {
 
         // Use relationship name for Cypher column (matches buildReturnStatement)
         const childName = `${params.name}_${relInfo.relationshipName}`;
-        const childEntity = this.createOrMerge({
+        const childParams = {
           model: childModel,
           record: params.record,
           name: childName,
           nodeMap: params.nodeMap,
           polymorphic: relInfo.polymorphic,
-        });
+        };
+        const childEntity = params.listRead ? this.createOrMergeAll(childParams)[0] : this.createOrMerge(childParams);
 
         if (childEntity) {
           // Use relationship name for property assignment
@@ -308,15 +394,19 @@ export class EntityFactory {
 
         // Use relationship name for Cypher column (matches buildReturnStatement)
         const childName = `${params.name}_${relInfo.relationshipName}`;
-        const childEntity = this.createOrMerge({
+        const childParams = {
           model: childModel,
           record: params.record,
           name: childName,
           nodeMap: params.nodeMap,
           polymorphic: relInfo.polymorphic,
-        });
+        };
+        const childEntities =
+          params.listRead || relInfo.readAs === "list"
+            ? this.createOrMergeAll(childParams)
+            : [this.createOrMerge(childParams)].filter((childEntity) => !!childEntity);
 
-        if (childEntity) {
+        for (const childEntity of childEntities) {
           // Use relationship name for property assignment
           if (!Array.isArray(entity[relInfo.relationshipName])) {
             entity[relInfo.relationshipName] = [];
@@ -358,6 +448,7 @@ export class EntityFactory {
       entity,
       record: params.record,
       parentName: params.name,
+      skipOwnCollection: params.listRead,
     });
 
     // Process dynamic patterns
@@ -576,7 +667,13 @@ export class EntityFactory {
    * Looks for *_edgePropsCollection keys in the record and converts them
    * to EdgeProps maps on the entity.
    */
-  private processEdgePropsCollections(params: { entity: any; record: any; parentName: string }): void {
+  private processEdgePropsCollections(params: {
+    entity: any;
+    record: any;
+    parentName: string;
+    /** Skip `<parentName>_edgePropsCollection` (set on the list read only). */
+    skipOwnCollection?: boolean;
+  }): void {
     if (!params.record?.keys) return;
 
     // Look for edge props collection keys (e.g., "photograph_photographs_edgePropsCollection")
@@ -589,6 +686,9 @@ export class EntityFactory {
         // e.g., "contactsheet_photographs_edgePropsCollection" -> "photographs"
         const relNameWithSuffix = key.slice(prefix.length);
         const relName = relNameWithSuffix.slice(0, -collectionSuffix.length);
+        // On the list read, `<parentName>_edgePropsCollection` is the collection of the
+        // relationship that reached this entity, not one of its own.
+        if (params.skipOwnCollection && !relName) continue;
 
         const collection = params.record.get(key);
         if (!collection || !Array.isArray(collection)) continue;

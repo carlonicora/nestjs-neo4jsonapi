@@ -121,6 +121,31 @@ describe("ScopePredicateService", () => {
     expect(result?.params.agentScopeId).toBe("'; MATCH (n) DETACH DELETE n //");
   });
 
+  it("ORs every path of a multi-path type inside its label branch", () => {
+    const multiNpc = {
+      type: "npcs",
+      labelName: "Npc",
+      scope: {
+        rootType: "roots",
+        rootLabel: "Root",
+        path: [{ cypherLabel: "PART_OF", cypherDirection: "out", targetLabel: "Root" }],
+        alternativePaths: [
+          [
+            { cypherLabel: "IN", cypherDirection: "out", targetLabel: "Child" },
+            { cypherLabel: "PART_OF", cypherDirection: "out", targetLabel: "Root" },
+          ],
+        ],
+      },
+    } as any;
+    catalog.getAllEntities.mockReturnValue([multiNpc]);
+
+    const result = service.build({ alias: "data", scope: SCOPE });
+
+    expect(result?.cypher).toContain(
+      "(data:Npc AND (EXISTS { MATCH (data)-[:PART_OF]->(:Root { id: $agentScopeId }) } OR EXISTS { MATCH (data)-[:IN]->(:Child)-[:PART_OF]->(:Root { id: $agentScopeId }) }))",
+    );
+  });
+
   it("honours the requested alias", () => {
     catalog.getAllEntities.mockReturnValue([CHILD]);
 

@@ -210,6 +210,37 @@ export class ChunkService {
     return this.chunkRepository.findChunks({ id: params.id, nodeType: params.nodeType });
   }
 
+  /**
+   * Every chunk attached to a content node through `HAS_CHUNK`, matched by the node's id and
+   * label (`type`). Unordered; use `findChunks` when the reading order matters.
+   */
+  async findChunkByContentIdAndType(params: { id: string; type: string }): Promise<Chunk[]> {
+    return this.chunkRepository.findChunkByContentIdAndType({ id: params.id, type: params.type });
+  }
+
+  /**
+   * Single-winner claim on a content node's post-chunking pipeline: resolves `true` for exactly
+   * one caller once every chunk of the node has left the pending/in-progress states, and `false`
+   * for every other caller (a later finalise job, a concurrent one, or one that arrives while
+   * chunks are still pending). `generateGraph` enqueues one finalise job per chunk, so a content
+   * type's finalisation worker calls this before running its pipeline and stops when it gets
+   * `false`. The lock-then-check semantics live in `ChunkRepository.claimContentFinalisation`.
+   *
+   * Re-armed by `clearFinalisationClaim`, which `createChunks` calls on every (re)ingestion.
+   */
+  async claimContentFinalisation(params: { id: string; nodeType: string }): Promise<boolean> {
+    return this.chunkRepository.claimContentFinalisation({ id: params.id, nodeType: params.nodeType });
+  }
+
+  /**
+   * Re-arms `claimContentFinalisation` for a content node, so its finalisation pipeline can run
+   * again. `createChunks` already calls it on every ingestion and rebuild; a finalisation worker
+   * calls it when its run fails after claiming, so a retry is not refused by its own stale claim.
+   */
+  async clearFinalisationClaim(params: { id: string; nodeType: string }): Promise<void> {
+    await this.chunkRepository.clearFinalisationClaim({ id: params.id, nodeType: params.nodeType });
+  }
+
   async deleteChunks(params: { id: string; nodeType: string }): Promise<void> {
     const chunks = await this.chunkRepository.findChunks({
       id: params.id,

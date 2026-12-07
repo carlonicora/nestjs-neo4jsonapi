@@ -780,6 +780,63 @@ describe("AbstractRepository", () => {
     });
   });
 
+  describe("time fields", () => {
+    class TimeFieldRepository extends AbstractRepository<TestEntity, TestRelationships> {
+      protected readonly descriptor = {
+        ...createMockDescriptor(true),
+        fieldNames: ["name", "startTime"],
+        fields: {
+          name: { type: "string", required: true },
+          startTime: { type: "time" },
+        },
+      } as unknown as EntityDescriptor<TestEntity, TestRelationships>;
+    }
+
+    const buildRepo = () =>
+      new TimeFieldRepository(
+        neo4jService as unknown as Neo4jService,
+        securityService as unknown as SecurityService,
+        clsService as unknown as ClsService,
+      );
+
+    it("casts a time field with localtime() on create", async () => {
+      const mockQuery = createMockQuery({ companyId: TEST_IDS.companyId, currentUserId: TEST_IDS.userId });
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.validateRelatedNodes.mockResolvedValue(undefined);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().create({
+        id: TEST_IDS.entityId,
+        name: "Meeting",
+        startTime: "09:30",
+        author: TEST_IDS.relatedId,
+      });
+
+      expect(mockQuery.query).toContain("startTime: localtime($startTime)");
+      expect(mockQuery.queryParams.startTime).toBe("09:30");
+    });
+
+    it("casts a time field with localtime() on put", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().put({ id: TEST_IDS.entityId, name: "Meeting", startTime: "09:30" });
+
+      expect(mockQuery.query).toContain("testEntity.startTime = localtime($startTime)");
+    });
+
+    it("casts a time field with localtime() on patch", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().patch({ id: TEST_IDS.entityId, startTime: "14:05" });
+
+      expect(mockQuery.query).toContain("testEntity.startTime = localtime($startTime)");
+    });
+  });
+
   describe("delete", () => {
     it("should delete entity with company relationship", async () => {
       const mockQuery = createMockQuery();

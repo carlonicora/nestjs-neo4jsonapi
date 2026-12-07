@@ -1,12 +1,18 @@
 import { BadRequestException, HttpException, HttpStatus, OnModuleInit } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
-import { EntityDescriptor, RelationshipDef } from "../../../common/interfaces/entity.schema.interface";
+import {
+  CypherType,
+  EntityDescriptor,
+  FieldDef,
+  RelationshipDef,
+} from "../../../common/interfaces/entity.schema.interface";
 import { relatedNodeRule, RelatedNodeRule } from "../../../common/registries/entity-tenancy.registry";
 import { modelRegistry } from "../../../common/registries/registry";
 import { JsonApiCursorInterface } from "../../jsonapi/interfaces/jsonapi.cursor.interface";
 import { SecurityService } from "../../security/services/security.service";
 import { buildFilterClauses } from "../helpers/build-filter-clauses";
 import { buildFulltextTerm } from "../helpers/build-fulltext-term";
+import { mergeQueryParams } from "../helpers/merge-query-params";
 import {
   buildLegacyOrderByClause,
   buildListOrderByClause,
@@ -17,6 +23,20 @@ import {
 import { updateRelationshipQuery } from "../queries/update.relationship";
 import { Neo4jService } from "../services/neo4j.service";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
+
+/** Keys every include item map writes beside its segments (`node`, `hasParent`, `discTarget`); EntityFactory reads them. */
+const INCLUDE_ITEM_RESERVED_KEYS: ReadonlySet<string> = new Set(["node", "hasParent", "discTarget"]);
+
+/** One resolved segment of a relationship's nested `include` tree (see `buildIncludeTree`). */
+export type IncludeBranch = {
+  relationship: string;
+  direction: "in" | "out";
+  labelName: string;
+  /** To-many hop: a list comprehension; to-one: `head([...])`. */
+  many: boolean;
+  externalSource: boolean;
+  children: Map<string, IncludeBranch>;
+};
 
 /**
  * Abstract base repository for Neo4j entities
@@ -216,6 +236,11 @@ export abstract class AbstractRepository<
    * - MANY relationships: aggregates edge props FIRST, then UNWINDs nodes for inclusion
    *
    * This ensures readOne() gets complete edge props collections even with multiple related entities.
+   *
+   * A `many` relationship declaring `readAs: "list"` is not matched here: it is read as list
+   * columns (see `buildListColumns()`) appended to the RETURN after every other column, so they
+   * are evaluated after any WITH / UNWIND this statement emits and never multiply rows. Without
+   * such a relationship the statement is unchanged.
    */
   protected buildReturnStatement(): string {
     const { nodeName, labelName } = this.descriptor.model;
@@ -226,6 +251,7 @@ export abstract class AbstractRepository<
     const emittedIncludeAliases = new Set<string>();
     const collectParts: string[] = []; // For MANY relationships with edge fields
     const manyRelationshipsWithFields: Array<{ name: string; relatedNodeName: string }> = [];
+    const listParts: string[] = []; // `readAs: "list"` relationships, appended to the RETURN
 
     // Match company relationship only for company-scoped entities
     if (isCompanyScoped) {
@@ -241,6 +267,12 @@ export abstract class AbstractRepository<
       }
       const relatedNodeName = `${nodeName}_${name}`;
       const relAlias = `${nodeName}_${name}_relationship`;
+
+      // Opted-in list read: no MATCH, list columns appended to the RETURN below.
+      if (rel.readAs === "list" && rel.cardinality === "many") {
+        listParts.push(...this.buildListColumns(name, rel));
+        continue;
+      }
       // Use OPTIONAL MATCH for: many cardinality OR optional single relationships (required: false)
       const isOptional = rel.cardinality === "many" || rel.required === false;
       const matchType = isOptional ? "OPTIONAL MATCH" : "MATCH";
@@ -374,6 +406,8 @@ export abstract class AbstractRepository<
       }
     }
 
+    const listSuffix = listParts.length > 0 ? `, ${listParts.join(", ")}` : "";
+
     // Build the final query
     if (collectParts.length > 0) {
       // Aggregate MANY relationships with edge props FIRST (reduces to 1 row)
@@ -396,12 +430,177 @@ export abstract class AbstractRepository<
         const asIndex = part.indexOf(" AS ");
         return asIndex >= 0 ? part.substring(asIndex + 4) : part;
       });
-      query += `RETURN ${returnPartsForReturn.join(", ")}, ${edgePropsCollectionNames.join(", ")}`;
+      query += `RETURN ${returnPartsForReturn.join(", ")}, ${edgePropsCollectionNames.join(", ")}${listSuffix}`;
     } else {
-      query += `RETURN ${returnParts.join(", ")}`;
+      query += `RETURN ${returnParts.join(", ")}${listSuffix}`;
     }
 
     return query;
+  }
+
+  /**
+   * The RETURN columns of a `many` relationship declaring `readAs: "list"`; they reference only
+   * the root node alias, so they stay valid after any WITH that carries it.
+   * - `<root>_<name>`: one pattern-comprehension column holding a list. Each item is the related
+   *   node (id-only map for an externalSource relationship), or, when the relationship has nested
+   *   includes or a polymorphic discriminator, an item map `{ node, <segment>: …, hasParent,
+   *   discTarget }`. EntityFactory reads an item map's keys as the `<alias>_<key>` columns of that item.
+   * - `<root>_<name>_edgePropsCollection` when the relationship has edge fields:
+   *   `[{ nodeId, edgeProps }]`, always complete.
+   * Nested includes form a tree (shared prefixes once): a to-many segment is a list comprehension,
+   * a to-one segment `head([...])`, both keys of the item map.
+   *
+   * The pattern of the relationship is the same text in both columns, so an override may
+   * string-replace it (e.g. to add a property predicate to the target node).
+   */
+  protected buildListColumns(name: string, rel: RelationshipDef): string[] {
+    const { nodeName } = this.descriptor.model;
+    const relatedNodeName = `${nodeName}_${name}`;
+    const relAlias = `${nodeName}_${name}_relationship`;
+    const hasFields = !!(rel.fields && rel.fields.length > 0);
+    const relPattern = hasFields ? `[${relAlias}:${rel.relationship}]` : `[:${rel.relationship}]`;
+
+    // Multi-label polymorphic: no label on the target, filtered by the registered candidate labels.
+    const isMultiLabelPoly = !!(rel.polymorphic && !rel.polymorphic.discriminatorRelationship);
+    const labelConstraint = isMultiLabelPoly ? "" : `:${rel.model.labelName}`;
+    const pattern =
+      rel.direction === "in"
+        ? `(${nodeName})<-${relPattern}-(${relatedNodeName}${labelConstraint})`
+        : `(${nodeName})-${relPattern}->(${relatedNodeName}${labelConstraint})`;
+    const where = isMultiLabelPoly ? ` WHERE any(l IN labels(${relatedNodeName}) WHERE l IN $polyLabels_${name})` : "";
+
+    const itemEntries: string[] = [];
+    for (const [segment, branch] of this.buildIncludeTree(rel)) {
+      itemEntries.push(`${segment}: ${this.includeExpression(relatedNodeName, segment, branch)}`);
+    }
+
+    // Polymorphic discriminator: existence of the discriminator edge, and optionally its target.
+    const discRel = rel.polymorphic?.discriminatorRelationship;
+    if (discRel) {
+      const discDir = rel.polymorphic?.discriminatorDirection ?? "out";
+      itemEntries.push(
+        discDir === "out"
+          ? `hasParent: EXISTS((${relatedNodeName})-[:${discRel}]->())`
+          : `hasParent: EXISTS((${relatedNodeName})<-[:${discRel}]-())`,
+      );
+      if (rel.polymorphic?.includeDiscriminatorTarget) {
+        const discTargetNodeName = `${relatedNodeName}_discTarget`;
+        const discTargetPattern =
+          discDir === "out"
+            ? `(${relatedNodeName})-[:${discRel}]->(${discTargetNodeName}:${rel.model.labelName})`
+            : `(${relatedNodeName})<-[:${discRel}]-(${discTargetNodeName}:${rel.model.labelName})`;
+        itemEntries.push(
+          `discTarget: head([${discTargetPattern} | ${this.relatedNodeExpression(discTargetNodeName, rel.externalSource)}])`,
+        );
+      }
+    }
+
+    const node = this.relatedNodeExpression(relatedNodeName, rel.externalSource);
+    const item = itemEntries.length > 0 ? `{ node: ${node}, ${itemEntries.join(", ")} }` : node;
+    const columns = [`[${pattern}${where} | ${item}] AS ${relatedNodeName}`];
+
+    if (hasFields) {
+      const edgePropsFields = rel.fields!.map((f) => `${f.name}: ${relAlias}.${f.name}`).join(", ");
+      columns.push(
+        `[${pattern}${where} | { nodeId: ${relatedNodeName}.id, edgeProps: {${edgePropsFields}} }] AS ${nodeName}_${name}_edgePropsCollection`,
+      );
+    }
+    return columns;
+  }
+
+  /**
+   * The nested `include` paths of a `readAs: "list"` relationship (see `buildListColumns()`) as a
+   * tree keyed by segment, shared prefixes
+   * merged. Each segment is resolved on the target descriptor, by JSON:API type first, as
+   * EntityFactory and DescriptorBasedSerialiser do: the type is the registry's unique key, while a
+   * nodeName is shared by a projection of the same label (e.g. a portal view), and get(nodeName)
+   * answers with whichever registered last.
+   *
+   * Throws on a descriptor authoring error (unknown segment, unregistered target, expansion past an
+   * externalSource node): a programming defect surfaced at query-build time, not an HTTP condition.
+   */
+  protected buildIncludeTree(rel: RelationshipDef): Map<string, IncludeBranch> {
+    const tree = new Map<string, IncludeBranch>();
+    for (const path of rel.include ?? []) {
+      let level = tree;
+      let currentNodeName = rel.model.nodeName;
+      let currentType: string | undefined = rel.model.type;
+      const segments = path.split(".");
+      for (const [segmentIndex, segment] of segments.entries()) {
+        if (INCLUDE_ITEM_RESERVED_KEYS.has(segment)) {
+          throw new Error(
+            `include "${path}": segment "${segment}" is reserved; an include item map already uses the keys ` +
+              `${[...INCLUDE_ITEM_RESERVED_KEYS].join(", ")}. Rename the relationship key.`,
+          );
+        }
+        const targetModel =
+          (currentType ? modelRegistry.getByType(currentType) : undefined) ?? modelRegistry.get(currentNodeName);
+        const single = (targetModel?.singleChildrenRelationships ?? []).find((r) => r.relationshipName === segment);
+        const nested = single ?? (targetModel?.childrenRelationships ?? []).find((r) => r.relationshipName === segment);
+        if (!nested || !nested.relationship || !nested.direction) {
+          throw new Error(
+            `include "${path}": relationship "${segment}" not found on "${currentNodeName}". ` +
+              `Each include segment must be a relationship key on the target descriptor.`,
+          );
+        }
+        const labelName = (
+          (nested.type ? modelRegistry.getByType(nested.type) : undefined) ?? modelRegistry.get(nested.nodeName)
+        )?.labelName;
+        if (!labelName) {
+          throw new Error(
+            `include "${path}": target model "${nested.nodeName}" for segment "${segment}" is not registered. ` +
+              `Ensure the related entity's module is loaded so its model is in the registry.`,
+          );
+        }
+        if (nested.externalSource && segmentIndex < segments.length - 1) {
+          throw new Error(
+            `include "${path}": relationship "${segment}" on "${currentNodeName}" is an externalSource ` +
+              `relationship; its node is projected as id + labels only and cannot be expanded further.`,
+          );
+        }
+        let branch = level.get(segment);
+        if (!branch) {
+          branch = {
+            relationship: nested.relationship,
+            direction: nested.direction,
+            labelName,
+            many: !single && nested.cardinality !== "one",
+            externalSource: !!nested.externalSource,
+            children: new Map(),
+          };
+          level.set(segment, branch);
+        }
+        level = branch.children;
+        currentNodeName = nested.nodeName;
+        currentType = nested.type;
+      }
+    }
+    return tree;
+  }
+
+  /**
+   * The Cypher expression of one nested include segment rooted on `parentAlias`: a list
+   * comprehension for a to-many segment, `head([...])` for a to-one one. Each item is the node,
+   * or `{ node, <child segment>: … }` when the segment has deeper includes.
+   */
+  protected includeExpression(parentAlias: string, segment: string, branch: IncludeBranch): string {
+    const alias = `${parentAlias}_${segment}`;
+    const pattern =
+      branch.direction === "in"
+        ? `(${parentAlias})<-[:${branch.relationship}]-(${alias}:${branch.labelName})`
+        : `(${parentAlias})-[:${branch.relationship}]->(${alias}:${branch.labelName})`;
+    const node = this.relatedNodeExpression(alias, branch.externalSource);
+    const children = [...branch.children].map(
+      ([childSegment, childBranch]) => `${childSegment}: ${this.includeExpression(alias, childSegment, childBranch)}`,
+    );
+    const item = children.length > 0 ? `{ node: ${node}, ${children.join(", ")} }` : node;
+    const list = `[${pattern} | ${item}]`;
+    return branch.many ? list : `head(${list})`;
+  }
+
+  /** A related node inside an expression: the node itself, or its id-only map for an externalSource relationship. */
+  protected relatedNodeExpression(alias: string, externalSource?: boolean): string {
+    return externalSource ? this.idOnlyNodeExpression(alias) : alias;
   }
 
   /**
@@ -526,6 +725,18 @@ export abstract class AbstractRepository<
   }
 
   /**
+   * Field name → descriptor type, passed to `buildFilterClauses` so a filter on a
+   * "date" / "datetime" / "time" field casts its bound value to the stored Neo4j temporal.
+   */
+  protected filterFieldTypes(): Record<string, CypherType> {
+    const fieldTypes: Record<string, CypherType> = {};
+    for (const [name, def] of Object.entries(this.descriptor.fields ?? {}) as [string, FieldDef | undefined][]) {
+      if (def?.type) fieldTypes[name] = def.type;
+    }
+    return fieldTypes;
+  }
+
+  /**
    * Fulltext branch shared by `find` and `findByRelated`.
    *
    * Every hit passes the SAME `buildDefaultMatch()` + `buildUserHasAccess()` as the
@@ -616,6 +827,13 @@ export abstract class AbstractRepository<
    *     string when present; with a term it orders the search results, then `score DESC`, then id
    *   - sortExpressions: Record<string, CodeOrderBy> → code-authored ORDER BY keys for sort fields that
    *     are not a plain property (a rank); used only with orderByFields. Omitting it builds the identical query
+   *   - extraWhere: ExtraWhereCondition → a caller-built condition on the entity node, wrapped in parentheses
+   *     and AND-ed with `filters` in both the default and the full-text branch, so it narrows the rows
+   *     BEFORE the cursor (the page limit counts only matching rows). `extraWhere.clause` is caller-written
+   *     code that must never contain request input: every value goes in `extraWhere.params`, which are
+   *     merged into the query parameters. Omitting it builds the identical query. A param whose name is
+   *     already bound (companyId, currentUserId, term, a filter param) or reserved (cursor, take) is
+   *     ignored and an error is logged: the framework value wins
    */
   async find(params: {
     fetchAll?: boolean;
@@ -626,6 +844,8 @@ export abstract class AbstractRepository<
     sortExpressions?: Record<string, CodeOrderBy>;
     filters?: FilterCriterion[];
     cursor?: JsonApiCursorInterface;
+    /** Caller-written, parameterised condition AND-ed with `filters`; never request input in `clause`. */
+    extraWhere?: ExtraWhereCondition;
   }): Promise<T[]> {
     const { nodeName } = this.descriptor.model;
     const query = this.neo4j.initQuery({
@@ -644,8 +864,16 @@ export abstract class AbstractRepository<
       nodeAlias: nodeName,
       filters: params.filters ?? [],
       paramPrefix: "filter",
+      fieldTypes: this.filterFieldTypes(),
     });
-    query.queryParams = { ...query.queryParams, ...filterResult.params };
+    query.queryParams = mergeQueryParams({ ...query.queryParams, ...filterResult.params }, params.extraWhere?.params, {
+      source: "extraWhere",
+      onCollision: "frameworkWins",
+    });
+
+    const whereClause = [filterResult.clause, params.extraWhere ? `(${params.extraWhere.clause})` : ""]
+      .filter(Boolean)
+      .join(" AND ");
 
     const orderByClause =
       params.orderByFields && params.orderByFields.length
@@ -658,14 +886,14 @@ export abstract class AbstractRepository<
 
     if (params.term && this.descriptor.fulltextIndexName) {
       query.query += this.buildFulltextAccessCheckedMatch({
-        filterClause: filterResult.clause,
+        filterClause: whereClause,
         orderByClause: this.buildSearchOrderByClause(params.orderByFields, params.sortExpressions),
       });
     } else {
       query.query += `
       ${this.buildDefaultMatch()}
       ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
-      ${filterResult.clause ? `WHERE ${filterResult.clause}` : ""}
+      ${whereClause ? `WHERE ${whereClause}` : ""}
 
       ${orderByClause}
     `;
@@ -745,7 +973,9 @@ export abstract class AbstractRepository<
    * @param extraWhere - Optional caller-built WHERE condition on the entity node, AND-ed with `filters`
    *   in both the default and the full-text branch. `extraWhere.clause` is caller-written code that
    *   must never contain request input: every value goes in `extraWhere.params`, which are merged into
-   *   the query parameters. Omitting it builds the identical query as before.
+   *   the query parameters. Omitting it builds the identical query as before. A param whose name is
+   *   already bound (companyId, currentUserId, term, relatedIds, a filter param) or reserved (cursor, take)
+   *   replaces the bound value, as it always has, and a warning is logged.
    *
    * @param sortExpressions - Optional code-authored ORDER BY keys (`codeOrderBy(...)`) for sort fields
    *   that are not a plain property (a rank); used only with `orderByFields`. Omitting it builds the
@@ -804,8 +1034,12 @@ export abstract class AbstractRepository<
         ...(params.updatedSince ? [{ field: "updatedAt", op: "gt" as const, value: params.updatedSince }] : []),
       ],
       paramPrefix: "filter",
+      fieldTypes: this.filterFieldTypes(),
     });
-    query.queryParams = { ...query.queryParams, ...filterResult.params, ...(params.extraWhere?.params ?? {}) };
+    query.queryParams = mergeQueryParams({ ...query.queryParams, ...filterResult.params }, params.extraWhere?.params, {
+      source: "extraWhere",
+      onCollision: "callerWins",
+    });
 
     const whereClause = [filterResult.clause, params.extraWhere ? `(${params.extraWhere.clause})` : ""]
       .filter(Boolean)
@@ -910,6 +1144,7 @@ export abstract class AbstractRepository<
       nodeAlias: nodeName,
       filters: params.filters ?? [],
       paramPrefix: "filter",
+      fieldTypes: this.filterFieldTypes(),
     });
     query.queryParams = { ...query.queryParams, ...filterResult.params };
 
@@ -1049,7 +1284,9 @@ export abstract class AbstractRepository<
       .map((fieldName) => {
         const fieldDef = fields[fieldName as keyof typeof fields];
         const fieldType = fieldDef?.type;
-        if (fieldType === "datetime") {
+        if (fieldType === "time") {
+          return `${fieldName}: localtime($${fieldName})`;
+        } else if (fieldType === "datetime") {
           return `${fieldName}: datetime($${fieldName})`;
         } else if (fieldType === "date") {
           return `${fieldName}: date(left($${fieldName}, 10))`;
@@ -1167,7 +1404,9 @@ export abstract class AbstractRepository<
       .map((fieldName) => {
         const fieldDef = fields[fieldName as keyof typeof fields];
         const fieldType = fieldDef?.type;
-        if (fieldType === "datetime") {
+        if (fieldType === "time") {
+          return `${nodeName}.${fieldName} = localtime($${fieldName})`;
+        } else if (fieldType === "datetime") {
           return `${nodeName}.${fieldName} = datetime($${fieldName})`;
         } else if (fieldType === "date") {
           return `${nodeName}.${fieldName} = date(left($${fieldName}, 10))`;
@@ -1289,7 +1528,9 @@ export abstract class AbstractRepository<
       .map((fieldName) => {
         const fieldDef = fields[fieldName as keyof typeof fields];
         const fieldType = fieldDef?.type;
-        if (fieldType === "datetime") {
+        if (fieldType === "time") {
+          return `${nodeName}.${fieldName} = localtime($${fieldName})`;
+        } else if (fieldType === "datetime") {
           return `${nodeName}.${fieldName} = datetime($${fieldName})`;
         } else if (fieldType === "date") {
           return `${nodeName}.${fieldName} = date(left($${fieldName}, 10))`;

@@ -15,6 +15,7 @@ export const TYPE_TO_OP_ALLOWED: Record<string, Set<string>> = {
   boolean: new Set(["eq", "ne", "isNull", "isNotNull"]),
   date: new Set(["eq", "ne", "gt", "gte", "lt", "lte", "isNull", "isNotNull"]),
   datetime: new Set(["eq", "ne", "gt", "gte", "lt", "lte", "isNull", "isNotNull"]),
+  time: new Set(["eq", "ne", "gt", "gte", "lt", "lte", "isNull", "isNotNull"]),
 };
 
 /**

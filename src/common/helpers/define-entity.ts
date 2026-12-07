@@ -61,6 +61,32 @@ function convertNeo4jDate(value: any): string | null {
 }
 
 /**
+ * Convert a Neo4j LocalTime to the canonical "HH:mm" string (24-hour, no seconds).
+ *
+ * Accepts a driver LocalTime (its `hour` / `minute` are numbers or driver Integers)
+ * and a value already stored as an "HH:mm" or "HH:mm:ss" string. Seconds and
+ * nanoseconds are dropped. Anything else returns null.
+ */
+function convertNeo4jTime(value: any): string | null {
+  if (value === null || value === undefined) return null;
+
+  const pad = (part: number) => String(part).padStart(2, "0");
+
+  if (typeof value === "string") {
+    const match = /^(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(value);
+    return match ? `${match[1]}:${match[2]}` : null;
+  }
+
+  if (typeof value === "object" && value.hour !== undefined && value.minute !== undefined) {
+    const hour = convertNeo4jNumber(value.hour);
+    const minute = convertNeo4jNumber(value.minute);
+    if (typeof hour === "number" && typeof minute === "number") return `${pad(hour)}:${pad(minute)}`;
+  }
+
+  return null;
+}
+
+/**
  * Convert Neo4j DateTime to JavaScript Date object.
  *
  * Neo4j's DateTime / ZonedDateTime classes implement .toString() returning ISO
@@ -107,6 +133,8 @@ export function convertFieldValue(value: any, type: CypherType): any {
       return convertNeo4jDate(value);
     case "datetime":
       return convertNeo4jDateTime(value);
+    case "time":
+      return convertNeo4jTime(value);
     case "number[]":
       return Array.isArray(value) ? value.map(convertNeo4jNumber) : value;
     case "date[]":
@@ -263,11 +291,18 @@ export function defineEntity<T>() {
     }
 
     for (const [relName, rel] of Object.entries(relationships)) {
+      if (rel.readAs === "list" && rel.cardinality !== "many") {
+        throw new Error(
+          `defineEntity(${type}): relationship "${relName}" declares readAs: "list"; ` +
+            `it is only supported on a cardinality "many" relationship.`,
+        );
+      }
       if (!rel.include || rel.include.length === 0) continue;
-      if (rel.fields && rel.fields.length > 0) {
+      if (rel.fields && rel.fields.length > 0 && rel.readAs !== "list") {
         throw new Error(
           `defineEntity(${type}): relationship "${relName}" declares both edge "fields" and "include"; ` +
-            `nested include on an edge-property relationship is not supported (v1).`,
+            `nested include on an edge-property relationship is not supported (v1). ` +
+            `Declare readAs: "list" on the relationship to read it as a list column, which supports both.`,
         );
       }
       if (rel.externalSource) {
@@ -356,6 +391,7 @@ export function defineEntity<T>() {
           cardinality: rel.cardinality,
           required: rel.required,
           externalSource: rel.externalSource,
+          ...(rel.readAs ? { readAs: rel.readAs } : {}),
         });
       }
     }

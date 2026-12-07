@@ -801,6 +801,72 @@ describe("JsonApiService", () => {
       expect(result.data.relationships.tags.data[1]).toEqual({ type: "tags", id: "t2" });
     });
 
+    it("a to-many edge item keeps its meta while its own nested relationships are serialised and included", async () => {
+      const userBuilder = {
+        type: "users",
+        id: "id",
+        attributes: { name: "name" },
+        create: vi.fn().mockReturnValue({ type: "users", id: "id", attributes: { name: "name" } }),
+      };
+      const turnBuilder = {
+        type: "turns",
+        id: "id",
+        attributes: { name: "name" },
+        create: vi.fn().mockReturnValue({
+          type: "turns",
+          id: "id",
+          attributes: { name: "name" },
+          relationships: {
+            owner: { data: userBuilder },
+            user: { data: userBuilder, name: "users" },
+          },
+        }),
+      };
+      const data = {
+        id: "r1",
+        name: "Alpha",
+        turn: [
+          { id: "t1", name: "One", owner: { id: "u1", name: "Owner" }, user: [{ id: "u2", name: "Member" }] },
+          { id: "t2", name: "Two", owner: { id: "u1", name: "Owner" } },
+        ],
+        turnEdgeProps: {
+          t1: { isFirst: true, note: "opening" },
+          t2: { isFirst: false, note: null },
+        },
+      };
+      const builder = {
+        type: "rounds",
+        id: "id",
+        attributes: { name: "name" },
+        relationships: {
+          turn: {
+            data: turnBuilder,
+            name: "turns",
+            perItemMeta: true,
+            edgePropsKey: "turnEdgeProps",
+            edgeFields: [{ name: "isFirst" }, { name: "note" }],
+          },
+        },
+      };
+
+      const result = asDocument(await service.serialise(data, builder as any, "https://api.example.com/rounds"));
+
+      expect(result.data.relationships.turns.data).toEqual([
+        { type: "turns", id: "t1", meta: { isFirst: true, note: "opening" } },
+        { type: "turns", id: "t2", meta: { isFirst: false } },
+      ]);
+      const included = (result as any).included as any[];
+      const t1 = included.find((r) => r.type === "turns" && r.id === "t1");
+      expect(t1.relationships.owner.data).toEqual({ type: "users", id: "u1" });
+      expect(t1.relationships.users.data).toEqual([{ type: "users", id: "u2" }]);
+      expect(
+        included
+          .filter((r) => r.type === "users")
+          .map((r) => r.id)
+          .sort(),
+      ).toEqual(["u1", "u2"]);
+    });
+
     it("should handle forceSingle on array relationships", async () => {
       const userBuilder = {
         type: "users",

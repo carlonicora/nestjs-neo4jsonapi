@@ -101,6 +101,39 @@ describe("TraverseTool", () => {
     expect(out.items[0]).toMatchObject({ id: "o1", type: "orders", summary: "#o1" });
   });
 
+  it("returns a malformed datetime filter value as a tool error and never reads", async () => {
+    targetSvc.findRelatedRecordsByEdge.mockClear();
+    const tool = new TraverseTool(factory, {} as any, {} as any, {} as any, formatter, {} as any);
+    const out: any = await tool.invoke(
+      {
+        fromType: "accounts",
+        fromId: "a1",
+        relationship: "orders",
+        filters: [{ field: "createdAt", op: "in", value: ["2024-01-15T10:30:00Z", "next week"] }],
+      },
+      ctx,
+      [{ tool: "describe_entity", input: { type: "accounts" }, durationMs: 0 }],
+    );
+    // The tools refuse "in" on a datetime field before the value is checked.
+    expect(out.error).toContain('Operator "in" is not valid for field "createdAt"');
+    expect(targetSvc.findRelatedRecordsByEdge).not.toHaveBeenCalled();
+
+    const outGte: any = await tool.invoke(
+      {
+        fromType: "accounts",
+        fromId: "a1",
+        relationship: "orders",
+        filters: [{ field: "createdAt", op: "gte", value: "next week" }],
+      },
+      ctx,
+      [{ tool: "describe_entity", input: { type: "accounts" }, durationMs: 0 }],
+    );
+    expect(outGte.error).toContain(
+      'Invalid filter value "next week" for datetime field "createdAt". Expected an ISO 8601 datetime',
+    );
+    expect(targetSvc.findRelatedRecordsByEdge).not.toHaveBeenCalled();
+  });
+
   it("fetches limit+1, slices to limit, and flags hasMore + note when more records exist", async () => {
     targetSvc.findRelatedRecordsByEdge.mockClear();
     targetSvc.findRelatedRecordsByEdge.mockResolvedValueOnce([

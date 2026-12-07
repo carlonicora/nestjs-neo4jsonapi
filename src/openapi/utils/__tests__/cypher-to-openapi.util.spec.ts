@@ -30,6 +30,11 @@ describe("cypher-to-openapi.util", () => {
         expect(result).toEqual({ type: "string", format: "date-time" });
       });
 
+      it("should map time to an HH:mm string with a pattern and example, never format time", () => {
+        const result = cypherTypeToOpenApi("time");
+        expect(result).toEqual({ type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", example: "09:30" });
+      });
+
       it("should map json to OpenAPI object with additionalProperties", () => {
         const result = cypherTypeToOpenApi("json");
         expect(result).toEqual({ type: "object", additionalProperties: true });
@@ -93,6 +98,7 @@ describe("cypher-to-openapi.util", () => {
         "boolean",
         "date",
         "datetime",
+        "time",
         "json",
         "string[]",
         "number[]",

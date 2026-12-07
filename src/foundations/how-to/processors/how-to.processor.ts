@@ -6,7 +6,6 @@ import { AiStatus } from "../../../common/enums/ai.status";
 import { QueueId } from "../../../config/enums/queue.id";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
-import { ChunkRepository } from "../../chunk/repositories/chunk.repository";
 import { ChunkService } from "../../chunk/services/chunk.service";
 import { howToMeta } from "../entities/how-to.meta";
 import { HowToService } from "../services/how-to.service";
@@ -18,7 +17,6 @@ export class HowToProcessor extends WorkerHost {
   constructor(
     private readonly logger: AppLoggingService,
     private readonly howToService: HowToService,
-    private readonly chunkRepository: ChunkRepository,
     private readonly cls: ClsService,
     private readonly chunkService: ChunkService,
     configService: ConfigService<BaseConfigInterface>,
@@ -66,7 +64,7 @@ export class HowToProcessor extends WorkerHost {
     // count only rejects jobs that run WHILE chunking is in flight — under a backlog the rest
     // all re-run the pipeline. The claim subsumes the pending-chunk check.
     // Mark completed when all chunks are done.
-    const claimed = await this.chunkRepository.claimContentFinalisation({
+    const claimed = await this.chunkService.claimContentFinalisation({
       id: params.howToId,
       nodeType: howToMeta.labelName,
     });
@@ -90,7 +88,7 @@ export class HowToProcessor extends WorkerHost {
       });
     } catch (error) {
       // Release the latch taken above, or a BullMQ retry would find it held and no-op.
-      await this.chunkRepository.clearFinalisationClaim({
+      await this.chunkService.clearFinalisationClaim({
         id: params.howToId,
         nodeType: howToMeta.labelName,
       });

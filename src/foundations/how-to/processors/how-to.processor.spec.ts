@@ -2,10 +2,10 @@ import { ConfigService } from "@nestjs/config";
 import { Job } from "bullmq";
 import { ClsService } from "nestjs-cls";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockedObject } from "vitest";
 import { AiStatus } from "../../../common/enums/ai.status";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
-import { ChunkRepository } from "../../chunk/repositories/chunk.repository";
 import { ChunkService } from "../../chunk/services/chunk.service";
 import { HowToService } from "../services/how-to.service";
 import { HowToProcessor } from "./how-to.processor";
@@ -21,11 +21,9 @@ describe("HowToProcessor", () => {
   let cls: ClsService & { run: ReturnType<typeof vi.fn>; set: ReturnType<typeof vi.fn> };
   let clsValues: Record<string, unknown>;
   let howToService: { updateAiStatus: ReturnType<typeof vi.fn> };
-  let chunkRepository: {
-    claimContentFinalisation: ReturnType<typeof vi.fn>;
-    clearFinalisationClaim: ReturnType<typeof vi.fn>;
-  };
-  let chunkService: { propagateAndEmbedDates: ReturnType<typeof vi.fn> };
+  let chunkService: MockedObject<
+    Pick<ChunkService, "claimContentFinalisation" | "clearFinalisationClaim" | "propagateAndEmbedDates">
+  >;
 
   const build = (jobNames?: { process?: { HowTo?: string } }) => {
     logger = { debug: vi.fn(), error: vi.fn() };
@@ -38,18 +36,17 @@ describe("HowToProcessor", () => {
       get: vi.fn((key: string) => clsValues[key]),
     } as unknown as ClsService & { run: ReturnType<typeof vi.fn>; set: ReturnType<typeof vi.fn> };
     howToService = { updateAiStatus: vi.fn(async () => undefined) };
-    chunkRepository = {
+    chunkService = {
       claimContentFinalisation: vi.fn(async () => true),
       clearFinalisationClaim: vi.fn(async () => undefined),
+      propagateAndEmbedDates: vi.fn(async () => undefined),
     };
-    chunkService = { propagateAndEmbedDates: vi.fn(async () => undefined) };
 
     const configService = { get: vi.fn(() => jobNames) } as unknown as ConfigService<BaseConfigInterface>;
 
     return new HowToProcessor(
       logger as unknown as AppLoggingService,
       howToService as unknown as HowToService,
-      chunkRepository as unknown as ChunkRepository,
       cls,
       chunkService as unknown as ChunkService,
       configService,
@@ -130,7 +127,7 @@ describe("HowToProcessor", () => {
 
       await processor.process(createMockJob("app:process_howto"));
 
-      expect(chunkRepository.claimContentFinalisation).toHaveBeenCalledTimes(1);
+      expect(chunkService.claimContentFinalisation).toHaveBeenCalledTimes(1);
     });
 
     it("should reject the default job name when a custom one is configured", async () => {
@@ -207,7 +204,7 @@ describe("HowToProcessor", () => {
     it("should claim the finalisation latch", async () => {
       await processor.process(createMockJob(DEFAULT_JOB_NAME));
 
-      expect(chunkRepository.claimContentFinalisation).toHaveBeenCalledWith({
+      expect(chunkService.claimContentFinalisation).toHaveBeenCalledWith({
         id: MOCK_HOWTO_ID,
         nodeType: "HowTo",
       });
@@ -233,7 +230,7 @@ describe("HowToProcessor", () => {
 
     describe("when the claim is taken", () => {
       beforeEach(() => {
-        chunkRepository.claimContentFinalisation.mockResolvedValue(true);
+        chunkService.claimContentFinalisation.mockResolvedValue(true);
       });
 
       it("should update AI status to Completed when all chunks are done", async () => {
@@ -247,7 +244,7 @@ describe("HowToProcessor", () => {
 
       it("should claim, mark InProgress, propagate dates, then mark Completed in order", async () => {
         const calls: string[] = [];
-        chunkRepository.claimContentFinalisation.mockImplementation(async () => {
+        chunkService.claimContentFinalisation.mockImplementation(async () => {
           calls.push("claim");
           return true;
         });
@@ -277,7 +274,7 @@ describe("HowToProcessor", () => {
 
     describe("when the claim is already held", () => {
       beforeEach(() => {
-        chunkRepository.claimContentFinalisation.mockResolvedValue(false);
+        chunkService.claimContentFinalisation.mockResolvedValue(false);
       });
 
       it("should not complete processing when another job holds the claim", async () => {
@@ -297,7 +294,7 @@ describe("HowToProcessor", () => {
 
   describe("error handling", () => {
     it("should propagate error from claiming the finalisation latch", async () => {
-      chunkRepository.claimContentFinalisation.mockRejectedValue(new Error("Failed to get chunks"));
+      chunkService.claimContentFinalisation.mockRejectedValue(new Error("Failed to get chunks"));
 
       await expect(processor.process(createMockJob(DEFAULT_JOB_NAME))).rejects.toThrow("Failed to get chunks");
     });
@@ -321,7 +318,7 @@ describe("HowToProcessor", () => {
 
       await expect(processor.process(createMockJob(DEFAULT_JOB_NAME))).rejects.toThrow("Failed to propagate dates");
 
-      expect(chunkRepository.clearFinalisationClaim).toHaveBeenCalledWith({
+      expect(chunkService.clearFinalisationClaim).toHaveBeenCalledWith({
         id: MOCK_HOWTO_ID,
         nodeType: "HowTo",
       });
@@ -336,7 +333,7 @@ describe("HowToProcessor", () => {
 
       await expect(processor.process(createMockJob(DEFAULT_JOB_NAME))).rejects.toThrow("Failed to update status");
 
-      expect(chunkRepository.clearFinalisationClaim).toHaveBeenCalledWith({
+      expect(chunkService.clearFinalisationClaim).toHaveBeenCalledWith({
         id: MOCK_HOWTO_ID,
         nodeType: "HowTo",
       });

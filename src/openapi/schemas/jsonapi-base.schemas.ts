@@ -12,6 +12,7 @@ export type RefObject = OpenApiRefObject;
 export interface JsonApiSchemaObject {
   type?: string;
   format?: string;
+  pattern?: string;
   required?: string[];
   properties?: Record<string, JsonApiSchemaObject | RefObject>;
   description?: string;

@@ -117,6 +117,8 @@ export abstract class AbstractService<
     limit?: number;
     term?: string;
     fetchAll?: boolean;
+    /** Caller-written, parameterised condition AND-ed with `filters` before the limit; see repository `find`. */
+    extraWhere?: ExtraWhereCondition;
   }): Promise<T[]> {
     return this.repository.find({
       filters: params.filters,
@@ -124,6 +126,7 @@ export abstract class AbstractService<
       term: params.term,
       fetchAll: params.fetchAll,
       cursor: params.limit != null ? { take: params.limit } : undefined,
+      extraWhere: params.extraWhere,
     });
   }
 

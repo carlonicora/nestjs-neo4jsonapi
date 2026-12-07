@@ -135,6 +135,11 @@ describe("example-generator.util", () => {
         expect(generateExampleValue("unknownField", fieldDef)).toBe("2024-01-15T10:30:00Z");
       });
 
+      it("should generate fallback for time type", () => {
+        const fieldDef: FieldDef = { type: "time" };
+        expect(generateExampleValue("unknownField", fieldDef)).toBe("09:30");
+      });
+
       it("should generate fallback for json type", () => {
         const fieldDef: FieldDef = { type: "json" };
         expect(generateExampleValue("unknownField", fieldDef)).toEqual({ key: "value" });

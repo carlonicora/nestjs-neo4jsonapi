@@ -7,6 +7,8 @@ import { CypherType, CypherBaseType, CypherArrayType } from "../../common/interf
 export interface OpenApiSchemaObject {
   type?: string;
   format?: string;
+  pattern?: string;
+  example?: unknown;
   items?: OpenApiSchemaObject | OpenApiRefObject;
   additionalProperties?: boolean;
   $ref?: string;
@@ -51,6 +53,9 @@ function cypherBaseTypeToOpenApi(baseType: CypherBaseType): OpenApiSchemaObject 
       return { type: "string", format: "date" };
     case "datetime":
       return { type: "string", format: "date-time" };
+    case "time":
+      // A time of day as "HH:mm". Not `format: "time"`: that means RFC 3339 with an offset.
+      return { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$", example: "09:30" };
     case "json":
       return { type: "object", additionalProperties: true };
     default:

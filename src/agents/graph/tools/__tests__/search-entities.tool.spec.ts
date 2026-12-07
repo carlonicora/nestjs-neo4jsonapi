@@ -114,6 +114,36 @@ describe("SearchEntitiesTool", () => {
     expect(out.error).toMatch(/like.*not valid/i);
   });
 
+  it("returns a malformed date filter value as a tool error and never reads", async () => {
+    const svc = { findRecords: vi.fn(async () => []) };
+    registryGet.mockReturnValue(svc);
+    const factoryDate: any = {
+      ...factory,
+      resolveEntity: () => ({
+        ...catalog.getEntityDetail("accounts"),
+        fields: [{ name: "startsOn", type: "date", filterable: true, sortable: true }],
+      }),
+    };
+    const tool = new SearchEntitiesTool(factoryDate, unusedSearch, {} as any, {} as any, {} as any, formatter);
+    const out: any = await tool.invoke(
+      { type: "accounts", filters: [{ field: "startsOn", op: "gte", value: "next week" }] },
+      ctx,
+      [{ tool: "describe_entity", input: { type: "accounts" }, durationMs: 0 }],
+    );
+    expect(out.error).toBe(
+      'Invalid filter value "next week" for date field "startsOn". Expected a date as YYYY-MM-DD, for example "2024-01-15" (anything after the 10th character is ignored).',
+    );
+    expect(svc.findRecords).not.toHaveBeenCalled();
+
+    const ok: any = await tool.invoke(
+      { type: "accounts", filters: [{ field: "startsOn", op: "gte", value: "2024-01-15" }] },
+      ctx,
+      [{ tool: "describe_entity", input: { type: "accounts" }, durationMs: 0 }],
+    );
+    expect(ok.error).toBeUndefined();
+    expect(svc.findRecords).toHaveBeenCalledTimes(1);
+  });
+
   it("clamps limit to [1, 50]", async () => {
     const svc = { findRecords: vi.fn(async () => []) };
     registryGet.mockReturnValue(svc);

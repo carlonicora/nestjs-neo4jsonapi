@@ -540,3 +540,18 @@ describe("AbstractService - findByRelated", () => {
     expect(repository.findByRelated.mock.calls[0][0].extraWhere).toBe(extraWhere);
   });
 });
+
+describe("AbstractService - findRecords", () => {
+  it("findRecords passes extraWhere to repository.find", async () => {
+    const repository: any = { find: vi.fn().mockResolvedValue([]) };
+    const jsonApiService: any = { buildSingle: vi.fn(), buildList: vi.fn() };
+    const clsService: any = { get: vi.fn() };
+    const service = new TestService(jsonApiService, repository, clsService, testModel);
+    const extraWhere = { clause: "test.flag = $extraFlag", params: { extraFlag: true } };
+
+    await service.findRecords({ limit: 3, extraWhere });
+
+    expect(repository.find.mock.calls[0][0].extraWhere).toBe(extraWhere);
+    expect(repository.find.mock.calls[0][0].cursor).toEqual({ take: 3 });
+  });
+});

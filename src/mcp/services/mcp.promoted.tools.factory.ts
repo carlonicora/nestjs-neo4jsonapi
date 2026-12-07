@@ -15,8 +15,10 @@ import { mcpError, mcpToolResult } from "./mcp.errors";
  * Schema property for MCP tool input schemas.
  *
  * Date and datetime fields are advertised as ISO strings on the wire
- * (`format: "date"` / `format: "date-time"`); storage stays native Neo4j
- * `Date`/`DateTime` because writes flow through the standard
+ * (`format: "date"` / `format: "date-time"`). Time fields are advertised as
+ * "HH:mm" strings with a `pattern` — never `format: "time"`, which means an
+ * RFC 3339 time with an offset. Storage stays native Neo4j
+ * `Date`/`DateTime`/`LocalTime` because writes flow through the standard
  * `AbstractService.createFromDTO`/`putFromDTO` path, which auto-casts —
  * no custom Cypher is involved.
  *
@@ -40,6 +42,9 @@ export function descriptorFieldToJsonSchema(field: { type: string; description?:
       break;
     case "datetime":
       base = { type: "string", format: "date-time" };
+      break;
+    case "time":
+      base = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" };
       break;
     default:
       base = { type: "string" };

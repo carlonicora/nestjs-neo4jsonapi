@@ -8,7 +8,7 @@ import {
 } from "../interfaces/graph.catalog.interface";
 import type { OperatorRelatedLinkWriter } from "../interfaces/related-link-writer.interface";
 import {
-  ChatScopeHop,
+  ChatScopeDeclaration,
   ChatWritableConfig,
   EntityTenancy,
   FieldKind,
@@ -17,8 +17,8 @@ import type { DetailFieldDef } from "../../../common/interfaces/detail.fields.so
 import { ownerMeta } from "../../../foundations/user/entities/user.meta";
 import { scopeKeyOf } from "./writable.rules";
 
-const FILTERABLE_TYPES = new Set(["string", "number", "boolean", "date", "datetime"]);
-const SORTABLE_TYPES = new Set(["string", "number", "date", "datetime"]);
+const FILTERABLE_TYPES = new Set(["string", "number", "boolean", "date", "datetime", "time"]);
+const SORTABLE_TYPES = new Set(["string", "number", "date", "datetime", "time"]);
 
 function renderFieldKindMarker(kind: FieldKind | undefined): string {
   if (!kind) return "";
@@ -73,7 +73,7 @@ export interface DescriptorSource {
       summary?: (d: any) => string;
       textSearchFields?: string[];
       list?: string[];
-      scope?: string | ChatScopeHop;
+      scope?: ChatScopeDeclaration | ChatScopeDeclaration[];
       /** Reference data: visible in every scoped run. Mutually exclusive with `scope`. */
       scopeShared?: boolean;
       /** Scope decided by the type's own service. Mutually exclusive with `scope` and `scopeShared`. */
@@ -95,8 +95,11 @@ export interface DescriptorSource {
 /** Per-type raw material the scope compiler walks. Built during catalog pass 1. */
 interface ScopeSource {
   entity: CatalogEntity;
-  /** A descriptor relationship key, "self", or an inline hop (not a relationship). */
-  scopeKey?: string | ChatScopeHop;
+  /**
+   * A descriptor relationship key, "self", or an inline hop (not a relationship);
+   * or a list of keys / inline hops for several scope paths to the same root.
+   */
+  scopeKey?: ChatScopeDeclaration | ChatScopeDeclaration[];
   /** `chat.scopeByService`: the scope root whose membership the type's service decides. */
   scopeByService?: { rootType: string };
   /** `chat.scopeShared`, kept here so the scope compiler can reject it beside `scopeByService`. */
@@ -337,6 +340,12 @@ export class GraphCatalogService implements OnApplicationBootstrap {
             `Shared reference data is read-only for the assistant.`,
         );
       }
+      if (entity.writable && entity.scope?.alternativePaths?.length) {
+        throw new Error(
+          `Entity "${entity.type}" is chat.writable but declares several scope paths. ` +
+            `Generic write tools pin a new record to its scope root through one descriptor relationship.`,
+        );
+      }
       if (entity.writable && entity.scope?.path[0]?.inline) {
         throw new Error(
           `Entity "${entity.type}" is chat.writable but its scope is an inline hop. ` +
@@ -522,67 +531,107 @@ export class GraphCatalogService implements OnApplicationBootstrap {
       return { path: [], rootType: type, rootLabel: start.entity.labelName };
     }
 
-    const path: CatalogScopeHop[] = [];
-    const seen = new Set<string>([type]);
-    let currentType = type;
+    const compiled = this.compileScopePaths(type, type, new Set([type]), byType);
+    const [path, ...alternativePaths] = compiled.paths;
+    return {
+      path,
+      rootType: compiled.rootType,
+      rootLabel: compiled.rootLabel,
+      ...(alternativePaths.length ? { alternativePaths } : {}),
+    };
+  }
 
-    for (;;) {
-      const current = byType.get(currentType);
-      if (!current?.scopeKey) {
-        throw new Error(
-          `Scope chain for "${type}" never reaches a scope root: "${currentType}" declares no chat.scope.`,
-        );
-      }
-      if (current.scopeKey === "self") {
-        return { path, rootType: currentType, rootLabel: current.entity.labelName };
-      }
+  /**
+   * Every scope path from `currentType` to its root, each as an ordered hop list.
+   * A type may declare several paths (an array `chat.scope`); a path may run
+   * through a type that itself declares several, which expands into one compiled
+   * path per path of that type, unless the hop pins one with `onlyThrough`.
+   * All paths must end at the same root.
+   */
+  private compileScopePaths(
+    origin: string,
+    currentType: string,
+    seen: Set<string>,
+    byType: Map<string, ScopeSource>,
+  ): { paths: CatalogScopeHop[][]; rootType: string; rootLabel: string } {
+    const current = byType.get(currentType);
+    if (!current?.scopeKey) {
+      throw new Error(
+        `Scope chain for "${origin}" never reaches a scope root: "${currentType}" declares no chat.scope.`,
+      );
+    }
+    if (current.scopeKey === "self") {
+      return { paths: [[]], rootType: currentType, rootLabel: current.entity.labelName };
+    }
 
-      if (typeof current.scopeKey === "object") {
+    const declared = Array.isArray(current.scopeKey) ? current.scopeKey : [current.scopeKey];
+    if (declared.length === 0) {
+      throw new Error(`Entity "${currentType}" declares an empty chat.scope list.`);
+    }
+    if (declared.includes("self")) {
+      // A one-element ["self"] is a root like "self"; "self" beside other paths is not.
+      if (declared.length === 1) return { paths: [[]], rootType: currentType, rootLabel: current.entity.labelName };
+      throw new Error(`Entity "${currentType}": "self" cannot be one of several scope paths.`);
+    }
+
+    const paths: CatalogScopeHop[][] = [];
+    let root: { rootType: string; rootLabel: string } | undefined;
+
+    for (const entry of declared) {
+      let hop: CatalogScopeHop;
+      if (typeof entry === "object") {
         // Inline hop: a scope path only. Never added to `relationships`, never
         // read by repositories, never serialised.
-        const hop = current.scopeKey;
-        const targetType: string = hop.model.type;
-        if (seen.has(targetType)) {
-          throw new Error(`Scope chain for "${type}" contains a cycle at "${targetType}".`);
-        }
-        seen.add(targetType);
-
-        path.push({
+        hop = {
           key: "",
           dtoKey: "",
-          cypherLabel: hop.relationship,
-          cypherDirection: hop.direction,
-          targetLabel: hop.model.labelName,
-          targetType,
+          cypherLabel: entry.relationship,
+          cypherDirection: entry.direction,
+          targetLabel: entry.model.labelName,
+          targetType: entry.model.type,
           inline: true,
-        });
-        currentType = targetType;
-        continue;
+        };
+      } else {
+        const rel = current.relationships[entry];
+        if (!rel) {
+          throw new Error(`Scope chain for "${origin}" is broken: "${currentType}" has no relationship "${entry}".`);
+        }
+        hop = {
+          key: entry,
+          dtoKey: rel.dtoKey ?? entry,
+          cypherLabel: rel.relationship,
+          cypherDirection: rel.direction,
+          targetLabel: rel.model.labelName,
+          targetType: rel.model.type,
+        };
       }
 
-      const rel = current.relationships[current.scopeKey];
-      if (!rel) {
+      if (seen.has(hop.targetType)) {
+        throw new Error(`Scope chain for "${origin}" contains a cycle at "${hop.targetType}".`);
+      }
+
+      const next = this.compileScopePaths(origin, hop.targetType, new Set([...seen, hop.targetType]), byType);
+      let tails = next.paths;
+      if (typeof entry === "object" && entry.onlyThrough !== undefined) {
+        tails = tails.filter((tail) => tail.length > 0 && tail[0].cypherLabel === entry.onlyThrough);
+        if (tails.length === 0) {
+          throw new Error(
+            `Entity "${currentType}": onlyThrough "${entry.onlyThrough}" matches none of the scope paths of "${hop.targetType}".`,
+          );
+        }
+      }
+
+      if (root && root.rootType !== next.rootType) {
         throw new Error(
-          `Scope chain for "${type}" is broken: "${currentType}" has no relationship "${current.scopeKey}".`,
+          `Scope paths of "${origin}" end at different roots: "${root.rootType}" and "${next.rootType}".`,
         );
       }
+      root ??= { rootType: next.rootType, rootLabel: next.rootLabel };
 
-      const targetType: string = rel.model.type;
-      if (seen.has(targetType)) {
-        throw new Error(`Scope chain for "${type}" contains a cycle at "${targetType}".`);
-      }
-      seen.add(targetType);
-
-      path.push({
-        key: current.scopeKey,
-        dtoKey: rel.dtoKey ?? current.scopeKey,
-        cypherLabel: rel.relationship,
-        cypherDirection: rel.direction,
-        targetLabel: rel.model.labelName,
-        targetType,
-      });
-      currentType = targetType;
+      for (const tail of tails) paths.push([hop, ...tail]);
     }
+
+    return { paths, rootType: root!.rootType, rootLabel: root!.rootLabel };
   }
 
   /**
@@ -606,7 +655,8 @@ export class GraphCatalogService implements OnApplicationBootstrap {
       );
     }
     const root = byType.get(rootType);
-    if (!root || root.scopeKey !== "self") {
+    const rootKey = Array.isArray(root?.scopeKey) && root.scopeKey.length === 1 ? root.scopeKey[0] : root?.scopeKey;
+    if (!root || rootKey !== "self") {
       throw new Error(
         `Scope chain for "${type}" never reaches a scope root: chat.scopeByService names "${rootType}", ` +
           `which is not a catalogued type declaring chat.scope "self".`,

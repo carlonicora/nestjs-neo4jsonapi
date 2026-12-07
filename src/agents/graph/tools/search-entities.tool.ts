@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { describeGate, ToolFactory, ToolCallRecord, UserContext, withFirstUseSchema } from "./tool.factory";
@@ -11,6 +11,9 @@ import { ToolFieldFormatterService } from "../services/field-formatting";
 import { materialiseBridge } from "../services/materialise-bridge";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
 import { ScopeGuard } from "../services/scope.guard";
+import { buildScopeExists } from "../services/scope.pattern";
+import { ExtraWhereCondition } from "../../../core/neo4j/types/filter.criterion";
+import { temporalFilterValueError } from "../../../core/neo4j/helpers/build-filter-clauses";
 import { hasSearchWarnings } from "../../../common/interfaces/external.entity.source.interface";
 import {
   coerceFilters,
@@ -45,6 +48,8 @@ export { inputSchema as searchEntitiesInputSchema };
 
 @Injectable()
 export class SearchEntitiesTool {
+  private readonly logger = new Logger(SearchEntitiesTool.name);
+
   constructor(
     private readonly factory: ToolFactory,
     // Injected for DI compatibility with GraphModule; no longer used at runtime
@@ -117,6 +122,9 @@ export class SearchEntitiesTool {
           }
           const opError = filterOperatorError({ field: def, op: f.op, entityType: entity.type, capabilities });
           if (opError) return { error: opError };
+          // Checked here so a malformed date reaches the model as a tool error, not as a thrown query failure.
+          const valueError = temporalFilterValueError({ field: def.name, type: def.type, op: f.op, value: f.value });
+          if (valueError) return { error: valueError };
         }
         const sortableFieldNames = entity.fields
           .filter((f) => f.sortable)
@@ -136,15 +144,37 @@ export class SearchEntitiesTool {
         const limit = Math.min(Math.max(input.limit ?? 10, 1), MAX_LIST_LIMIT);
 
         // An inline hop is not a descriptor relationship, so it cannot be read
-        // through the repository: it takes the ScopeGuard.filter path below.
+        // through the repository, and a scope with several paths is not one
+        // relationship: both take the scope-predicate read below.
         const scopeRelKey =
-          entity.scope?.path.length === 1 && !entity.scope.path[0].inline ? entity.scope.path[0].key : undefined;
+          entity.scope?.path.length === 1 && !entity.scope.path[0].inline && !entity.scope.alternativePaths?.length
+            ? entity.scope.path[0].key
+            : undefined;
         const useScopedRead = !!ctx.scopeId && entity.scope?.rootType === ctx.scopeType;
 
-        // An unscoped search prefers the service's findRecordsWithWarnings hook,
-        // whose warnings come from the same search as the records.
-        const readUnscoped = async (): Promise<any[]> => {
-          const params = { filters, orderByFields: sort, limit: limit + 1 };
+        // Any other Cypher scope (several paths, an inline hop, a chain deeper
+        // than one hop, or the root itself) goes INSIDE the read as a WHERE
+        // condition, so the limit counts in-scope rows only. Reading first and
+        // filtering afterwards clipped the list to whatever in-scope rows the
+        // first limit+1 company-wide rows happened to hold. A service-scoped
+        // type has no Cypher predicate and keeps the ScopeGuard.filter path.
+        const scope = entity.scope;
+        const scopeWhere: ExtraWhereCondition | undefined =
+          useScopedRead && !scopeRelKey && scope && !scope.viaService
+            ? {
+                clause:
+                  scope.path.length === 0
+                    ? `${entity.nodeName}.id = $searchScopeRootId`
+                    : buildScopeExists({ scope, alias: entity.nodeName, paramName: "searchScopeRootId" }),
+                params: { searchScopeRootId: ctx.scopeId },
+              }
+            : undefined;
+
+        // An unscoped or `scopeWhere` search prefers the service's
+        // findRecordsWithWarnings hook, whose warnings come from the same search
+        // as the records.
+        const readRecords = async (extraWhere?: ExtraWhereCondition): Promise<any[]> => {
+          const params = { filters, orderByFields: sort, limit: limit + 1, ...(extraWhere ? { extraWhere } : {}) };
           if (!hasSearchWarnings(svc)) return svc.findRecords(params);
           const found = await svc.findRecordsWithWarnings(params);
           searchWarnings = found.warnings ?? [];
@@ -152,8 +182,9 @@ export class SearchEntitiesTool {
         };
 
         // A 1-hop scope is expressible as a relationship read, which reuses the
-        // entity's own repository (and therefore its ownership rules). Deeper
-        // chains fall back to an unrestricted read plus a ScopeGuard filter.
+        // entity's own repository (and therefore its ownership rules). Every
+        // other Cypher scope reads with `scopeWhere`; only a type without one
+        // falls back to an unrestricted read plus a ScopeGuard filter.
         // Probe one extra record so truncation is visible to the model:
         // without this, a silently clipped list is reported as complete.
         // The scoped relationship read never sets ToolCallRecord.walkedEdge:
@@ -168,7 +199,9 @@ export class SearchEntitiesTool {
                 orderByFields: sort,
                 limit: limit + 1,
               })
-            : await this.filterInScope(entity.type, await readUnscoped(), ctx);
+            : scopeWhere
+              ? await this.backstopScope(entity.type, await readRecords(scopeWhere), ctx)
+              : await this.filterInScope(entity.type, await readRecords(), ctx);
         const hasMore = fetched.length > limit;
         const records = hasMore ? fetched.slice(0, limit) : fetched;
 
@@ -201,6 +234,23 @@ export class SearchEntitiesTool {
   private async filterInScope(type: string, records: any[], ctx: UserContext): Promise<any[]> {
     if (!ctx.scopeId || !ctx.scopeType) return records;
     return this.scopeGuard.filter({ type, records, ctx });
+  }
+
+  /**
+   * Backstop for a `scopeWhere` read: the rows were already narrowed inside the
+   * query, so ScopeGuard.filter keeps all of them. A row it drops means the
+   * type's repository `find` (or its findRecordsWithWarnings) ignored
+   * `extraWhere`: the row is still dropped, so the result stays in scope, and
+   * the broken override is logged as an error.
+   */
+  private async backstopScope(type: string, records: any[], ctx: UserContext): Promise<any[]> {
+    const kept = await this.filterInScope(type, records, ctx);
+    if (kept.length < records.length) {
+      this.logger.error(
+        `search_entities: "${type}" returned ${records.length - kept.length} of ${records.length} row(s) outside scope ${ctx.scopeType} ${ctx.scopeId}; its find override ignores extraWhere. The rows were dropped.`,
+      );
+    }
+    return kept;
   }
 
   private async buildOutput(

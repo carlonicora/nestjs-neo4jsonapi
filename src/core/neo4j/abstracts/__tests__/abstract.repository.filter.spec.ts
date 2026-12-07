@@ -124,3 +124,96 @@ describe("AbstractRepository.findByRelated with filters and sort", () => {
     expect(capturedRef.query.queryParams).toMatchObject({ filter_0: "open" });
   });
 });
+
+describe("AbstractRepository filters cast by the descriptor field type", () => {
+  class TypedFilterRepo extends AbstractRepository<any, any> {
+    protected readonly descriptor: any;
+    constructor(deps: any) {
+      super(deps.neo4j, deps.securityService, {} as any);
+      this.descriptor = deps.descriptor;
+    }
+  }
+
+  const buildSut = () => {
+    const capturedRef: any = { query: null };
+    const neo4j = {
+      initQuery: () => ({ query: "", queryParams: {} }),
+      readMany: vi.fn(async (q: any) => {
+        capturedRef.query = q;
+        return [];
+      }),
+    };
+    const securityService = { userHasAccess: () => "" };
+    const descriptor = {
+      model: { nodeName: "task", type: "tasks", labelName: "Task" },
+      fields: {
+        name: { type: "string" },
+        dueDate: { type: "date" },
+        happenedAt: { type: "datetime" },
+        startsAt: { type: "time" },
+      },
+      relationships: {
+        parent: {
+          model: { nodeName: "parent", labelName: "Parent", type: "parents" },
+          direction: "out",
+          relationship: "FOR",
+          cardinality: "one",
+        },
+      },
+      defaultOrderBy: "updatedAt DESC",
+      isCompanyScoped: true,
+    };
+    const repo: any = new TypedFilterRepo({ neo4j, securityService, descriptor });
+    repo.buildDefaultMatch = () => "MATCH (task:Task)";
+    repo.buildReturnStatement = () => "RETURN task";
+    return { repo, capturedRef };
+  };
+
+  it("find casts date, datetime, time and in-on-date filters and leaves strings alone", async () => {
+    const { repo, capturedRef } = buildSut();
+    await repo.find({
+      filters: [
+        { field: "dueDate", op: "eq", value: "2026-12-10" },
+        { field: "happenedAt", op: "gt", value: "2026-12-10T09:00:00.000Z" },
+        { field: "startsAt", op: "lte", value: "09:30" },
+        { field: "dueDate", op: "in", value: ["2026-12-10", "2026-12-11"] },
+        { field: "name", op: "eq", value: "x" },
+      ],
+    });
+    expect(capturedRef.query.query).toContain(
+      "WHERE task.dueDate = date(left($filter_0, 10)) AND task.happenedAt > datetime($filter_1) AND task.startsAt <= localtime($filter_2) AND task.dueDate IN [x IN $filter_3 | date(left(x, 10))] AND task.name = $filter_4",
+    );
+    expect(capturedRef.query.queryParams).toMatchObject({
+      filter_0: "2026-12-10",
+      filter_1: "2026-12-10T09:00:00.000Z",
+      filter_2: "09:30",
+      filter_3: ["2026-12-10", "2026-12-11"],
+      filter_4: "x",
+    });
+  });
+
+  it("findByRelated casts a date filter and keeps updatedSince as datetime", async () => {
+    const { repo, capturedRef } = buildSut();
+    await repo.findByRelated({
+      relationship: "parent",
+      id: "p-1",
+      filters: [{ field: "dueDate", op: "gte", value: "2026-12-10" }],
+      updatedSince: "2026-12-01T00:00:00.000Z",
+    });
+    expect(capturedRef.query.query).toContain(
+      "task.dueDate >= date(left($filter_0, 10)) AND task.updatedAt > datetime($filter_1)",
+    );
+  });
+
+  it("findByRelatedEdge casts a time filter", async () => {
+    const { repo, capturedRef } = buildSut();
+    await repo.findByRelatedEdge({
+      cypherLabel: "FOR",
+      cypherDirection: "out",
+      relatedLabel: "Parent",
+      relatedId: "p-1",
+      filters: [{ field: "startsAt", op: "eq", value: "09:30" }],
+    });
+    expect(capturedRef.query.query).toContain("WHERE task.startsAt = localtime($filter_0)");
+  });
+});

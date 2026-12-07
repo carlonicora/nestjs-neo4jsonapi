@@ -98,6 +98,12 @@ export interface CatalogScope {
   /** Neo4j label of the scope root, e.g. "Campaign". */
   rootLabel: string;
   /**
+   * Every declared path after the first, each ending at `rootType`. Absent when
+   * one path is declared. A node is in scope when `path` or any of these
+   * reaches the root.
+   */
+  alternativePaths?: CatalogScopeHop[][];
+  /**
    * Compiled from `chat.scopeByService`: the scope edge does not exist in the app
    * database, so `path` is empty and the type's service decides membership
    * through `ExternalEntitySource.filterInScope`. No Cypher scope clause exists.

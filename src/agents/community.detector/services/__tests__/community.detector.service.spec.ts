@@ -32,6 +32,7 @@ describe("CommunityDetectorService", () => {
     writeOne: vi.fn(),
     readOne: vi.fn(),
     readMany: vi.fn(),
+    readScalars: vi.fn(),
   });
 
   const createMockLogger = () => ({
@@ -336,6 +337,46 @@ describe("CommunityDetectorService", () => {
           labelName: "Proceeding",
           scope: { path: [], rootType: "proceedings", rootLabel: "Proceeding" },
         },
+        {
+          type: "contacts",
+          labelName: "Contact",
+          scope: {
+            rootType: "campaigns",
+            rootLabel: "Campaign",
+            path: [
+              {
+                key: "",
+                dtoKey: "",
+                cypherLabel: "PARTY_TO",
+                cypherDirection: "out",
+                targetLabel: "Campaign",
+                targetType: "campaigns",
+                inline: true,
+              },
+            ],
+            alternativePaths: [
+              [
+                {
+                  key: "",
+                  dtoKey: "",
+                  cypherLabel: "MEMBER_CONTACT",
+                  cypherDirection: "in",
+                  targetLabel: "Membership",
+                  targetType: "memberships",
+                  inline: true,
+                },
+                {
+                  key: "campaign",
+                  dtoKey: "campaign",
+                  cypherLabel: "MEMBER_OF",
+                  cypherDirection: "out",
+                  targetLabel: "Campaign",
+                  targetType: "campaigns",
+                },
+              ],
+            ],
+          },
+        },
       ]),
     } as unknown as GraphCatalogService;
     const scopePredicates = {
@@ -419,6 +460,7 @@ describe("CommunityDetectorService", () => {
 
       expect(root).toBeUndefined();
       expect(neo4jService.read).not.toHaveBeenCalled();
+      expect(neo4jService.readScalars).not.toHaveBeenCalled();
     });
 
     it("assigns content to no root when its chain ends at a type other than the layer", async () => {
@@ -435,6 +477,41 @@ describe("CommunityDetectorService", () => {
       const root = await (layered as any).resolveScopeRootForContent("camp-1", "Campaign");
 
       expect(root).toEqual({ id: "camp-1", type: "campaigns", label: "Campaign" });
+    });
+
+    it("resolves the root through a later path when the first finds none", async () => {
+      layer.current.mockReturnValue(CAMPAIGN_LAYER);
+      neo4jService.readScalars.mockImplementation(async (params: { query: string }) =>
+        params.query.includes("MEMBER_CONTACT") ? ["camp-1"] : [],
+      );
+
+      const root = await (layered as any).resolveScopeRootForContent("contact-1", "Contact");
+
+      expect(root).toEqual({ id: "camp-1", type: "campaigns", label: "Campaign" });
+      expect(neo4jService.readScalars).toHaveBeenCalledTimes(2);
+      expect(neo4jService.readScalars).toHaveBeenCalledWith(
+        expect.objectContaining({ queryParams: { contentId: "contact-1" } }),
+      );
+    });
+
+    it("stops at the first path that finds a root", async () => {
+      layer.current.mockReturnValue(CAMPAIGN_LAYER);
+      neo4jService.readScalars.mockResolvedValue(["camp-1"]);
+
+      const root = await (layered as any).resolveScopeRootForContent("contact-1", "Contact");
+
+      expect(root).toEqual({ id: "camp-1", type: "campaigns", label: "Campaign" });
+      expect(neo4jService.readScalars).toHaveBeenCalledTimes(1);
+    });
+
+    it("assigns content to no root when no path finds one", async () => {
+      layer.current.mockReturnValue(CAMPAIGN_LAYER);
+      neo4jService.readScalars.mockResolvedValue([]);
+
+      const root = await (layered as any).resolveScopeRootForContent("contact-1", "Contact");
+
+      expect(root).toBeUndefined();
+      expect(neo4jService.readScalars).toHaveBeenCalledTimes(2);
     });
   });
 });

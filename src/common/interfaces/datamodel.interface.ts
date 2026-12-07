@@ -38,6 +38,7 @@ export type RelationshipInfo = {
   cardinality?: "one" | "many"; // Whether this hop returns one node or many
   required?: boolean; // Mirrors RelationshipDef.required (nested includes always emit OPTIONAL MATCH regardless)
   externalSource?: boolean; // Mirrors RelationshipDef.externalSource — nested includes project the node as id + labels only
+  readAs?: "rows" | "list"; // Mirrors RelationshipDef.readAs; set only when declared — EntityFactory maps a "list" column item by item
 };
 
 export type DataModelInterface<T> = DataMeta & {

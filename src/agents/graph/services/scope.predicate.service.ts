@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { ScopePredicateResult, ScopePredicateSource } from "../../../common/repositories/scope-predicate.source";
 import { AgentScope } from "../../../common/types/agent.scope";
 import { GraphCatalogService } from "./graph.catalog.service";
-import { buildScopePattern } from "./scope.pattern";
+import { buildScopeExists } from "./scope.pattern";
 
 /**
  * Turns the catalog's compiled scope chains into ONE boolean expression that
@@ -42,8 +42,9 @@ export class ScopePredicateService implements ScopePredicateSource {
         continue;
       }
 
-      const pattern = buildScopePattern({ scope, alias: params.alias, paramName: "agentScopeId" });
-      branches.push(`(${params.alias}:${entity.labelName} AND EXISTS { MATCH ${pattern} })`);
+      branches.push(
+        `(${params.alias}:${entity.labelName} AND ${buildScopeExists({ scope, alias: params.alias, paramName: "agentScopeId" })})`,
+      );
     }
 
     if (branches.length === 0) {

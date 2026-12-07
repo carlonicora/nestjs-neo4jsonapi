@@ -16,6 +16,7 @@ import type {
 import { answersRelatedIds } from "../../../common/interfaces/external.entity.source.interface";
 import { allowedFilterOperators, serviceFilterCapabilities } from "../services/filter-operators";
 import { renderEntitySchema } from "./describe-entity.tool";
+import { temporalFilterValueError } from "../../../core/neo4j/helpers/build-filter-clauses";
 import { filterFieldsMessage } from "./filter-fields.message";
 
 // Moved to services/filter-operators; re-exported so existing imports keep working.
@@ -468,6 +469,9 @@ export class TraverseTool {
           }
           const opError = filterOperatorError({ field: def, op: f.op, entityType: target.type, capabilities });
           if (opError) return { error: opError };
+          // Checked here so a malformed date reaches the model as a tool error, not as a thrown query failure.
+          const valueError = temporalFilterValueError({ field: def.name, type: def.type, op: f.op, value: f.value });
+          if (valueError) return { error: valueError };
         }
         for (const s of sort ?? []) {
           const def = byName.get(s.field);

@@ -13,6 +13,7 @@ export { EntityFactory } from "./factories/entity.factory";
 export { orderBy } from "./queries/order.by";
 export { buildFulltextTerm, escapeLuceneTerm } from "./helpers/build-fulltext-term";
 export { buildFilterClauses, type BuildFilterClausesResult } from "./helpers/build-filter-clauses";
+export { mergeQueryParams } from "./helpers/merge-query-params";
 export { buildListOrderByClause, buildOrderByClause, codeOrderBy, type CodeOrderBy } from "./helpers/build-order-by";
 export { parseJsonApiSort } from "./helpers/parse-jsonapi-sort";
 export { updateRelationshipQuery } from "./queries/update.relationship";

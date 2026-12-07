@@ -6,7 +6,7 @@ import { AiStatus } from "../../../common/enums/ai.status";
 import { QueueId } from "../../../config/enums/queue.id";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
-import { ChunkRepository } from "../../chunk/repositories/chunk.repository";
+import { ChunkService } from "../../chunk/services/chunk.service";
 import { handbookPageMeta } from "../entities/handbook-page.meta";
 import { HandbookPageService } from "../services/handbook-page.service";
 
@@ -17,7 +17,7 @@ export class HandbookProcessor extends WorkerHost {
   constructor(
     private readonly logger: AppLoggingService,
     private readonly handbookPageService: HandbookPageService,
-    private readonly chunkRepository: ChunkRepository,
+    private readonly chunkService: ChunkService,
     private readonly cls: ClsService,
     configService: ConfigService<BaseConfigInterface>,
   ) {
@@ -62,7 +62,7 @@ export class HandbookProcessor extends WorkerHost {
     // Single-winner latch: ChunkService enqueues one finalise job per chunk, so a
     // pending-chunk count only rejects jobs that run WHILE chunking is in flight.
     // The claim subsumes that check.
-    const claimed = await this.chunkRepository.claimContentFinalisation({
+    const claimed = await this.chunkService.claimContentFinalisation({
       id: params.handbookPageId,
       nodeType: handbookPageMeta.labelName,
     });
@@ -76,7 +76,7 @@ export class HandbookProcessor extends WorkerHost {
       });
     } catch (error) {
       // Release the latch, or a BullMQ retry finds it held and no-ops.
-      await this.chunkRepository.clearFinalisationClaim({
+      await this.chunkService.clearFinalisationClaim({
         id: params.handbookPageId,
         nodeType: handbookPageMeta.labelName,
       });

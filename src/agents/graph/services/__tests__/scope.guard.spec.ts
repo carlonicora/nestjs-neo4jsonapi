@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Neo4jService } from "../../../../core/neo4j/services/neo4j.service";
+import type { Neo4jScalarRow, Neo4jService } from "../../../../core/neo4j/services/neo4j.service";
 import { ScopeGuard } from "../scope.guard";
 
 // buildMatchClause never reads the database; the guard still needs the dependency.
@@ -77,6 +77,43 @@ const userInline = {
 
 const sharedLaw = { type: "laws", labelName: "Law", scopeShared: true } as any;
 
+const partyToHop = {
+  key: "",
+  dtoKey: "",
+  cypherLabel: "PARTY_TO",
+  cypherDirection: "out",
+  targetLabel: "Campaign",
+  targetType: "campaigns",
+  inline: true,
+};
+const memberContactHop = {
+  key: "",
+  dtoKey: "",
+  cypherLabel: "MEMBER_CONTACT",
+  cypherDirection: "in",
+  targetLabel: "Membership",
+  targetType: "memberships",
+  inline: true,
+};
+const memberOfHop = {
+  key: "campaign",
+  dtoKey: "campaign",
+  cypherLabel: "MEMBER_OF",
+  cypherDirection: "out",
+  targetLabel: "Campaign",
+  targetType: "campaigns",
+};
+const contactMulti = {
+  type: "contacts",
+  labelName: "Contact",
+  scope: {
+    rootType: "campaigns",
+    rootLabel: "Campaign",
+    path: [partyToHop],
+    alternativePaths: [[memberContactHop, memberOfHop]],
+  },
+} as any;
+
 const scopedCtx = { companyId: "c", userId: "u", userModuleIds: [], scopeId: "camp-1", scopeType: "campaigns" };
 const unscopedCtx = { companyId: "c", userId: "u", userModuleIds: [] };
 
@@ -119,6 +156,15 @@ describe("ScopeGuard.buildMatchClause", () => {
     expect(guard.buildMatchClause({ entity: transcriptSegment, ctx: unscopedCtx, nodeAlias: "node" })).toBeNull();
   });
 
+  it("ORs one EXISTS per scope path", () => {
+    const guard = new ScopeGuard({ getEntityDetail: () => contactMulti } as any, unusedNeo4j);
+    const result = guard.buildMatchClause({ entity: contactMulti, ctx: scopedCtx, nodeAlias: "node" })!;
+    expect(result.cypher.replace(/\s+/g, " ").trim()).toBe(
+      "AND (EXISTS { MATCH (node)-[:PARTY_TO]->(:Campaign { id: $scopeId }) } OR EXISTS { MATCH (node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Campaign { id: $scopeId }) })",
+    );
+    expect(result.params).toEqual({ scopeId: "camp-1" });
+  });
+
   it("returns null when the entity's root type is not the run's scope type", () => {
     const guard = new ScopeGuard({ getEntityDetail: () => transcriptSegment } as any, unusedNeo4j);
     const otherRoot = { ...scopedCtx, scopeType: "tenants" };
@@ -126,10 +172,18 @@ describe("ScopeGuard.buildMatchClause", () => {
   });
 });
 
+// filter and findRootId read scalar columns through Neo4jService.readScalars, never the raw driver result.
+const scalarRows = (rowsFor: (query: string) => Neo4jScalarRow[]) =>
+  vi.fn(
+    async (params: { query: string; queryParams?: Record<string, unknown>; map: (row: Neo4jScalarRow) => unknown }) =>
+      rowsFor(params.query).map(params.map),
+  );
+
 describe("ScopeGuard.filter", () => {
   it("keeps only records the scope query returns", async () => {
-    const read = vi.fn().mockResolvedValue({ records: [{ get: () => "a" }] });
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+    const readScalars = scalarRows(() => [{ id: "a" }]);
+    const read = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read, readScalars } as any);
 
     const kept = await guard.filter({
       type: "npcs",
@@ -138,64 +192,99 @@ describe("ScopeGuard.filter", () => {
     });
 
     expect(kept).toEqual([{ id: "a" }]);
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(readScalars).toHaveBeenCalledTimes(1);
+    expect(readScalars.mock.calls[0][0].queryParams).toEqual({ ids: ["a", "b"], scopeId: scopedCtx.scopeId });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("passes everything through when the run is unscoped", async () => {
-    const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+    const readScalars = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { readScalars } as any);
     const records = [{ id: "a" }, { id: "b" }];
     await expect(guard.filter({ type: "npcs", records, ctx: unscopedCtx })).resolves.toBe(records);
-    expect(read).not.toHaveBeenCalled();
+    expect(readScalars).not.toHaveBeenCalled();
   });
 
   it("keeps every record of a scopeShared type without querying", async () => {
-    const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => sharedLaw } as any, { read } as any);
+    const readScalars = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => sharedLaw } as any, { readScalars } as any);
     const records = [{ id: "a" }, { id: "b" }];
     await expect(guard.filter({ type: "laws", records, ctx: scopedCtx })).resolves.toEqual(records);
-    expect(read).not.toHaveBeenCalled();
+    expect(readScalars).not.toHaveBeenCalled();
   });
 
   it("isInScope passes a scopeShared type through", async () => {
-    const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => sharedLaw } as any, { read } as any);
+    const readScalars = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => sharedLaw } as any, { readScalars } as any);
     await expect(guard.isInScope({ type: "laws", id: "a", ctx: scopedCtx })).resolves.toBe(true);
-    expect(read).not.toHaveBeenCalled();
+    expect(readScalars).not.toHaveBeenCalled();
+  });
+
+  it("checks every scope path in one query", async () => {
+    const readScalars = scalarRows(() => [{ id: "c1" }]);
+    const guard = new ScopeGuard({ getEntityDetail: () => contactMulti } as any, { readScalars } as any);
+
+    await expect(
+      guard.filter({ type: "contacts", records: [{ id: "c1" }, { id: "c2" }], ctx: scopedCtx }),
+    ).resolves.toEqual([{ id: "c1" }]);
+    expect(readScalars).toHaveBeenCalledTimes(1);
+    const [{ query }] = readScalars.mock.calls[0];
+    expect(query).toContain("-[:PARTY_TO]->(:Campaign { id: $scopeId })");
+    expect(query).toContain("<-[:MEMBER_CONTACT]-(:Membership)");
+    expect(query).toContain(" OR EXISTS");
   });
 
   it("returns an empty list when the type is catalogued but unscoped in a scoped run", async () => {
+    const readScalars = vi.fn();
     const guard = new ScopeGuard(
       { getEntityDetail: () => ({ type: "x", labelName: "X" }) } as any,
-      { read: vi.fn() } as any,
+      { readScalars } as any,
     );
     await expect(guard.filter({ type: "x", records: [{ id: "a" }], ctx: scopedCtx })).resolves.toEqual([]);
+    expect(readScalars).not.toHaveBeenCalled();
   });
 });
 
 describe("ScopeGuard.findRootId", () => {
   it("reads the root a record sits under through the scope path", async () => {
-    const read = vi.fn().mockResolvedValue({ records: [{ get: () => "camp-1" }] });
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+    const readScalars = scalarRows(() => [{ id: "camp-1" }]);
+    const read = vi.fn();
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read, readScalars } as any);
 
     await expect(guard.findRootId({ type: "npcs", id: "n1", userModuleIds: [] })).resolves.toBe("camp-1");
-    const [cypher, params] = read.mock.calls[0];
-    expect(cypher).toContain("MATCH (node:Npc { id: $id })");
-    expect(cypher).toContain("(node)<-[:OWNS]-(scopeRoot:Campaign)");
-    expect(params).toEqual({ id: "n1" });
+    const [{ query, queryParams }] = readScalars.mock.calls[0];
+    expect(query).toContain("MATCH (node:Npc { id: $id })");
+    expect(query).toContain("(node)<-[:OWNS]-(scopeRoot:Campaign)");
+    expect(queryParams).toEqual({ id: "n1" });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("returns null when the record is not found", async () => {
-    const read = vi.fn().mockResolvedValue({ records: [] });
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read } as any);
+    const readScalars = scalarRows(() => []);
+    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { readScalars } as any);
     await expect(guard.findRootId({ type: "npcs", id: "gone", userModuleIds: [] })).resolves.toBeNull();
   });
 
+  it("reads the root through a later scope path when the first finds none", async () => {
+    const readScalars = scalarRows((query) => (query.includes("MEMBER_CONTACT") ? [{ id: "camp-1" }] : []));
+    const guard = new ScopeGuard({ getEntityDetail: () => contactMulti } as any, { readScalars } as any);
+
+    await expect(guard.findRootId({ type: "contacts", id: "c1", userModuleIds: [] })).resolves.toBe("camp-1");
+    expect(readScalars).toHaveBeenCalledTimes(2);
+    expect(readScalars.mock.calls[0][0].query).toContain("(node)-[:PARTY_TO]->(scopeRoot:Campaign)");
+    expect(readScalars.mock.calls[1][0].query).toContain(
+      "(node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(scopeRoot:Campaign)",
+    );
+  });
+
   it("returns null without querying for a type with no scope chain", async () => {
-    const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => ({ type: "x", labelName: "X" }) } as any, { read } as any);
+    const readScalars = vi.fn();
+    const guard = new ScopeGuard(
+      { getEntityDetail: () => ({ type: "x", labelName: "X" }) } as any,
+      { readScalars } as any,
+    );
     await expect(guard.findRootId({ type: "x", id: "a", userModuleIds: [] })).resolves.toBeNull();
-    expect(read).not.toHaveBeenCalled();
+    expect(readScalars).not.toHaveBeenCalled();
   });
 });
 
