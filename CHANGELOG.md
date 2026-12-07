@@ -1,3 +1,9 @@
+## [8.47.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.0...v8.47.1) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* **neo4j:** a failed write is retried only when the driver marks the error retryable (transient errors, service unavailable, session expired, expired authorization); a constraint violation, syntax error or missing parameter is thrown at once instead of after three attempts and 3 seconds of backoff ([ac8c91a](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/ac8c91a27d7816de3a1d449fb2714817599ef253))
+
 ## [8.47.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.46.0...v8.47.0) (2026-12-06)
 
 ### 🚀 Features
