@@ -23,6 +23,14 @@ import { EntityFactory } from "../factories/entity.factory";
 
 const CYPHER_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * True when another attempt can succeed. Reads the driver's own `retryable` flag, which
+ * Neo4jError sets from the error code (Neo.TransientError.*, ServiceUnavailable,
+ * SessionExpired, expired authorization).
+ */
+const isRetryableNeo4jError = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && (error as { retryable?: unknown }).retryable === true;
+
 /** Labels and relationship types are interpolated into Cypher: accept plain identifiers only. */
 const assertCypherIdentifier = (value: string): void => {
   if (!CYPHER_IDENTIFIER.test(value)) throw new BadRequestException("Invalid related node label");
@@ -597,6 +605,12 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
         return await operation();
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
+        // Only errors the driver marks retryable (Neo.TransientError.*, ServiceUnavailable,
+        // SessionExpired, expired authorization) can succeed on another attempt. A constraint
+        // violation, syntax error or missing parameter fails the same way every time.
+        if (!isRetryableNeo4jError(error)) {
+          throw lastError;
+        }
         if (attempt < this.maxRetries) {
           await new Promise((resolve) => setTimeout(resolve, this.retryDelay * attempt));
         }

@@ -1048,10 +1048,13 @@ describe("Neo4jService", () => {
   });
 
   describe("write retry logic", () => {
-    it("should retry write operations on failure", async () => {
+    const neo4jError = (message: string, code: string, retryable: boolean) =>
+      Object.assign(new Error(message), { code, retryable });
+
+    it("should retry write operations on a retryable failure", async () => {
       // Arrange
       const serialiser = createMockSerialiser();
-      const error = new Error("Temporary failure");
+      const error = neo4jError("Temporary failure", "Neo.TransientError.Transaction.DeadlockDetected", true);
       mockTxRun
         .mockRejectedValueOnce(error)
         .mockRejectedValueOnce(error)
@@ -1082,7 +1085,7 @@ describe("Neo4jService", () => {
 
     it("should throw after max retries exhausted", async () => {
       // Arrange
-      const error = new Error("Persistent failure");
+      const error = neo4jError("Persistent failure", "ServiceUnavailable", true);
       mockTxRun.mockRejectedValue(error);
 
       const params: QueryType<any> = {
@@ -1100,6 +1103,42 @@ describe("Neo4jService", () => {
         vi.useRealTimers();
       }
       expect(mockTxRun).toHaveBeenCalledTimes(3);
+    });
+
+    it("should throw a non-retryable failure at once, without retrying or waiting", async () => {
+      // Arrange
+      const error = neo4jError(
+        "Node already exists with label `TokenUsage` and property `id`",
+        "Neo.ClientError.Schema.ConstraintValidationFailed",
+        false,
+      );
+      mockTxRun.mockRejectedValue(error);
+
+      const params: QueryType<any> = {
+        query: "CREATE (n:Test) RETURN n",
+        queryParams: {},
+      };
+
+      // Act & Assert — fake clock: no backoff timer may be scheduled
+      vi.useFakeTimers();
+      try {
+        await expect(service.writeOne(params)).rejects.toBe(error);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(mockTxRun).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not retry a plain Error", async () => {
+      // Arrange
+      mockTxRun.mockRejectedValue(new Error("Expected parameter(s): id"));
+
+      // Act & Assert
+      await expect(service.writeOne({ query: "CREATE (n:Test {id: $id}) RETURN n", queryParams: {} })).rejects.toThrow(
+        "Expected parameter(s): id",
+      );
+      expect(mockTxRun).toHaveBeenCalledTimes(1);
     });
   });
 });
