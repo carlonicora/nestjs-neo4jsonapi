@@ -1130,6 +1130,25 @@ describe("Neo4jService", () => {
       expect(mockTxRun).toHaveBeenCalledTimes(1);
     });
 
+    it("should run a schema creation again when a concurrent one committed the same rule first", async () => {
+      // Arrange
+      const error = neo4jError(
+        "An equivalent index already exists",
+        "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists",
+        false,
+      );
+      mockTxRun.mockRejectedValueOnce(error).mockResolvedValueOnce({ records: [] });
+
+      // Act
+      await service.writeOne({
+        query: "CREATE FULLTEXT INDEX `x` IF NOT EXISTS FOR (n:Test) ON EACH [n.name]",
+        queryParams: {},
+      });
+
+      // Assert
+      expect(mockTxRun).toHaveBeenCalledTimes(2);
+    });
+
     it("should not retry a plain Error", async () => {
       // Arrange
       mockTxRun.mockRejectedValue(new Error("Expected parameter(s): id"));

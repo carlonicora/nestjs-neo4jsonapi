@@ -24,12 +24,22 @@ import { EntityFactory } from "../factories/entity.factory";
 const CYPHER_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
+ * Two concurrent `CREATE ... IF NOT EXISTS` of the same index or constraint (two repositories
+ * sharing a descriptor, or the API and the worker booting on an empty database) both see it
+ * missing; the one that commits second fails with this code. Run again, the statement sees the
+ * committed rule and does nothing. A statement without IF NOT EXISTS fails again and is thrown.
+ */
+const SCHEMA_CREATE_RACE = "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists";
+
+/**
  * True when another attempt can succeed. Reads the driver's own `retryable` flag, which
  * Neo4jError sets from the error code (Neo.TransientError.*, ServiceUnavailable,
- * SessionExpired, expired authorization).
+ * SessionExpired, expired authorization), plus the schema-creation race above.
  */
 const isRetryableNeo4jError = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && (error as { retryable?: unknown }).retryable === true;
+  typeof error === "object" &&
+  error !== null &&
+  ((error as { retryable?: unknown }).retryable === true || (error as { code?: unknown }).code === SCHEMA_CREATE_RACE);
 
 /** Labels and relationship types are interpolated into Cypher: accept plain identifiers only. */
 const assertCypherIdentifier = (value: string): void => {
