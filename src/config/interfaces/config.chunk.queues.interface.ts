@@ -14,6 +14,18 @@ export interface ConfigChunkQueuesInterface {
   queueIds?: string[];
 
   /**
+   * Optional map from a content type label to the id of the queue that
+   * ChunkService adds that type's finalisation job to, matched on the exact
+   * label (e.g. `{ Email: "email-content" }`).
+   *
+   * A label with no entry keeps the default convention: its queue id is the
+   * label lower-cased (`"Article"` -> `"article"`). The queue itself is still
+   * registered by the app (`BullModule.registerQueue({ name })`); the map only
+   * names it.
+   */
+  queueByContentType?: Record<string, string>;
+
+  /**
    * How many chunk jobs the library's CHUNK worker runs at once.
    * Sourced from `CHUNK_QUEUE_CONCURRENCY` (default 50).
    *

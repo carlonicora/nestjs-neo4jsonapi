@@ -47,6 +47,7 @@ export class ChunkService {
   private readonly jobNames: ConfigJobNamesInterface;
   private readonly contentTypes: string[];
   private readonly embeddingContext: ConfigEmbeddingContextInterface;
+  private readonly queueByContentType: Record<string, string>;
 
   constructor(
     private readonly logger: AppLoggingService,
@@ -64,6 +65,7 @@ export class ChunkService {
     this.jobNames = configService.get("jobNames", { infer: true }) ?? { process: {}, notifications: {} };
     this.embeddingContext = configService.get("embeddingContext", { infer: true }) ?? {};
     this.contentTypes = configService.get("contentTypes", { infer: true })?.types ?? [];
+    this.queueByContentType = configService.get("chunkQueues", { infer: true })?.queueByContentType ?? {};
   }
 
   private isDeadlockError(error: any): boolean {
@@ -690,11 +692,14 @@ export class ChunkService {
 
   /**
    * Dynamically selects the queue based on content type.
-   * Uses convention: labelName.toLowerCase() = queue ID
+   * When `chunkQueues.queueByContentType` has an entry for the exact label, that
+   * entry is the queue ID (e.g. `{ Email: "email-content" }` -> "email-content" queue).
+   * Otherwise the convention applies: labelName.toLowerCase() = queue ID
    * e.g., "Article" -> "article" queue
+   * The queue is found among the queues registered by any module.
    */
   private selectQueue(type: string): Queue {
-    const queueName = type.toLowerCase();
+    const queueName = this.queueByContentType[type] ?? type.toLowerCase();
     try {
       const queue = this.moduleRef.get<Queue>(getQueueToken(queueName), { strict: false });
       if (!queue) {
@@ -704,7 +709,7 @@ export class ChunkService {
     } catch (error) {
       this.logger.error(`Failed to get queue for type "${type}": ${error.message}`, "ChunkService");
       throw new Error(
-        `No queue found for type ${type}. Ensure queue "${queueName}" is registered in chunkQueues.queueIds config.`,
+        `No queue found for type ${type}. Ensure queue "${queueName}" is registered (BullModule.registerQueue), or map "${type}" to its queue id in chunkQueues.queueByContentType.`,
       );
     }
   }

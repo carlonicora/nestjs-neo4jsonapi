@@ -1058,6 +1058,113 @@ describe("ChunkService", () => {
     });
   });
 
+  // chunkQueues.queueByContentType: an app may name the queue of a content type
+  // instead of relying on the lower-cased label.
+  describe("selectQueue with chunkQueues.queueByContentType", () => {
+    let mappedService: ChunkService;
+    let mappedModuleRef: { get: ReturnType<typeof vi.fn> };
+    let mappedQueue: { add: ReturnType<typeof vi.fn>; getJob: ReturnType<typeof vi.fn> };
+    let mappedChunkRepository: ReturnType<typeof createMockChunkRepository>;
+
+    beforeEach(async () => {
+      mappedQueue = { add: vi.fn(), getJob: vi.fn().mockResolvedValue(undefined) };
+      mappedModuleRef = { get: vi.fn().mockReturnValue(mappedQueue) };
+      mappedChunkRepository = createMockChunkRepository();
+
+      const mappedConfigService = {
+        get: vi.fn((key: string) => {
+          if (key === "contentTypes") return { types: ["Email"] };
+          if (key === "chunkQueues") return { queueIds: [], queueByContentType: { Email: "email-content" } };
+          return {
+            process: { Email: "process_email", content: "process-content" },
+            notifications: {},
+          };
+        }),
+      };
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          ChunkService,
+          { provide: AppLoggingService, useValue: createMockLogger() },
+          { provide: TracingService, useValue: createMockTracer() },
+          { provide: ClsService, useValue: createMockClsService() },
+          { provide: JsonApiService, useValue: createMockJsonApiService() },
+          { provide: ChunkRepository, useValue: mappedChunkRepository },
+          { provide: AtomicFactService, useValue: createMockAtomicFactService() },
+          { provide: KeyConceptService, useValue: createMockKeyConceptService() },
+          { provide: GraphCreatorService, useValue: createMockGraphCreatorService() },
+          { provide: KeyConceptRepository, useValue: createMockKeyConceptRepository() },
+          { provide: ModuleRef, useValue: mappedModuleRef },
+          { provide: ConfigService, useValue: mappedConfigService },
+        ],
+      }).compile();
+
+      mappedService = module.get<ChunkService>(ChunkService);
+    });
+
+    it("selectQueue uses the mapped queue id for a mapped content type", async () => {
+      await mappedService.enqueueContentFinalisation({
+        id: TEST_IDS.contentId,
+        type: "Email",
+        companyId: TEST_IDS.companyId,
+        userId: TEST_IDS.userId,
+      });
+
+      expect(mappedModuleRef.get).toHaveBeenCalledWith(getQueueToken("email-content"), { strict: false });
+      expect(mappedModuleRef.get).not.toHaveBeenCalledWith(getQueueToken("email"), { strict: false });
+      expect(mappedQueue.add).toHaveBeenCalledWith("process_email", expect.any(Object), {
+        jobId: expect.any(String),
+      });
+    });
+
+    it("selectQueue falls back to the lower-cased label for an unmapped type", async () => {
+      await mappedService.enqueueContentFinalisation({
+        id: TEST_IDS.contentId,
+        type: "content",
+        companyId: TEST_IDS.companyId,
+        userId: TEST_IDS.userId,
+      });
+
+      expect(mappedModuleRef.get).toHaveBeenCalledWith(getQueueToken("content"), { strict: false });
+    });
+
+    it("the finalisation sweep looks a mapped type up in its mapped queue", async () => {
+      mappedChunkRepository.findStaleFinalisationRuns.mockResolvedValue([{ id: "n-1", runToken: "t-1" }]);
+
+      await expect(
+        mappedService.sweepStaleFinalisationRuns({ now: new Date("2026-11-28T12:00:00.000Z") }),
+      ).resolves.toEqual({ closed: 1 });
+
+      expect(mappedModuleRef.get).toHaveBeenCalledWith(getQueueToken("email-content"), { strict: false });
+      expect(mappedQueue.getJob).toHaveBeenCalledWith("t-1");
+    });
+
+    it("the chunk queue lookup is unchanged when the map has no chunk entry", async () => {
+      await mappedService.enqueueChunkProcessing({
+        chunkIds: ["ch-1"],
+        id: TEST_IDS.contentId,
+        type: "Email",
+        companyId: TEST_IDS.companyId,
+        userId: TEST_IDS.userId,
+      });
+
+      expect(mappedModuleRef.get).toHaveBeenCalledWith(getQueueToken(QueueId.CHUNK), { strict: false });
+    });
+
+    it("names the map in the error when a mapped queue is not registered", async () => {
+      mappedModuleRef.get.mockReturnValue(null);
+
+      await expect(
+        mappedService.enqueueContentFinalisation({
+          id: TEST_IDS.contentId,
+          type: "Email",
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+        }),
+      ).rejects.toThrow(/Ensure queue "email-content" is registered.*chunkQueues\.queueByContentType/);
+    });
+  });
+
   // Cost attribution: the batched re-embedding of a document's chunks is billed
   // against the parent node (id/nodeType), so the upload path is fully measured.
   describe("propagateAndEmbedDates", () => {
