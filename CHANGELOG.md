@@ -1,3 +1,9 @@
+## [8.49.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.48.0...v8.49.0) (2026-12-09)
+
+### 🚀 Features
+
+* **chunk:** chunkQueues.queueByContentType maps a content type label to the id of the queue its finalisation job goes to (e.g. { Email: "email-content" }); a label with no entry keeps the lower-cased label as its queue id, and the finalisation sweep looks a mapped type up in its mapped queue ([b1f51e6](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/b1f51e60c9cc5848529690aada3dd65eead45bad))
+
 ## [8.48.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.47.2...v8.48.0) (2026-12-07)
 
 ### 🚀 Features
