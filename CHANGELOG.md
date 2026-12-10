@@ -1,3 +1,9 @@
+## [8.50.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.49.0...v8.50.0) (2026-12-10)
+
+### 🚀 Features
+
+* **rbac:** generate-rbac-paths lists every route from a module to a user, up to 4 hops, and refuses to write when a path in the current map would disappear (--allow-dropped-paths forces it, --check only verifies); the module paths endpoint finds paths by module id and falls back to the lower-cased module name; the assistant name search finds codes with hyphens such as "OPP-2026-0006", matching each word of the text ([5f64ea7](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/5f64ea7652fbdaf75494e9809ca5b1f4ff33ddd2))
+
 ## [8.49.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.48.0...v8.49.0) (2026-12-09)
 
 ### 🚀 Features
