@@ -6,7 +6,7 @@ import { CatalogEntity } from "../interfaces/graph.catalog.interface";
 import { GraphIndexManager } from "./graph.index.manager";
 import { GraphCatalogService } from "./graph.catalog.service";
 import { ScopeGuard } from "./scope.guard";
-import { escapeLuceneTerm } from "../../../core/neo4j/helpers/build-fulltext-term";
+import { buildFulltextTerm, escapeLuceneTerm } from "../../../core/neo4j/helpers/build-fulltext-term";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
 import {
   ExternalEntitySource,
@@ -632,8 +632,11 @@ export class GraphSearchService {
     if (existing.size > 0 && !existing.has(indexName)) {
       return { matchMode: mode, items: [] };
     }
-    const escaped = escapeLuceneTerm(params.text).toLowerCase();
-    const term = mode === "substring" ? `*${escaped}*` : `${escaped}~`;
+    // Substring: one contains-wildcard per token, because the analyser splits a
+    // code like "OPP-FABYA-2026-0006" into tokens and one wildcard over the whole
+    // text matches none of them (see buildFulltextTerm). Fuzzy keeps the escaped term.
+    const term =
+      mode === "substring" ? buildFulltextTerm(params.text) : `${escapeLuceneTerm(params.text).toLowerCase()}~`;
     const max = mode === "substring" ? GRAPH_EXACT_MAX_RESULTS : GRAPH_FUZZY_MAX_RESULTS;
 
     // Scope narrows the company predicate — it is appended to it, never a

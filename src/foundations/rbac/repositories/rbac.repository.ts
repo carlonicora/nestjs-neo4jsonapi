@@ -17,8 +17,9 @@ export class RbacRepository {
   ) {}
 
   async findPermissionMappings(): Promise<PermissionMapping[]> {
-    const result = await this.neo4j.read(
-      `
+    // Rows are HAS_PERMISSIONS edges, not nodes: read them as scalar rows (03-repositories.md § "Scalar rows").
+    return this.neo4j.readScalars({
+      query: `
       MATCH (role:Role)-[perm:HAS_PERMISSIONS]->(module:Module)
       WHERE role.id <> $administratorRoleId
       RETURN
@@ -27,32 +28,33 @@ export class RbacRepository {
         perm.permissions AS permissions
       ORDER BY role.name ASC, module.name ASC
       `,
-      { administratorRoleId: SystemRoles.Administrator },
-    );
-
-    return result.records.map((record: any) =>
-      mapPermissionMappingFromRow({
-        roleId: record.get("roleId"),
-        moduleId: record.get("moduleId"),
-        permissions: record.get("permissions"),
-      }),
-    );
+      queryParams: { administratorRoleId: SystemRoles.Administrator },
+      map: (row) =>
+        mapPermissionMappingFromRow({
+          roleId: String(row.roleId),
+          moduleId: String(row.moduleId),
+          permissions: typeof row.permissions === "string" ? row.permissions : null,
+        }),
+    });
   }
 
   async findModuleRelationshipPaths(): Promise<ModuleRelationshipPaths[]> {
-    const result = await this.neo4j.read(
-      `
+    // MODULE_USER_PATHS is keyed by module id (generate-rbac-paths writes it from module-id.map.json).
+    // An older map keyed by the lower-cased module name without spaces is still read, as a fallback.
+    return this.neo4j.readScalars({
+      query: `
       MATCH (m:Module)
       RETURN m.id AS moduleId, m.name AS moduleName
       `,
-      {},
-    );
-
-    return result.records.map((record: any) => {
-      const moduleId: string = record.get("moduleId");
-      const moduleName: string = (record.get("moduleName") ?? "").toLowerCase().replace(/\s+/g, "");
-      const paths = this.moduleUserPaths[moduleName] ?? [];
-      return mapModulePathsFromRow({ moduleId, paths });
+      queryParams: {},
+      map: (row) => {
+        const moduleId = String(row.moduleId);
+        const moduleName = String(row.moduleName ?? "")
+          .toLowerCase()
+          .replace(/\s+/g, "");
+        const paths = this.moduleUserPaths[moduleId] ?? this.moduleUserPaths[moduleName] ?? [];
+        return mapModulePathsFromRow({ moduleId, paths });
+      },
     });
   }
 }

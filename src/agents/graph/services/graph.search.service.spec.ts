@@ -158,8 +158,25 @@ describe("GraphSearchService — tier Cypher projection", () => {
     });
 
     const tier1Params = tierCalls(neo4j.read)[0][1];
-    expect(tier1Params.term).not.toMatch(/[^\\]&/);
-    expect(tier1Params.term).toContain("\\&");
+    expect(tier1Params.term).toBe("*faby* AND *carlo*");
+  });
+
+  // The fulltext analyser splits "OPP-FABYA-2026-0006" into the tokens opp, fabya,
+  // 2026, 0006, so one wildcard over the whole escaped text matches no token and a
+  // record named exactly that is never found. One contains-wildcard per token is.
+  it("tier 1 matches a hyphenated code token by token", async () => {
+    const neo4j = { read: vi.fn().mockResolvedValue({ records: [] }) };
+    const embedder = { vectoriseText: vi.fn().mockResolvedValue([0.1]) };
+
+    const svc = new GraphSearchService(neo4j as any, embedder as any, indexNames as any, catalog, unscopedGuard);
+    await svc.resolveEntity({
+      text: "OPP-FABYA-2026-0006",
+      companyId: "co1",
+      userModuleIds: ["11111111-1111-1111-1111-111111111111"],
+    });
+
+    const tier1Params = tierCalls(neo4j.read)[0][1];
+    expect(tier1Params.term).toBe("*opp* AND *fabya* AND *2026* AND *0006*");
   });
 });
 

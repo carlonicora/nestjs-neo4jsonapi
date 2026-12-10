@@ -70,6 +70,27 @@ describe("scanDescriptorFolders", () => {
     expect(documents[0].relationships.map((r) => r.fieldName)).toEqual(["x"]);
   });
 
+  it("records forward relationships only: a declared reverse name is not a field of any record", () => {
+    const dir = makeFolder({
+      "estimate.entity.js":
+        `exports.EstimateDescriptor = { model: { labelName: "Estimate" }, relationships: { ` +
+        `opportunity: { model: { labelName: "Opportunity" }, direction: "out", relationship: "ESTIMATE_FOR", ` +
+        `reverse: { name: "estimate", cardinality: "one" } }, owner: { model: { labelName: "User" } } } };\n`,
+    });
+
+    const [estimate] = scanDescriptorFolders([dir], []);
+
+    expect(estimate.relationships).toEqual([
+      {
+        targetEntity: "Opportunity",
+        direction: "out",
+        relationship: "ESTIMATE_FOR",
+        fieldName: "opportunity",
+      },
+      { targetEntity: "User", direction: "out", relationship: "OWNER", fieldName: "owner" },
+    ]);
+  });
+
   it("throws when a folder does not exist", () => {
     expect(() => scanDescriptorFolders(["/nope"], [])).toThrow("Folder not found: /nope");
   });

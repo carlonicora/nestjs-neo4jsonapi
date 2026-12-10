@@ -1,41 +1,48 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { Mocked } from "vitest";
 import { RbacRepository } from "./rbac.repository";
 import { SystemRoles } from "../../../common/constants/system.roles";
+import { Neo4jScalarRow, Neo4jService } from "../../../core/neo4j/services/neo4j.service";
+
+/**
+ * The repository reads scalar rows through `Neo4jService.readScalars` (03-repositories.md § "Scalar rows"),
+ * never raw `result.records`. The mock runs the repository's own `map` over the given rows, as the real
+ * service does after converting driver values.
+ */
+const scalarRows = (rows: Neo4jScalarRow[]) =>
+  vi.fn(async (params: { map: (row: Neo4jScalarRow) => unknown }) => rows.map((row) => params.map(row)));
 
 describe("RbacRepository", () => {
   let repository: RbacRepository;
-  let mockNeo4j: any;
+  let mockNeo4j: Mocked<Pick<Neo4jService, "read" | "readScalars">>;
 
   beforeEach(() => {
     mockNeo4j = {
       read: vi.fn(),
-    };
+      readScalars: vi.fn(),
+    } as Mocked<Pick<Neo4jService, "read" | "readScalars">>;
   });
 
   afterEach(() => vi.clearAllMocks());
 
-  describe("findPermissionMappings", () => {
-    it("should query roles with HAS_PERMISSIONS relationships excluding Administrator", async () => {
-      const mockRecords = [
-        {
-          get: vi.fn((key: string) => {
-            const data: Record<string, any> = {
-              roleId: "role-1",
-              moduleId: "mod-1",
-              permissions: '[{"type":"read","value":true}]',
-            };
-            return data[key];
-          }),
-        },
-      ];
-      mockNeo4j.read.mockResolvedValue({ records: mockRecords });
+  const build = (paths: Record<string, string[]> = {}) =>
+    new RbacRepository(mockNeo4j as unknown as Neo4jService, paths);
 
-      repository = new RbacRepository(mockNeo4j, {});
+  describe("findPermissionMappings", () => {
+    it("reads scalar rows of roles with HAS_PERMISSIONS, excluding Administrator, and never raw records", async () => {
+      mockNeo4j.readScalars.mockImplementation(
+        scalarRows([{ roleId: "role-1", moduleId: "mod-1", permissions: '[{"type":"read","value":true}]' }]),
+      );
+
+      repository = build();
       const result = await repository.findPermissionMappings();
 
-      expect(mockNeo4j.read).toHaveBeenCalledWith(
-        expect.stringContaining("HAS_PERMISSIONS"),
-        expect.objectContaining({ administratorRoleId: SystemRoles.Administrator }),
+      expect(mockNeo4j.read).not.toHaveBeenCalled();
+      expect(mockNeo4j.readScalars).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.stringContaining("HAS_PERMISSIONS"),
+          queryParams: { administratorRoleId: SystemRoles.Administrator },
+        }),
       );
       expect(result).toHaveLength(1);
       expect(result[0].roleId).toBe("role-1");
@@ -43,81 +50,84 @@ describe("RbacRepository", () => {
       expect(result[0].permissions).toEqual({ read: true });
     });
 
-    it("should return empty array when no permission mappings exist", async () => {
-      mockNeo4j.read.mockResolvedValue({ records: [] });
+    it("returns an empty array when no permission mappings exist", async () => {
+      mockNeo4j.readScalars.mockImplementation(scalarRows([]));
 
-      repository = new RbacRepository(mockNeo4j, {});
-      const result = await repository.findPermissionMappings();
-
-      expect(result).toEqual([]);
+      repository = build();
+      expect(await repository.findPermissionMappings()).toEqual([]);
     });
 
-    it("should construct composite id from roleId:moduleId", async () => {
-      const mockRecords = [
-        {
-          get: vi.fn((key: string) => {
-            const data: Record<string, any> = {
-              roleId: "r1",
-              moduleId: "m1",
-              permissions: "[]",
-            };
-            return data[key];
-          }),
-        },
-      ];
-      mockNeo4j.read.mockResolvedValue({ records: mockRecords });
+    it("builds the composite id roleId:moduleId and treats null permissions as none", async () => {
+      mockNeo4j.readScalars.mockImplementation(
+        scalarRows([
+          { roleId: "r1", moduleId: "m1", permissions: "[]" },
+          { roleId: "r2", moduleId: "m2", permissions: null },
+        ]),
+      );
 
-      repository = new RbacRepository(mockNeo4j, {});
+      repository = build();
       const result = await repository.findPermissionMappings();
 
-      expect(result[0].id).toBe("r1:m1");
+      expect(result.map((r) => r.id)).toEqual(["r1:m1", "r2:m2"]);
+      expect(result[1].permissions).toEqual({});
+    });
+
+    it("propagates a read failure instead of returning an empty list", async () => {
+      mockNeo4j.readScalars.mockRejectedValue(new Error("db down"));
+
+      repository = build();
+      await expect(repository.findPermissionMappings()).rejects.toThrow("db down");
     });
   });
 
   describe("findModuleRelationshipPaths", () => {
-    it("should return modules with paths from injected MODULE_USER_PATHS", async () => {
-      const moduleUserPaths = {
-        pipelines: ["owner", "company.user"],
-      };
-      const mockRecords = [
-        {
-          get: vi.fn((key: string) => {
-            const data: Record<string, any> = {
-              moduleId: "mod-1",
-              moduleName: "Pipelines",
-            };
-            return data[key];
-          }),
-        },
-      ];
-      mockNeo4j.read.mockResolvedValue({ records: mockRecords });
+    it("reads module ids as scalar rows and looks paths up by module id, never raw records", async () => {
+      mockNeo4j.readScalars.mockImplementation(scalarRows([{ moduleId: "mod-1" }, { moduleId: "mod-2" }]));
 
-      repository = new RbacRepository(mockNeo4j, moduleUserPaths);
+      repository = build({ "mod-1": ["owner", "company.user"], "mod-2": ["owner"], pipelines: ["must-not-be-used"] });
       const result = await repository.findModuleRelationshipPaths();
 
-      expect(result).toHaveLength(1);
-      expect(result[0].moduleId).toBe("mod-1");
-      expect(result[0].paths).toEqual(["owner", "company.user"]);
+      expect(mockNeo4j.read).not.toHaveBeenCalled();
+      expect(mockNeo4j.readScalars).toHaveBeenCalledWith(
+        expect.objectContaining({ query: expect.stringContaining("MATCH (m:Module)") }),
+      );
+      expect(result.map((r) => [r.moduleId, r.paths])).toEqual([
+        ["mod-1", ["owner", "company.user"]],
+        ["mod-2", ["owner"]],
+      ]);
     });
 
-    it("should return empty paths when module has no matching entry in MODULE_USER_PATHS", async () => {
-      const mockRecords = [
-        {
-          get: vi.fn((key: string) => {
-            const data: Record<string, any> = {
-              moduleId: "mod-1",
-              moduleName: "Unknowns",
-            };
-            return data[key];
-          }),
-        },
-      ];
-      mockNeo4j.read.mockResolvedValue({ records: mockRecords });
+    it("falls back to the lower-cased module name, without spaces, for a map keyed by name", async () => {
+      mockNeo4j.readScalars.mockImplementation(
+        scalarRows([
+          { moduleId: "mod-1", moduleName: "Document Folder" },
+          { moduleId: "mod-2", moduleName: "Account" },
+        ]),
+      );
 
-      repository = new RbacRepository(mockNeo4j, {});
+      repository = build({ documentfolder: ["owner"], "mod-2": ["company.user"], account: ["must-not-be-used"] });
+      const result = await repository.findModuleRelationshipPaths();
+
+      expect(result.map((r) => [r.moduleId, r.paths])).toEqual([
+        ["mod-1", ["owner"]],
+        ["mod-2", ["company.user"]],
+      ]);
+    });
+
+    it("returns empty paths when the module has no entry in MODULE_USER_PATHS", async () => {
+      mockNeo4j.readScalars.mockImplementation(scalarRows([{ moduleId: "mod-1", moduleName: "Pipelines" }]));
+
+      repository = build();
       const result = await repository.findModuleRelationshipPaths();
 
       expect(result[0].paths).toEqual([]);
+    });
+
+    it("returns an empty array when there are no modules", async () => {
+      mockNeo4j.readScalars.mockImplementation(scalarRows([]));
+
+      repository = build({ "mod-1": ["owner"] });
+      expect(await repository.findModuleRelationshipPaths()).toEqual([]);
     });
   });
 });

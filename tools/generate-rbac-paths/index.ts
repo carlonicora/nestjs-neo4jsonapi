@@ -2,72 +2,64 @@
 import { Command } from "commander";
 import * as fs from "fs";
 import * as path from "path";
-import { EntityInfo, RelationshipInfo, scanDescriptorFolders } from "./scan";
+import {
+  buildModuleUserPaths,
+  DEFAULT_MAX_DEPTH,
+  findDroppedPaths,
+  ModuleUserPaths,
+  parseModuleUserPathsFile,
+  renderModuleUserPathsFile,
+} from "./paths";
+import { scanDescriptorFolders } from "./scan";
 
 const DEFAULT_SKIP_ENTITIES = [
-  "Entity", "Auth", "AuthCode", "Push", "S3", "OneTimeToken",
-  "Configuration", "Module", "Feature", "Role", "Company",
-  "Audit", "Notification", "Webhook",
+  "Entity",
+  "Auth",
+  "AuthCode",
+  "Push",
+  "S3",
+  "OneTimeToken",
+  "Configuration",
+  "Module",
+  "Feature",
+  "Role",
+  "Company",
+  "Audit",
+  "Notification",
+  "Webhook",
 ];
 
 const program = new Command();
 
 program
   .name("generate-rbac-paths")
-  .description("Generate MODULE_USER_PATHS map from entity descriptors")
-  .option("--dir <path>", "Directory of compiled descriptors (repeat for several)", (value: string, previous: string[]) => [...previous, value], [])
+  .description(
+    "Generate the MODULE_USER_PATHS map: for each module, every route from its entity to a User " +
+      "(forward relationship keys only, no entity twice in one route), shortest first.",
+  )
+  .option(
+    "--dir <path>",
+    "Directory of compiled descriptors (repeat for several)",
+    (value: string, previous: string[]) => [...previous, value],
+    [],
+  )
   .option("--output <path>", "Output file path", "src/features/rbac/module-relationships.map.ts")
   .option("--skip <names>", "Comma-separated entity names to skip", "")
-  .option("--max-depth <n>", "BFS max depth", "4")
+  .option("--max-depth <n>", "Longest route followed, in relationship hops", String(DEFAULT_MAX_DEPTH))
   .option("--module-id-map <path>", "Path to labelName→UUID JSON map (required for UUID-keyed output)", "")
+  .option("--check", "Write nothing; exit 1 when the output file is out of date or a path would be dropped", false)
+  .option(
+    "--allow-dropped-paths",
+    "Write even when a path present in the current output file would disappear (the dropped paths are printed)",
+    false,
+  )
   .parse();
 
-function buildGraph(entities: EntityInfo[]): Map<string, RelationshipInfo[]> {
-  const graph = new Map<string, RelationshipInfo[]>();
-  for (const entity of entities) {
-    graph.set(entity.labelName, entity.relationships);
+function printDropped(dropped: Record<string, string[]>, labelById: Map<string, string>): void {
+  for (const [moduleId, paths] of Object.entries(dropped)) {
+    console.error(`  ${labelById.get(moduleId) ?? "?"} (${moduleId}):`);
+    for (const p of paths) console.error(`    - ${p}`);
   }
-  return graph;
-}
-
-function bfsToUser(
-  graph: Map<string, RelationshipInfo[]>,
-  startEntity: string,
-  maxDepth: number,
-): string[] {
-  if (startEntity === "User") return [];
-
-  const paths: string[] = [];
-  const queue: Array<{ entity: string; path: string[]; depth: number }> = [
-    { entity: startEntity, path: [], depth: 0 },
-  ];
-  const visited = new Set<string>();
-  visited.add(startEntity);
-
-  while (queue.length > 0) {
-    const { entity, path: currentPath, depth } = queue.shift()!;
-    if (depth >= maxDepth) continue;
-
-    const relationships = graph.get(entity) ?? [];
-    for (const rel of relationships) {
-      if (visited.has(rel.targetEntity) && rel.targetEntity !== "User") continue;
-
-      const newPath = [...currentPath, rel.fieldName];
-
-      if (rel.targetEntity === "User") {
-        paths.push(newPath.join("."));
-      } else {
-        visited.add(rel.targetEntity);
-        queue.push({
-          entity: rel.targetEntity,
-          path: newPath,
-          depth: depth + 1,
-        });
-      }
-    }
-  }
-
-  return paths;
 }
 
 async function main() {
@@ -75,6 +67,12 @@ async function main() {
   const dirs: string[] = options.dir.length ? options.dir : ["dist/features"];
   const output = options.output as string;
   const maxDepth = parseInt(options.maxDepth as string, 10);
+  if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+    console.error(`--max-depth must be a positive integer, got "${options.maxDepth}"`);
+    process.exit(1);
+  }
+  const check = options.check === true;
+  const allowDroppedPaths = options.allowDroppedPaths === true;
   const extraSkip = (options.skip as string)
     .split(",")
     .map((s: string) => s.trim())
@@ -99,31 +97,42 @@ async function main() {
   const entities = scanDescriptorFolders(dirs, skipEntities);
   console.info(`Found ${entities.length} entities\n`);
 
-  const graph = buildGraph(entities);
-  const entitiesByLabel = new Map<string, EntityInfo>();
-  const pathsByEntity = new Map<string, string[]>();
+  const finalMap = buildModuleUserPaths(entities, moduleIdMap, maxDepth);
+  const labelById = new Map<string, string>(Object.entries(moduleIdMap).map(([label, id]) => [id, label]));
+  for (const [moduleId, paths] of Object.entries(finalMap)) {
+    if (paths.length > 0) console.info(`  ${labelById.get(moduleId)}: ${paths.length} path(s)`);
+  }
 
-  for (const entity of entities) {
-    entitiesByLabel.set(entity.labelName, entity);
-    const paths = bfsToUser(graph, entity.labelName, maxDepth);
-    pathsByEntity.set(entity.labelName, paths);
-    if (paths.length > 0) {
-      console.info(`  ${entity.labelName}: [${paths.join(", ")}]`);
+  // Regression guard: a regeneration must not silently drop a path the current file holds,
+  // since permissions.ts may scope a grant by it.
+  const previous: ModuleUserPaths | null = fs.existsSync(output)
+    ? parseModuleUserPathsFile(fs.readFileSync(output, "utf-8"))
+    : null;
+  const dropped = previous ? findDroppedPaths(previous, finalMap) : {};
+  const droppedCount = Object.values(dropped).reduce((n, paths) => n + paths.length, 0);
+
+  if (droppedCount > 0) {
+    console.error(`\n${droppedCount} path(s) in ${output} are not produced any more:`);
+    printDropped(dropped, labelById);
+    if (check || !allowDroppedPaths) {
+      console.error(
+        `\nNothing written. If dropping them is intended, rerun with --allow-dropped-paths ` +
+          `and update every permission that uses them.\n`,
+      );
+      process.exit(1);
     }
   }
 
-  // Ensure every mapped module has an entry (possibly empty)
-  const finalMap: Record<string, readonly string[]> = {};
-  for (const [labelName, uuid] of Object.entries(moduleIdMap)) {
-    const entity = entitiesByLabel.get(labelName);
-    finalMap[uuid] = entity ? Array.from(pathsByEntity.get(labelName) ?? []) : [];
+  if (check) {
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(finalMap)) {
+      console.error(`\n${output} is out of date: run pnpm generate:rbac-paths\n`);
+      process.exit(1);
+    }
+    console.info(`\n${output} is up to date\n`);
+    return;
   }
 
-  const content =
-    `// Auto-generated by generate-rbac-paths CLI tool\n` +
-    `// Do not edit manually - regenerate with: pnpm generate:rbac-paths\n\n` +
-    `export const MODULE_USER_PATHS = ${JSON.stringify(finalMap, null, 2)} as const;\n\n` +
-    `export type ModuleUserPathsType = typeof MODULE_USER_PATHS;\n`;
+  const content = renderModuleUserPathsFile(finalMap);
 
   const outputDir = path.dirname(output);
   if (!fs.existsSync(outputDir)) {
@@ -131,7 +140,8 @@ async function main() {
   }
   fs.writeFileSync(output, content, "utf-8");
 
-  console.info(`\nGenerated ${output} with ${Object.keys(finalMap).length} module entries\n`);
+  const total = Object.values(finalMap).reduce((n, paths) => n + paths.length, 0);
+  console.info(`\nGenerated ${output} with ${Object.keys(finalMap).length} module entries and ${total} paths\n`);
 }
 
 main().catch((error) => {
