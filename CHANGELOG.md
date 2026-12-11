@@ -1,3 +1,9 @@
+## [8.51.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.50.0...v8.51.0) (2026-12-11)
+
+### 🚀 Features
+
+* **rbac:** when a user has several roles, a module's permission merges them instead of keeping one: true wins, otherwise the scoped paths of every role are joined ("owner|users"), at login, /users/me, the module gate and RbacPermissionService.can, which also takes a companyId; the operator agent refuses a create, update, delete or link the user has no permission for, and fixes a mention link only on a record the user may update; generate-rbac-paths names each segment after the DTO key, skips test files, and with --check fails on a descriptor that does not load, a name clash or an unknown permission path; the worker logs at boot every scoped path missing from the map; mergePermissionValues and effectivePermissionCypher are exported ([586fdd5](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/586fdd5b98165f1f84055942be3dcc85d220cae6))
+
 ## [8.50.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.49.0...v8.50.0) (2026-12-10)
 
 ### 🚀 Features
