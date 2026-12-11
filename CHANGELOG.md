@@ -1,3 +1,9 @@
+## [8.51.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.0...v8.51.1) (2026-12-11)
+
+### 🐛 Bug Fixes
+
+* **rbac:** the generate-rbac-paths help says each route segment is named as JSON:API sends it (the dtoKey, else the key), not the relationship key ([160e143](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/160e143afd4333aa8672bfcbdcd413fc88c291ed))
+
 ## [8.51.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.50.0...v8.51.0) (2026-12-11)
 
 ### 🚀 Features
