@@ -1,4 +1,29 @@
-// Permission resolution logic - reusable for both regular users and administrators
+/**
+ * Cypher expression that merges a list of permission values (the module default
+ * plus one value per role) into the effective value. Rule (spec §5.2): any `true`
+ * → `true`; else, if the strings hold at least one alternative, the union of
+ * alternatives (split on `|`, trimmed, empties dropped, deduped, sorted, joined
+ * with `|`); else the first value (`false` when none).
+ *
+ * The TypeScript twin is `mergePermissionValues` in
+ * `foundations/rbac/dsl/merge-permission-values.ts`; keep both in step.
+ *
+ * `valuesVar` is interpolated into the Cypher text: it MUST be a fixed list alias
+ * written in code (e.g. "readValues"), never request input.
+ */
+export function effectivePermissionCypher(valuesVar: string): string {
+  const alternatives = `[a IN apoc.coll.flatten([s IN [x IN ${valuesVar} WHERE apoc.meta.cypher.type(x) = 'STRING'] | [t IN split(s, '|') | trim(t)]]) WHERE a <> '']`;
+  return `CASE
+      WHEN any(x IN ${valuesVar} WHERE x = true) THEN true
+      WHEN size(${alternatives}) > 0 THEN apoc.text.join(apoc.coll.sort(apoc.coll.toSet(${alternatives})), '|')
+      ELSE coalesce(head(${valuesVar}), false)
+    END`;
+}
+
+// Permission resolution logic - reusable for both regular users and administrators.
+// Merges the module default with every role's value per action through
+// `effectivePermissionCypher` (any true wins; else the union of every path
+// alternative; else the first value).
 // Expects: m (module), perm (HAS_PERMISSIONS relationship, can be null)
 export const modulePermissionResolutionQuery = `
     WITH m,
@@ -18,30 +43,10 @@ export const modulePermissionResolutionQuery = `
         [defaultUpdate] + [x IN rolePerms WHERE x.type = 'update' | x.value] AS updateValues,
         [defaultDelete] + [x IN rolePerms WHERE x.type = 'delete' | x.value] AS deleteValues
     WITH m,
-        CASE
-        WHEN any(x IN createValues WHERE x = true) THEN true
-        WHEN any(x IN createValues WHERE x IS NOT NULL AND x <> false AND x <> true)
-            THEN head([x IN createValues WHERE x IS NOT NULL AND x <> false AND x <> true])
-        ELSE coalesce(head(createValues), false)
-        END AS effectiveCreate,
-        CASE
-        WHEN any(x IN readValues WHERE x = true) THEN true
-        WHEN any(x IN readValues WHERE x IS NOT NULL AND x <> false AND x <> true)
-            THEN head([x IN readValues WHERE x IS NOT NULL AND x <> false AND x <> true])
-        ELSE coalesce(head(readValues), false)
-        END AS effectiveRead,
-        CASE
-        WHEN any(x IN updateValues WHERE x = true) THEN true
-        WHEN any(x IN updateValues WHERE x IS NOT NULL AND x <> false AND x <> true)
-            THEN head([x IN updateValues WHERE x IS NOT NULL AND x <> false AND x <> true])
-        ELSE coalesce(head(updateValues), false)
-        END AS effectiveUpdate,
-        CASE
-        WHEN any(x IN deleteValues WHERE x = true) THEN true
-        WHEN any(x IN deleteValues WHERE x IS NOT NULL AND x <> false AND x <> true)
-            THEN head([x IN deleteValues WHERE x IS NOT NULL AND x <> false AND x <> true])
-        ELSE coalesce(head(deleteValues), false)
-        END AS effectiveDelete
+        ${effectivePermissionCypher("createValues")} AS effectiveCreate,
+        ${effectivePermissionCypher("readValues")} AS effectiveRead,
+        ${effectivePermissionCypher("updateValues")} AS effectiveUpdate,
+        ${effectivePermissionCypher("deleteValues")} AS effectiveDelete
     WITH m, apoc.convert.toJson([
             { type: "create", value: effectiveCreate },
             { type: "read",   value: effectiveRead },

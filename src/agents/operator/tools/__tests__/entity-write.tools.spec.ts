@@ -45,6 +45,9 @@ const npc = {
 const readOnly = { ...npc, type: "sessions", writable: false };
 const ctx = { companyId: "c", userId: "u", userModuleIds: ["m-npc"], scopeId: "camp-1", scopeType: "campaigns" };
 
+/** The permission service every test that writes passes: the user may do anything. */
+const ALLOW_ALL = { can: async () => true } as any;
+
 /** Same entity, plus the two relationships the proposal hooks have to resolve. */
 const npcRelated = {
   ...npc,
@@ -144,7 +147,7 @@ const npcLegacy = {
 } as any;
 
 /** Catalog + service doubles for one entity, with every write recorded. */
-function buildTools(entity: any) {
+function buildTools(entity: any, permissions: any = ALLOW_ALL) {
   const service = {
     create: vi.fn(async () => undefined),
     patch: vi.fn(async () => undefined),
@@ -163,6 +166,11 @@ function buildTools(entity: any) {
     catalog as any,
     { get: () => service } as any,
     { isInScope: async () => true } as any,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    permissions,
   );
   const byName = new Map(tools.buildDefinitions(ctx as any, []).map((d) => [d.tool.name, d]));
   return { tools, service, byName };
@@ -513,6 +521,11 @@ describe("EntityWriteTools — the validate hook", () => {
       catalog as any,
       { get: () => ({ patch: vi.fn() }) } as any,
       { isInScope: async () => false } as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ALLOW_ALL,
     ).buildDefinitions(ctx as any, []);
     const byName = new Map(definitions.map((definition) => [definition.tool.name, definition]));
 
@@ -595,7 +608,16 @@ describe("EntityWriteTools", () => {
     const createFromDTO = vi.fn().mockResolvedValue(undefined);
     const catalog = { getAllChatEnabledEntities: () => [npc], getEntityDetail: () => npc };
     const registry = { get: () => ({ createFromDTO }) };
-    const tools = new EntityWriteTools(catalog as any, registry as any, { isInScope: async () => true } as any);
+    const tools = new EntityWriteTools(
+      catalog as any,
+      registry as any,
+      { isInScope: async () => true } as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ALLOW_ALL,
+    );
 
     await tools.createEntity(
       { type: "npcs", fields: { name: "New" }, relationships: { campaign: "camp-999" } },
@@ -617,6 +639,11 @@ describe("EntityWriteTools", () => {
       {
         isInScope: async () => true,
       } as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ALLOW_ALL,
     );
 
     const result: any = await tools.createEntity({ type: "npcs", fields: { nickname: "x" } }, ctx as any, []);
@@ -634,6 +661,11 @@ describe("EntityWriteTools", () => {
       {
         isInScope: async () => false,
       } as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ALLOW_ALL,
     );
 
     const result: any = await tools.updateEntity({ type: "npcs", id: "other", fields: { name: "x" } }, ctx as any, []);
@@ -940,6 +972,8 @@ describe("EntityWriteTools — richtext fields", () => {
       undefined,
       withConverter ? new BlockNoteService() : undefined,
       options.resolver as unknown as MentionLinkResolver | undefined,
+      undefined,
+      ALLOW_ALL,
     );
     const runCtx = options.ctx ?? ctx;
     const recorder = options.recorder ?? [];
@@ -1403,6 +1437,7 @@ describe("EntityWriteTools — links", () => {
       entities?: any[];
       writer?: ReturnType<typeof makeWriter> | null;
       record?: () => Record<string, unknown>;
+      permissions?: any;
     } = {},
   ) {
     const entities = options.entities ?? [scene, npcPage, sessions, items];
@@ -1433,6 +1468,7 @@ describe("EntityWriteTools — links", () => {
       undefined,
       undefined,
       (writer ?? undefined) as any,
+      options.permissions ?? ALLOW_ALL,
     );
     const byName = new Map(tools.buildDefinitions(ctx as any, []).map((d) => [d.tool.name, d]));
     return { tools, service, byName, writer, scopeGuard };
@@ -1974,5 +2010,80 @@ describe("EntityWriteTools — links", () => {
       "relationship",
       "targetIds",
     ]);
+  });
+
+  it("link_entities needs update permission, for page links and typed links alike", async () => {
+    const denyUpdate = { can: vi.fn(async ({ action }: { action: string }) => action !== "update") };
+    const refusal = { error: "You lack update permission on npcs." };
+
+    const page = buildLinkTools({ permissions: denyUpdate });
+    expect(
+      await page.tools.linkEntities(
+        { type: "npcs", id: MARCUS, relationship: "related", targetIds: [ITEM], targetTypes: ["items"] },
+        ctx as any,
+        [],
+      ),
+    ).toEqual(refusal);
+    expect(page.writer!.link).not.toHaveBeenCalled();
+
+    const typed = buildTools(npcLimited, denyUpdate);
+    expect(
+      await typed.tools.linkEntities(
+        { type: "npcs", id: MARCUS, relationship: "scenes", targetIds: [ZOE] },
+        ctx as any,
+        [],
+      ),
+    ).toEqual(refusal);
+    expect(writeCalls(typed.service)).toBe(0);
+  });
+});
+
+describe("EntityWriteTools — write permission", () => {
+  const permissions = { can: vi.fn(async ({ action }: { action: string }) => action !== "delete") };
+  const { tools, service, byName } = buildTools(npc, permissions);
+  const deleteTool = byName.get("delete_entity")!;
+  const toolsWithout = buildTools(npc, null).tools;
+
+  it("refuses a delete the user's grant does not allow, at validate and at execute", async () => {
+    expect(await deleteTool.validate!({ type: "npcs", id: "n1" })).toBe("You lack delete permission on npcs.");
+    expect(await tools.deleteEntity({ type: "npcs", id: "n1" }, ctx as any, [])).toEqual({
+      error: "You lack delete permission on npcs.",
+    });
+    expect(service.delete).not.toHaveBeenCalled();
+  });
+
+  it("checks create, update and update-for-links with the run's company", async () => {
+    await tools.createEntity({ type: "npcs", fields: { name: "x" } }, ctx as any, []);
+    await tools.updateEntity({ type: "npcs", id: "n1", fields: { name: "y" } }, ctx as any, []);
+    expect(permissions.can.mock.calls.map(([p]) => p.action)).toEqual(expect.arrayContaining(["create", "update"]));
+    for (const [p] of permissions.can.mock.calls) {
+      expect(p).toMatchObject({ userId: "u", companyId: "c", moduleId: "m-npc" });
+    }
+  });
+
+  it("refuses create, update and link at validate, before the approval card", async () => {
+    const denyAll = { can: vi.fn(async () => false) };
+    const denied = buildTools(npc, denyAll).byName;
+    expect(await denied.get("create_entity")!.validate!({ type: "npcs", fields: { name: "x" } })).toBe(
+      "You lack create permission on npcs.",
+    );
+    expect(await denied.get("update_entity")!.validate!({ type: "npcs", id: "n1", fields: { name: "y" } })).toBe(
+      "You lack update permission on npcs.",
+    );
+    const deniedLinks = buildTools(npcLimited, denyAll).byName;
+    expect(
+      await deniedLinks.get("link_entities")!.validate!({
+        type: "npcs",
+        id: MARCUS,
+        relationship: "scenes",
+        targetIds: [ZOE],
+      }),
+    ).toBe("You lack update permission on npcs.");
+  });
+
+  it("refuses every write when no permission service was injected", async () => {
+    expect(await toolsWithout.createEntity({ type: "npcs", fields: { name: "x" } }, ctx as any, [])).toEqual({
+      error: "You lack create permission on npcs.",
+    });
   });
 });

@@ -495,6 +495,9 @@ export interface EntityDescriptor<T, R extends Record<string, RelationshipDef> =
   /** Which rows a relationship write may link to. See EntitySchemaInput.linkScope. */
   linkScope?: EntityLinkScope;
 
+  /** Another view of a label owned by a different descriptor. See EntitySchemaInput.isProjection. */
+  isProjection?: boolean;
+
   /** Named relationships with autocomplete support (e.g., descriptor.relationships.author) */
   relationships: R;
 

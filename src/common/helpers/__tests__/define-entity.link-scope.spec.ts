@@ -151,6 +151,21 @@ describe("defineEntity — linkScope and the label tenancy registry", () => {
     expect(relatedNodeRuleForLabel("DleTwice")).toEqual({ kind: "company" });
   });
 
+  it("the descriptor says whether it is a projection, so tools reading compiled descriptors can tell", () => {
+    const owner = defineEntity<{ name: string }>()({ ...base, labelName: "DleFlag", relationships: {} });
+    const projection = defineEntity<{ name: string }>()({
+      ...base,
+      type: "dle-flag-portal",
+      labelName: "DleFlag",
+      isCompanyScoped: false,
+      tenancy: "internal",
+      isProjection: true,
+      relationships: {},
+    });
+    expect(owner.isProjection).toBe(false);
+    expect(projection.isProjection).toBe(true);
+  });
+
   it("relatedNodeRule: crossCompany and contextKey relationships are existence-only", () => {
     defineEntity<{ name: string }>()({ ...base, labelName: "DleScoped", relationships: {} });
     const model = { type: "x", endpoint: "x", nodeName: "x", labelName: "DleScoped" };

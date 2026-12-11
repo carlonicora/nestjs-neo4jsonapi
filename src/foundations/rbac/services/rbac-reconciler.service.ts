@@ -4,7 +4,9 @@ import { AppLoggingService } from "../../../core/logging/services/logging.servic
 import { RedisLockService } from "../../../core/redis/services/redis.lock.service";
 import { SystemRoles } from "../../../common/constants/system.roles";
 import { PERMISSIONS_ENFORCE, RBAC_MATRIX_TOKEN } from "../rbac.tokens";
-import type { RbacMatrix } from "../dsl/types";
+import { MODULE_USER_PATHS_TOKEN } from "../rbac.constants";
+import type { PermToken, RbacMatrix } from "../dsl/types";
+import { RbacPermissionRepository } from "../repositories/rbac-permission.repository";
 import { iterateDeclaredEdges, iterateDeclaredModules, resolveDefault, resolveForRole } from "../dsl/resolver";
 
 const ADMINISTRATOR_ID: string = SystemRoles.Administrator;
@@ -42,6 +44,8 @@ export class RbacReconcilerService implements OnApplicationBootstrap {
     private readonly logger: AppLoggingService,
     @Optional() @Inject(PERMISSIONS_ENFORCE) private readonly enforce?: boolean,
     @Optional() private readonly redisLock?: RedisLockService,
+    @Optional() @Inject(MODULE_USER_PATHS_TOKEN) private readonly moduleUserPaths?: Record<string, readonly string[]>,
+    @Optional() private readonly permissionRepository?: RbacPermissionRepository,
   ) {}
 
   /**
@@ -59,6 +63,13 @@ export class RbacReconcilerService implements OnApplicationBootstrap {
       return;
     }
 
+    // Runs on every boot, whether or not this process wins the reconcile lock.
+    try {
+      await this.reportUnknownPaths();
+    } catch (error) {
+      this.logger.warn(`RBAC paths report failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
     if (!this.redisLock) {
       await this.reconcile();
       return;
@@ -67,6 +78,55 @@ export class RbacReconcilerService implements OnApplicationBootstrap {
     await this.redisLock.withLock(this.redisLock.scopedKey("startup:rbac"), 600, () => this.reconcile(), {
       retryOnRedisError: true,
     });
+  }
+
+  /**
+   * Warns once per declared module whose scoped permission paths are not in the
+   * generated `MODULE_USER_PATHS` map. Reads the raw tokens (default and every
+   * role), not the merged value, so a path next to a `true` is still reported.
+   */
+  private async reportUnknownPaths(): Promise<void> {
+    const paths = this.moduleUserPaths;
+    if (!paths || Object.keys(paths).length === 0) return;
+
+    const ids = Array.from(iterateDeclaredModules(this.matrix!));
+    if (ids.length === 0) return;
+
+    // Without the repository (a test or a host without RbacPermissionModule) only id-keyed maps resolve.
+    const nameById: Map<string, string> = this.permissionRepository
+      ? await this.permissionRepository.findModuleNames(ids)
+      : new Map();
+
+    for (const moduleId of ids) {
+      const name = nameById.get(moduleId) ?? null;
+      const known = new Set<string>(
+        paths[moduleId] ?? (name !== null ? paths[this.normaliseModuleName(name)] : undefined) ?? [],
+      );
+
+      const unknown = new Set<string>();
+      const block: Record<string, PermToken<string>[]> = this.matrix![moduleId] ?? {};
+      for (const tokens of Object.values(block)) {
+        for (const token of tokens ?? []) {
+          if (typeof token.scope !== "string") continue;
+          for (const raw of token.scope.split("|")) {
+            const alternative = raw.trim();
+            if (alternative === "" || alternative === "id") continue;
+            if (!known.has(alternative)) unknown.add(alternative);
+          }
+        }
+      }
+
+      if (unknown.size === 0) continue;
+      this.logger.warn(
+        `RBAC paths not in the generated map for module ${name ?? moduleId} (${moduleId}): ` +
+          `${Array.from(unknown).sort().join(", ")}. Run generate:rbac-paths and fix permissions.ts.`,
+      );
+    }
+  }
+
+  /** Lower-case, whitespace removed: the generator's module-name key. */
+  private normaliseModuleName(name: string): string {
+    return name.toLowerCase().replace(/\s+/g, "");
   }
 
   private async reconcile(): Promise<void> {

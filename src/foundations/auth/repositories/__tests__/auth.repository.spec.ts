@@ -10,6 +10,8 @@ import { Auth, AuthDescriptor } from "../../entities/auth";
 import { AuthCode, AuthCodeDescriptor } from "../../entities/auth.code";
 import { authMeta } from "../../entities/auth.meta";
 import { authCodeMeta } from "../../entities/auth.code.meta";
+import { RoleId } from "../../../../common/constants/system.roles";
+import { effectivePermissionCypher } from "../../../module/queries/feature.module.query";
 
 // Mock crypto.randomUUID
 vi.mock("crypto", () => ({
@@ -558,6 +560,29 @@ describe("AuthRepository", () => {
       expect(mockQuery.query).toContain("WHERE auth.expiration < datetime()");
       expect(mockQuery.query).toContain("DETACH DELETE auth");
       expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
+    });
+  });
+
+  describe("createSession", () => {
+    it("merges an administrator's roles per module and keeps a login row with no roles", async () => {
+      neo4jService.initQuery.mockReturnValue({ query: "", queryParams: {} });
+      neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
+      vi.spyOn(repository, "findUserById").mockResolvedValue({
+        id: TEST_IDS.userId,
+        role: [{ id: RoleId.Administrator }],
+        company: undefined,
+      } as any);
+
+      await repository.createSession({ authId: "a1", userId: TEST_IDS.userId, token: "t", expiration: new Date() });
+
+      const query = neo4jService.writeOne.mock.calls[0][0].query as string;
+      expect(query).toContain("collect(DISTINCT auth_user_role) AS auth_user_roles");
+      expect(query).toContain(effectivePermissionCypher("readValues"));
+      expect(query).toContain(
+        "UNWIND CASE WHEN size(auth_user_roles) = 0 THEN [null] ELSE auth_user_roles END AS auth_user_role",
+      );
+      expect(query).toContain("RETURN auth, auth_user, auth_user_role, auth_user_module");
+      expect(query).not.toContain("OPTIONAL MATCH (auth_user_role)-[perm:HAS_PERMISSIONS]");
     });
   });
 

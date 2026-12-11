@@ -7,6 +7,7 @@ import type { GraphCatalogService } from "../../../graph/services/graph.catalog.
 import type { GraphSearchService } from "../../../graph/services/graph.search.service";
 import type { ScopeGuard } from "../../../graph/services/scope.guard";
 import type { ToolCallRecord, UserContext } from "../../../graph/tools/tool.factory";
+import type { RbacPermissionService } from "../../../../foundations/rbac/services/rbac-permission.service";
 import { MentionLinkResolver } from "../mention-link.resolver";
 
 const HASH = "1a2b3c4d";
@@ -45,6 +46,7 @@ describe("MentionLinkResolver", () => {
   let registry: Mocked<EntityServiceRegistry>;
   let scopeGuard: Mocked<ScopeGuard>;
   let search: Mocked<Pick<GraphSearchService, "findNamedInText">>;
+  let permissions: { can: ReturnType<typeof vi.fn> };
   let services: Record<string, ServiceDouble>;
   let stored: Record<string, Record<string, unknown> | null>;
   let hidden: Set<string>;
@@ -77,7 +79,15 @@ describe("MentionLinkResolver", () => {
     } as unknown as Mocked<EntityServiceRegistry>;
     scopeGuard = { isInScope: vi.fn(async () => true) } as unknown as Mocked<ScopeGuard>;
     search = { findNamedInText: vi.fn(async () => []) };
-    resolver = new MentionLinkResolver(catalog, registry, scopeGuard, search as unknown as GraphSearchService);
+    // Allow-all: the user may update every module unless a test says otherwise.
+    permissions = { can: vi.fn(async () => true) };
+    resolver = new MentionLinkResolver(
+      catalog,
+      registry,
+      scopeGuard,
+      search as unknown as GraphSearchService,
+      permissions as unknown as RbacPermissionService,
+    );
   });
 
   const resolve = (
@@ -560,6 +570,67 @@ describe("MentionLinkResolver", () => {
       const warn = vi.spyOn((resolver as any).logger, "warn").mockImplementation(() => undefined);
       await expect(resolver.settleRun({ records: [createdA], runHash: HASH, ctx })).resolves.toBeUndefined();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("boom"));
+    });
+  });
+
+  describe("update permission", () => {
+    const pendingA = () => {
+      stored["npcs/A"] = {
+        id: "A",
+        name: "A",
+        description: doc({ id: `new:${HASH}:lantern`, entityType: "items", alias: "Lantern" }),
+      };
+      stored["items/i1"] = { id: "i1", name: "Saved Lantern" };
+    };
+    const records = [createdA, createdLantern];
+    const runHash = HASH;
+    const ref = "lantern";
+    const target = { type: "items", id: "i1" };
+
+    it("settleRun skips a record whose module the user cannot update", async () => {
+      pendingA();
+      const service = services.npcs;
+      const warn = vi.spyOn((resolver as any).logger, "warn").mockImplementation(() => undefined);
+      permissions.can.mockResolvedValue(false);
+      await resolver.settleRun({ records, runHash, ctx });
+      expect(service.patchFromDTO).not.toHaveBeenCalled();
+      expect(permissions.can).toHaveBeenCalledWith({
+        userId: ctx.userId,
+        moduleId: expect.any(String),
+        action: "update",
+        companyId: ctx.companyId,
+      });
+      expect(warn).toHaveBeenCalledWith("settleRun: npcs/A skipped — no update permission.");
+    });
+
+    it("fixUpPending skips a record whose module the user cannot update", async () => {
+      pendingA();
+      const warn = vi.spyOn((resolver as any).logger, "warn").mockImplementation(() => undefined);
+      permissions.can.mockResolvedValue(false);
+      await resolver.fixUpPending({ ref, target, records, runHash, ctx });
+      expect(services.npcs.patchFromDTO).not.toHaveBeenCalled();
+      expect(permissions.can).toHaveBeenCalledWith({
+        userId: "u",
+        moduleId: "m-npcs",
+        action: "update",
+        companyId: "c",
+      });
+      expect(warn).toHaveBeenCalledWith("fixUpPending: npcs/A skipped — no update permission.");
+    });
+
+    it("fixUpPending patches when allowed", async () => {
+      pendingA();
+      const service = services.npcs;
+      permissions.can.mockResolvedValue(true);
+      await resolver.fixUpPending({ ref, target, records, runHash, ctx });
+      expect(service.patchFromDTO).toHaveBeenCalled();
+    });
+
+    it("refuses every patch when no permission service was injected", async () => {
+      pendingA();
+      const without = new MentionLinkResolver(catalog, registry, scopeGuard, search as unknown as GraphSearchService);
+      await without.fixUpPending({ ref, target, records, runHash, ctx });
+      expect(services.npcs.patchFromDTO).not.toHaveBeenCalled();
     });
   });
 });

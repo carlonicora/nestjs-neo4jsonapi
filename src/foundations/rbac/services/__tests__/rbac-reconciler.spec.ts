@@ -3,6 +3,7 @@ import type { RedisLockService } from "../../../../core/redis/services/redis.loc
 import { RbacReconcilerService } from "../rbac-reconciler.service";
 import { perm } from "../../dsl/perm";
 import type { RbacMatrix } from "../../dsl/types";
+import type { RbacPermissionRepository } from "../../repositories/rbac-permission.repository";
 import { SystemRoles } from "../../../../common/constants/system.roles";
 
 describe("RbacReconcilerService", () => {
@@ -290,6 +291,148 @@ describe("RbacReconcilerService", () => {
 
       expect(service.executeInTransaction).toHaveBeenCalled();
       expect(db.edges.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("unknown scoped paths report", () => {
+    const makeReportNeo4j = (opts: { existingRoleIds?: string[] } = {}) =>
+      makeNeo4j({ existingModuleIds: ["m1"], existingRoleIds: opts.existingRoleIds ?? [] }).service;
+    const makeRepository = (findModuleNames?: ReturnType<typeof vi.fn>) =>
+      ({
+        findModuleNames: findModuleNames ?? vi.fn().mockResolvedValue(new Map([["m1", "Opportunity"]])),
+      }) as unknown as RbacPermissionRepository & Mocked<Pick<RbacPermissionRepository, "findModuleNames">>;
+
+    it("logs unknown scoped paths per module", async () => {
+      const neo4j = makeReportNeo4j();
+      const repository = makeRepository();
+      const logger = createMockLogger();
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read("owner|users"), perm.update("id")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        undefined,
+        { m1: ["owner"] },
+        repository,
+      );
+
+      await reconciler.onApplicationBootstrap();
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0][0] as string;
+      expect(message).toContain("m1");
+      expect(message).toContain("Opportunity");
+      expect(message).toContain("users");
+      expect(message).not.toContain("owner");
+      expect(message).not.toMatch(/\bid\b/);
+    });
+
+    it("reads a name-keyed map", async () => {
+      const neo4j = makeReportNeo4j();
+      const repository = makeRepository();
+      const logger = createMockLogger();
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read("owner|users"), perm.update("id")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        undefined,
+        { opportunity: ["owner", "users"] },
+        repository,
+      );
+
+      await reconciler.onApplicationBootstrap();
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing without a map", async () => {
+      const neo4j = makeReportNeo4j();
+      const repository = makeRepository();
+      const logger = createMockLogger();
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read("owner|users")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        undefined,
+        undefined,
+        repository,
+      );
+
+      await reconciler.onApplicationBootstrap();
+
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(repository.findModuleNames).not.toHaveBeenCalled();
+    });
+
+    it("reports even when another process holds the lock", async () => {
+      const neo4j = makeReportNeo4j();
+      const repository = makeRepository();
+      const logger = createMockLogger();
+      const lock = {
+        scopedKey: vi.fn<RedisLockService["scopedKey"]>((name) => `q:lock:${name}`),
+        withLock: vi.fn(async () => null),
+      };
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read("owner|users")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        lock as unknown as RedisLockService,
+        { m1: ["owner"] },
+        repository,
+      );
+
+      await reconciler.onApplicationBootstrap();
+
+      expect(lock.withLock).toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0][0]).toContain("users");
+    });
+
+    it("reads every scoped token, also next to a `true`", async () => {
+      const neo4j = makeReportNeo4j({ existingRoleIds: ["r1"] });
+      const repository = makeRepository();
+      const logger = createMockLogger();
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read], r1: [perm.read("bad")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        undefined,
+        { m1: [] },
+        repository,
+      );
+
+      await reconciler.onApplicationBootstrap();
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0][0]).toContain("bad");
+    });
+
+    it("never fails the boot", async () => {
+      const neo4j = makeReportNeo4j();
+      const repository = makeRepository(vi.fn().mockRejectedValue(new Error("neo4j down")));
+      const logger = createMockLogger();
+      const reportMatrix: RbacMatrix = { m1: { default: [perm.read("owner|users")] } };
+      const reconciler = new RbacReconcilerService(
+        neo4j as any,
+        reportMatrix,
+        logger as any,
+        undefined,
+        undefined,
+        { m1: ["owner"] },
+        repository,
+      );
+
+      await expect(reconciler.onApplicationBootstrap()).resolves.toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("neo4j down"));
     });
   });
 });

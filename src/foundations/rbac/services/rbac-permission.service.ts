@@ -14,15 +14,21 @@ import { ModulePermissionService } from "./module-permission.service";
 export type RbacAction = "read" | "create" | "update" | "delete";
 
 /**
- * Answers `can(userId, moduleId, action)` using the same `featureModuleQuery`
- * permission resolution as the rest of the app (AuthRepository at login,
- * UserModulesRepository for the chatbot catalog).
+ * Answers `can(userId, moduleId, action, companyId?)` using the same
+ * `featureModuleQuery` permission resolution as the rest of the app
+ * (AuthRepository at login, UserModulesRepository for the chatbot catalog).
  *
- * Consumed by the MCP layer to gate reads and writes per tool call.
+ * Consumed by the MCP layer and the operator agent to gate reads and writes
+ * per tool call.
+ *
+ * The company judged is the explicit `companyId` when given, else the
+ * request's company from CLS, else (no CLS company) the legacy
+ * `(User)-[:BELONGS_TO]->(Company)` edge.
  *
  * With `permissions.enforce` on, it delegates to `ModulePermissionService`
- * (token company from CLS, record paths allow) so tool calls and HTTP routes
- * never disagree. With it off, it behaves exactly as before.
+ * with that company, so tool calls and HTTP routes never disagree: a record
+ * path allows at section level. With it off, only `true` allows; a record
+ * path refuses.
  */
 @Injectable()
 export class RbacPermissionService {
@@ -34,13 +40,21 @@ export class RbacPermissionService {
   ) {}
 
   /**
-   * True iff the user's effective permission flag for `action` on the module
-   * resolves to `true`. Unknown modules (not in the user's effective set)
-   * always deny.
+   * Whether the user may perform `action` on the module in a company.
+   *
+   * @param params.companyId - The company to judge. When absent, the request's
+   *   company from CLS is used; with no CLS company, the gate-off check falls
+   *   back to the legacy `BELONGS_TO` edge. Pass it for checks made outside a
+   *   request (for example at the end of an agent run).
+   * @returns Gate on: `ModulePermissionService.allows` (`true` or a record
+   *   path allows at section level). Gate off: true iff the effective flag
+   *   resolves to `true` (a record path refuses). Unknown modules always deny.
    */
-  async can(params: { userId: string; moduleId: string; action: RbacAction }): Promise<boolean> {
+  async can(params: { userId: string; moduleId: string; action: RbacAction; companyId?: string }): Promise<boolean> {
+    const companyId: string | undefined =
+      params.companyId ?? (this.cls?.isActive() ? (this.cls.get("companyId") ?? undefined) : undefined);
+
     if (this.enforce === true && this.modulePermissions) {
-      const companyId: string | undefined = this.cls?.isActive() ? (this.cls.get("companyId") ?? undefined) : undefined;
       return this.modulePermissions.allows({
         userId: params.userId,
         companyId,
@@ -49,7 +63,7 @@ export class RbacPermissionService {
       });
     }
 
-    const perms = await this.repository.findEffectivePermissionsForUser(params.userId);
+    const perms = await this.repository.findEffectivePermissionsForUser(params.userId, companyId);
     return perms.get(params.moduleId)?.[params.action] === true;
   }
 }

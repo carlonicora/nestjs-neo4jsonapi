@@ -47,4 +47,9 @@ describe("toPermissionsJson", () => {
     const b = toPermissionsJson([perm.update, perm.read]);
     expect(a).toBe(b);
   });
+
+  it("keeps the role path next to the default path", () => {
+    const json = toPermissionsJson([perm.read("owner"), perm.read("users")]);
+    expect(JSON.parse(json)[0]).toEqual({ type: "read", value: "owner|users" });
+  });
 });

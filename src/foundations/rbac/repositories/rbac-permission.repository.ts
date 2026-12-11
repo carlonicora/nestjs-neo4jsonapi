@@ -43,16 +43,36 @@ export class RbacPermissionRepository {
    * lock-step with the rest of the app. The resolved effective permissions
    * are returned on a virtual module node as a JSON string on
    * `properties.permissions`; we parse it and keep all four permission
-   * types (`read`, `create`, `update`, `delete`).
+   * types (`read`, `create`, `update`, `delete`). Only `true` becomes `true`;
+   * a record path becomes `false`.
+   *
+   * With `companyId`, the company is bound by id (the same binding as
+   * `findEffectivePermissions`). Without it, the legacy
+   * `(User)-[:BELONGS_TO]->(Company)` edge is followed, as before.
+   *
+   * Intentional exception to "use buildDefaultMatch" and "use readMany":
+   * this is the library's own permission resolution, not an entity read.
    */
-  async findEffectivePermissionsForUser(userId: string): Promise<Map<string, Record<RbacAction, boolean>>> {
-    const result = await this.neo4j.read(
-      `
-      MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company)
-      ${featureModuleQuery}
-      `,
-      { userId },
-    );
+  async findEffectivePermissionsForUser(
+    userId: string,
+    companyId?: string,
+  ): Promise<Map<string, Record<RbacAction, boolean>>> {
+    const result = companyId
+      ? await this.neo4j.read(
+          `
+          MATCH (user:User {id: $userId})
+          MATCH (company:Company {id: $companyId})
+          ${featureModuleQuery}
+          `,
+          { userId, companyId },
+        )
+      : await this.neo4j.read(
+          `
+          MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company)
+          ${featureModuleQuery}
+          `,
+          { userId },
+        );
 
     const map = new Map<string, Record<RbacAction, boolean>>();
     for (const record of result.records) {
@@ -151,5 +171,21 @@ export class RbacPermissionRepository {
 
     const modules = await this.neo4j.readMany<Module>(query);
     return new Set<string>(modules.map((module) => module.id));
+  }
+
+  /** Module id → name, for the `ids` that exist as `(:Module)` nodes. */
+  async findModuleNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+
+    const query = this.neo4j.initQuery({ serialiser: ModuleModel });
+    query.queryParams = { ...query.queryParams, ids };
+    query.query += `
+      MATCH (module:Module)
+      WHERE module.id IN $ids
+      RETURN module
+    `;
+
+    const modules = await this.neo4j.readMany<Module>(query);
+    return new Map<string, string>(modules.map((module) => [module.id, module.name]));
   }
 }

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
 import { BlockNoteService } from "../../../core/blocknote/services/blocknote.service";
 import type { JsonApiDTOData } from "../../../core/neo4j/abstracts/abstract.service";
+import { RbacAction, RbacPermissionService } from "../../../foundations/rbac/services/rbac-permission.service";
 import { CatalogEntity, CatalogRelationship } from "../../graph/interfaces/graph.catalog.interface";
 import {
   OPERATOR_RELATED_LINK_WRITER,
@@ -179,12 +180,16 @@ type PreparedLink = PreparedTypedLink | PreparedPageLink;
  *
  * Three invariants make these safe enough to expose to an LLM:
  *
- * 1. **Opt-in.** Only descriptors that declare `chat.writable` are touchable, and
- *    only when the caller's modules grant access. When nothing is writable the
- *    tools are not built at all, so a host application that never opts in sees
- *    exactly the tool set it had before. `chat.writable` may narrow further to an
- *    allow-list of fields and relationships, which `describe_entity` reports and
- *    every check here enforces.
+ * 1. **Opt-in and permitted.** Only descriptors that declare `chat.writable` are
+ *    touchable, and only when the caller's modules grant access. When nothing is
+ *    writable the tools are not built at all, so a host application that never
+ *    opts in sees exactly the tool set it had before. `chat.writable` may narrow
+ *    further to an allow-list of fields and relationships, which `describe_entity`
+ *    reports and every check here enforces. Each write also needs the user's
+ *    grant for its action on the type's module, in the run's company
+ *    (`RbacPermissionService.can`): create, update or delete, and update for a
+ *    link or unlink. A refusal reads `You lack <action> permission on <type>.`;
+ *    with no permission service every write is refused.
  * 2. **Scoped.** Every id in every payload is checked through `ScopeGuard`, and
  *    `create` overwrites the scope relationship with the run's OWN scope id — the
  *    model cannot name a different one. The scope relationship itself can never be
@@ -238,6 +243,13 @@ export class EntityWriteTools {
     @Optional()
     @Inject(OPERATOR_RELATED_LINK_WRITER)
     private readonly relatedLinkWriter?: OperatorRelatedLinkWriter,
+    /**
+     * Optional in the TYPE signature only, so unit tests can construct the class
+     * without it. Nest resolves it from the global RbacPermissionModule. Without
+     * it every write is refused (fail closed).
+     */
+    @Inject(RbacPermissionService)
+    private readonly permissions?: RbacPermissionService,
   ) {}
 
   /**
@@ -547,6 +559,8 @@ export class EntityWriteTools {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
     if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
+    const refused = await this.refuseWithout("create", entity, ctx);
+    if (refused) return refused;
 
     const ref = input?.ref;
     if (ref !== undefined && ref !== null) {
@@ -585,6 +599,8 @@ export class EntityWriteTools {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
     if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
+    const refused = await this.refuseWithout("update", entity, ctx);
+    if (refused) return refused;
 
     const id = this.toId(input?.id);
     const outOfScope = await this.requireInScope(entity.type, [id], ctx);
@@ -604,6 +620,8 @@ export class EntityWriteTools {
     const entity = this.resolveWritable(input?.type, ctx);
     if (isError(entity)) return entity;
     if (entity.linksOnly) return { error: linksOnlyRefusal(entity.type) };
+    const refused = await this.refuseWithout("delete", entity, ctx);
+    if (refused) return refused;
 
     const id = this.toId(input?.id);
     const outOfScope = await this.requireInScope(entity.type, [id], ctx);
@@ -639,6 +657,9 @@ export class EntityWriteTools {
           .join(", ")}].`,
       };
     }
+    // A link or unlink changes the source record: page links and typed links alike need update.
+    const refused = await this.refuseWithout("update", entity, ctx);
+    if (refused) return refused;
     const rejection = this.rejectUnwritableRelationship(entity, relationship);
     if (rejection) return { error: rejection };
 
@@ -852,6 +873,22 @@ export class EntityWriteTools {
       return `Relationship "${relationship.name}" on ${entity.type} is read-only and cannot be written.`;
     }
     return relationshipRejectionMessage(entity, relationship);
+  }
+
+  /**
+   * `null` when the user's grant allows `action` on the type's module in the run's
+   * company, otherwise the refusal to return. No permission service refuses.
+   */
+  private async refuseWithout(action: RbacAction, entity: CatalogEntity, ctx: UserContext): Promise<WriteError | null> {
+    const allowed = this.permissions
+      ? await this.permissions.can({
+          userId: ctx.userId,
+          moduleId: entity.moduleId,
+          action,
+          companyId: ctx.companyId,
+        })
+      : false;
+    return allowed ? null : { error: `You lack ${action} permission on ${entity.type}.` };
   }
 
   /** `null` when every id is inside the run's scope, otherwise the error to return. */

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EntityServiceRegistry } from "../../../common/registries/entity.service.registry";
+import { RbacPermissionService } from "../../../foundations/rbac/services/rbac-permission.service";
 import type { CatalogEntity } from "../../graph/interfaces/graph.catalog.interface";
 import { GraphCatalogService } from "../../graph/services/graph.catalog.service";
 import {
@@ -38,6 +39,10 @@ type Target = { type: string; id: string };
  * saved this covers the records created earlier in the run and every existing
  * record the user can reach (a name two such records share is left as text);
  * when the run ends it covers the records created after the one naming them.
+ *
+ * Every patch needs the user's update grant on the record's module, in the run's
+ * company. A record the user cannot update is skipped with a warning; the run
+ * does not fail. With no permission service every patch is skipped.
  */
 @Injectable()
 export class MentionLinkResolver {
@@ -48,6 +53,12 @@ export class MentionLinkResolver {
     private readonly registry: EntityServiceRegistry,
     private readonly scopeGuard: ScopeGuard,
     private readonly search: GraphSearchService,
+    /**
+     * Optional in the TYPE signature only, so unit tests can construct the class
+     * without it. Nest resolves it from the global RbacPermissionModule. Without
+     * it every patch is skipped (fail closed).
+     */
+    private readonly permissions?: RbacPermissionService,
   ) {}
 
   /** `written.ref → { type, id }` of the run's successful creates. */
@@ -207,6 +218,8 @@ export class MentionLinkResolver {
           entity,
           record as Record<string, unknown>,
           (props) => decisions.get(this.keyOf(props)) ?? props,
+          params.ctx,
+          "settleRun",
           targets,
         );
       } catch (error) {
@@ -364,7 +377,7 @@ export class MentionLinkResolver {
       }
       const entity = this.catalog.getEntityDetail(written.type, ctx.userModuleIds);
       if (!entity) return;
-      await this.patchChanged(written, entity, record as Record<string, unknown>, fn);
+      await this.patchChanged(written, entity, record as Record<string, unknown>, fn, ctx, phase);
     } catch (error) {
       this.logger.warn(
         `${phase}: ${written.type}/${written.id} failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -377,6 +390,8 @@ export class MentionLinkResolver {
     entity: CatalogEntity,
     record: Record<string, unknown>,
     fn: (props: MentionProps) => MentionReplacement,
+    ctx: UserContext,
+    phase: string,
     nameTargets: NameLinkTarget[] = [],
   ): Promise<void> {
     const attributes: Record<string, unknown> = {};
@@ -392,6 +407,18 @@ export class MentionLinkResolver {
     if (Object.keys(attributes).length === 0) return;
     const service = this.registry.get(written.type);
     if (!service) return;
+    const allowed = this.permissions
+      ? await this.permissions.can({
+          userId: ctx.userId,
+          moduleId: entity.moduleId,
+          action: "update",
+          companyId: ctx.companyId,
+        })
+      : false;
+    if (!allowed) {
+      this.logger.warn(`${phase}: ${written.type}/${written.id} skipped — no update permission.`);
+      return;
+    }
     await service.patchFromDTO({ data: { type: written.type, id: written.id, attributes } });
   }
 }

@@ -4,11 +4,9 @@ export type Action = "read" | "create" | "update" | "delete";
 
 /**
  * A single permission token. Either unconditional (`scope: true`) or scoped to
- * a dotted path into the frontend model (`scope: "warehouse.managedBy"`).
- *
- * The `M` type parameter constrains scoped paths to those valid for the
- * module the token is declared under. Unconditional tokens are any-module
- * (scope: true) so they have no module constraint.
+ * a dotted path of JSON:API relationship names (`scope: "warehouse.managedBy"`).
+ * Unconditional tokens are any-module (scope: true) so they have no module
+ * constraint.
  */
 export type PermToken<PathSet extends string = string> =
   { action: Action; scope: true } | { action: Action; scope: PathSet };

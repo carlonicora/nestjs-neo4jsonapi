@@ -5,6 +5,11 @@ export { ModuleModel } from "./entities/module.model";
 export { ModuleId } from "./enums/module.id";
 export { ModuleDTO, ModuleDataDTO, ModuleDataListDTO } from "./dtos/module.dto";
 export { ModuleSerialiser } from "./serialisers/module.serialiser";
-export { featureModuleQuery, adminModuleQuery, modulePermissionResolutionQuery } from "./queries/feature.module.query";
+export {
+  featureModuleQuery,
+  adminModuleQuery,
+  modulePermissionResolutionQuery,
+  effectivePermissionCypher,
+} from "./queries/feature.module.query";
 export { ModuleModule } from "./module.module";
 export { ModuleRepository } from "./repositories/module.repository";

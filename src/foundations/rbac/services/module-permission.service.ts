@@ -23,6 +23,10 @@ interface CachedPermissions {
  * `BELONGS_TO` edge, it keeps record-path values (a string allows at the
  * section level), and it resolves once per request (cached in CLS).
  *
+ * A record path allows here because a path is a front-end rule: it decides
+ * what the web shows and offers on a record. This service never filters
+ * records by it; protecting records on the server is the app's own code.
+ *
  * No administrator bypass: the platform Administrator is resolved like any
  * role, so its grants must exist in the app's permission table.
  */
@@ -52,7 +56,10 @@ export class ModulePermissionService {
     return permissions;
   }
 
-  /** True when the effective value is `true` or a non-empty record path. */
+  /**
+   * True when the effective value is `true` or a non-empty record path. A path
+   * allows at section level: it is a front-end rule, not checked here.
+   */
   async allows(params: {
     userId: string;
     companyId: string | undefined;

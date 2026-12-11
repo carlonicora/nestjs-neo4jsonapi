@@ -1,3 +1,4 @@
+import { mergePermissionValues } from "./merge-permission-values";
 import { ACTION_ORDER, Action, PermToken } from "./types";
 
 /**
@@ -7,35 +8,14 @@ import { ACTION_ORDER, Action, PermToken } from "./types";
  * Format: a JSON-stringified array of `{ type: Action, value: boolean | string }`
  * in fixed action order (read, create, update, delete).
  *
- * Merge rule within the input: unconditional `true` beats scoped path string;
- * scoped path string beats default `false`. (Matches auth.repository merge.)
+ * Merge rule within the input (spec §5.2, `mergePermissionValues`): any
+ * unconditional `true` wins; else the union of every scoped path's alternatives
+ * (split on `|`, trimmed, deduped, sorted, joined with `|`); else `false`.
  */
 export function toPermissionsJson(tokens: PermToken[]): string {
-  const perAction: Record<Action, boolean | string> = {
-    read: false,
-    create: false,
-    update: false,
-    delete: false,
-  };
-
-  for (const token of tokens) {
-    const existing = perAction[token.action];
-    const incoming = token.scope;
-
-    // Precedence: true > string > false
-    if (existing === true) continue;
-    if (incoming === true) {
-      perAction[token.action] = true;
-      continue;
-    }
-    if (typeof existing === "string") continue; // keep earlier string
-    if (typeof incoming === "string") {
-      perAction[token.action] = incoming;
-      continue;
-    }
-    // both false — no change
-  }
-
-  const array = ACTION_ORDER.map((action) => ({ type: action, value: perAction[action] }));
+  const array = ACTION_ORDER.map((action: Action) => ({
+    type: action,
+    value: mergePermissionValues(tokens.filter((token) => token.action === action).map((token) => token.scope)),
+  }));
   return JSON.stringify(array);
 }

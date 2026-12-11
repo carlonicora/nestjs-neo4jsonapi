@@ -48,6 +48,44 @@ A few non-obvious choices, briefly:
 
 ---
 
+## What a scoped path does
+
+A grant can carry a path instead of `true`:
+`perm.update("assignedTo")` means "update the records whose `assignedTo` is
+this user". The path is a front-end rule. It decides what the web shows and
+which actions it offers on a record.
+
+The API does not filter records by it. A user with
+`perm.update("assignedTo")` who calls the API directly can update any record of
+the module. The request-level gate (`permissions: { enforce: true }`) lets a
+path through at section level. Protecting records on the server is each app's
+own code. Linear ERP-6 tracks API enforcement.
+
+A path is a dotted list of JSON:API relationship names, one per hop, ending at
+a `User`. A segment is the name the API sends the relationship under: its
+`dtoKey` when the descriptor declares one, otherwise its key. A `user`
+relationship with `dtoKey: "users"` is written `users`. The path `id` means
+the record itself is the user.
+
+The web check (`checkPermissions` in nextjs-jsonapi) tests a path on a record
+in two walks:
+
+1. It walks the record's JSON:API data. It follows each relationship by name
+   through the response's `included` resources and checks the last linkage id
+   against the user id.
+2. When that finds nothing, it walks the model's getters, as older versions
+   did.
+
+The record passes when either walk reaches the user. Without a record (a list
+page, a "new" button) any path counts as allowed.
+
+A grant can list alternatives separated by `|`, as in
+`"assignedTo|createdBy"`. The record passes when any alternative reaches the
+user. A user with several roles gets the union of their paths for each action.
+If any of the roles holds `true`, the user gets `true`.
+
+---
+
 ## Setting it up the first time (new project, fresh checkout)
 
 You only do this once per environment. After that, the file lives in the
@@ -153,10 +191,11 @@ The vocabulary:
 - `perm.full` — shorthand for all four.
 - `perm.update("some.path")` — permission *only* for records reachable
   via that relationship path. The API gate allows a scoped value at the
-  section level and never traverses it. The record decision is made by
-  nextjs-jsonapi `checkPermissions` / `getValueFromPath`, which walks the
-  record's own properties (its JSON:API relationships) one segment at a time
-  and allows when the last one is the current user.
+  section level and never traverses it. The record decision is made on the
+  web by nextjs-jsonapi `checkPermissions`: it walks the record's JSON:API
+  relationship names first, then its getters, one segment at a time, and
+  allows when the last one is the current user (see "What a scoped path
+  does").
 - `default: [...]` is the floor — every role gets these. Per-role entries
   are *additions on top* of defaults, not replacements.
 
@@ -224,15 +263,21 @@ no-op, not a wipe.
 
 ### How `generate:rbac-paths` builds the path map
 
-`generate-rbac-paths` reads the compiled entity descriptors (`--dir`, repeatable)
-and writes, for every module in `module-id.map.json`, keyed by module id, every
-route from the module's entity to a `User`:
+`generate-rbac-paths` is a `bin` of this library. It reads the compiled entity
+descriptors and writes `MODULE_USER_PATHS`: for every module in the module id
+map, keyed by module id, every route from the module's entity to a `User`.
 
-- It follows forward relationship keys only. A segment must be a property the
-  record carries, and a record carries its relationships under the descriptor's
-  forward keys. A `reverse:` name (an `Estimate.opportunity` with
-  `reverse: { name: "estimate" }`) exists only in the chatbot's graph catalogue:
-  the serialiser never emits it, so `Opportunity` gets no `estimate` step.
+```ts
+export const MODULE_USER_PATHS = { [moduleId]: ["assignedTo", "project.manager"] } as const;
+```
+
+- A segment is the relationship's JSON:API name: its `dtoKey` when the
+  descriptor declares one, otherwise its key. This is the name the serialiser
+  sends and the name the web check walks (see "What a scoped path does").
+- It follows forward relationships only. A `reverse:` name (an
+  `Estimate.opportunity` with `reverse: { name: "estimate" }`) exists only in
+  the chatbot's graph catalogue. The serialiser never sends it, so
+  `Opportunity` gets no `estimate` step.
 - A route never visits the same entity twice and ends at the first `User`.
 - Routes are at most `--max-depth` hops long (default 4).
 - The list is sorted shortest first, then alphabetically, so the same model
@@ -240,13 +285,112 @@ route from the module's entity to a `User`:
 
 Adding an entity or a relationship only adds routes.
 
+**Options.**
+
+| Option | What it does |
+|---|---|
+| `--dir <path>` | A folder of compiled descriptors. Repeat it for each folder. Default `dist/features`. |
+| `--output <path>` | The map file. Default `src/features/rbac/module-relationships.map.ts`. |
+| `--skip <names>` | Labels to skip, comma-separated, on top of the default skip list (`Auth`, `Company`, `Feature`, `Role`, `S3`, ...). A skipped label gets `[]`. |
+| `--max-depth <n>` | The longest route, in hops. Default 4. |
+| `--module-id-map <path>` | The module id map (label → module id). Required. |
+| `--permissions <file>` | The app's compiled `permissions.js`. The tool checks every scoped path of its `rbac` export against the map. |
+| `--check` | Writes nothing. Exits 1 on any problem listed below. Use it in CI. |
+| `--allow-dropped-paths` | Writes even when a path of the current file would disappear. |
+
+**Which folders it scans.** Pass the app's descriptors first, then one `--dir`
+for each nja package the app uses, at its installed path
+(`node_modules/@carlonicora/<package>/dist/...`). You do not pass the library's
+own descriptors. The tool always adds this library's `dist/foundations`,
+found next to the tool itself, as the last folder. Labels that live only in the
+library (`Assistant`, `Content`, `Chunk`, ...) get their routes from there.
+
+The tool scans every folder first and merges after. It skips test code:
+`__tests__` folders and `*.spec.js` / `*.test.js` files. A file that fails to
+load is printed with its error.
+
+**A label with several descriptors.** Two relationships are the same edge when
+they have the same Cypher relationship type, the same direction and the same
+target label.
+
+- An owning descriptor beats a projection (`isProjection: true`, such as a
+  portal view of `Opportunity`), whatever folder each is in. The projection is
+  left out and the tool prints it.
+- When two folders both own a label, the earlier folder's owner replaces the
+  later one entirely. The app's folder comes first, so the app's extension of
+  a library entity wins: it is what the app serves.
+- Owners of one label in one folder (aliases, read models) are merged: the
+  union of their relationships. Each alias's serialiser sends its own names,
+  so when two of them name the same edge differently, both names stay.
+- A label with projections only merges its projections. When two of them name
+  the same edge differently, the name from the first source in sorted order
+  stays and the tool prints the one it dropped. The merged entity keeps
+  `isProjection` only when every source is a projection.
+- Two relationships with the same JSON:API name that are not the same edge are
+  a clash. This holds for a label with a single descriptor too. The tool prints
+  every clash and leaves the clashing name out.
+
+**The module id map.** The tool reads `module-id.map.json` as label → module
+id. Each app builds it with its own `build-module-id-map` script from the
+`ModuleId` enum. The script assumes the enum key is the entity label, which is
+not always true, so it carries two lists:
+
+- enum keys that differ from the entity label (neural-erp `WorkOrders`), each
+  with its label;
+- modules with no entity at all (neural-erp `ArAging`, `ApAging`,
+  `StockBalance`, `LedgerBalance`). They stay out of the map and get no paths.
+  A scoped grant on one of them fails `--check`.
+
+A label of the map that no scanned descriptor has (skip list apart) is printed
+as a warning, and its module gets `[]`. Usually a folder is missing, or the
+label is wrong and belongs in the first list.
+
+**Checking `permissions.ts`.** With `--permissions dist/rbac/permissions.js`
+the tool loads the compiled matrix. Every scoped alternative of every grant
+must be `id` or in its module's generated list, looked up by module id. The
+tool prints the unknown ones per module. The worker logs the same paths at
+boot, but never fails on them.
+
 **Dropped-path guard.** Before writing, the tool reads the current output file.
 If a path in it would disappear, it prints the paths per module, writes
 nothing and exits 1, because `permissions.ts` may scope a grant by that path.
 When the drop is intended (a relationship was removed or renamed), rerun with
 `--allow-dropped-paths` and update the permissions that used it.
-`--check` writes nothing and exits 1 when the file is out of date or would drop
-a path; use it in CI.
+
+The tool parses the current file with the TypeScript compiler, so type
+annotations, `as const`, `satisfies`, comments and any quoting work. Keys may
+be identifiers, quoted strings or `[ModuleId.X]`. When the current file is
+keyed by module name (`opportunity: [...]`) and the new one by id, the tool
+matches each old key to its module by the id map's label, lower-cased without
+spaces. An old key that matches no module is listed apart as "old key not
+matched to a module". It blocks the write like a dropped path, until
+`--allow-dropped-paths`. A file the tool cannot parse is printed with its line,
+and the tool exits 1.
+
+**What fails `--check`.** `--check` writes nothing and exits 1 on any of:
+
+- a descriptor file that fails to load;
+- a name clash;
+- a scoped path in `permissions.js` that the map does not list;
+- a label of the id map that no folder has;
+- a dropped path, or an old key matched to no module;
+- an output file that is out of date.
+
+**App scripts and CI.** Each app with a matrix has two scripts in its API
+package. Both call the installed library with `pnpm exec generate-rbac-paths`,
+not the submodule's `dist`: CI removes the submodules and installs the
+published packages, and `pnpm exec` works in both places.
+
+```json
+"generate:rbac-paths": "pnpm build-module-id-map && pnpm exec generate-rbac-paths --dir dist/features --output src/features/rbac/module-relationships.map.ts --module-id-map src/rbac/module-id.map.json --permissions dist/rbac/permissions.js",
+"generate:rbac-paths:check": "pnpm exec generate-rbac-paths --check --dir dist/features --output src/features/rbac/module-relationships.map.ts --module-id-map src/rbac/module-id.map.json --permissions dist/rbac/permissions.js"
+```
+
+Add a `--dir` for each nja package the app uses. Both scripts read `dist`, so
+build the API first. In `.github/workflows/pull-request.yml`, a step after the
+API build runs `pnpm --filter <the API package> generate:rbac-paths:check`.
+The `--filter` keeps CI from running a script of the same name in another
+package.
 
 The matrix file diff is meant to be human-readable. If your diff is
 huge (hundreds of lines for one change), something's off — probably you

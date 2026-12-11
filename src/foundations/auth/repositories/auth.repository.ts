@@ -11,7 +11,7 @@ import { Company, CompanyDescriptor, companyMeta } from "../../company";
 import { featureMeta } from "../../feature/entities/feature.meta";
 import { membershipRoleMatch } from "../../membership/queries/membership.query";
 import { ModuleModel } from "../../module/entities/module.model";
-import { featureModuleQuery } from "../../module/queries/feature.module.query";
+import { effectivePermissionCypher, featureModuleQuery } from "../../module/queries/feature.module.query";
 import { Role } from "../../role/entities/role";
 import { userMeta } from "../../user";
 import { User } from "../../user/entities/user";
@@ -440,12 +440,13 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
 
         WITH auth, auth_user
         ${membershipRoleMatch({ userAlias: "auth_user", roleAlias: "auth_user_role" })}
-        OPTIONAL MATCH (auth_user_role)-[perm:HAS_PERMISSIONS]->(module:Module)
-        WITH auth, auth_user, auth_user_role, module, apoc.convert.fromJsonList(module.permissions) AS modPerms, collect(perm) AS rolePerms
+        WITH auth, auth_user, collect(DISTINCT auth_user_role) AS auth_user_roles
+        OPTIONAL MATCH (perm_role:Role)-[perm:HAS_PERMISSIONS]->(module:Module)
+        WHERE perm_role IN auth_user_roles
+        WITH auth, auth_user, auth_user_roles, module, collect(perm) AS rolePerms,
+             coalesce(apoc.convert.fromJsonList(module.permissions), []) AS modPerms
 
-WITH auth, auth_user, auth_user_role, module, apoc.convert.fromJsonList(module.permissions) AS modPerms
-
-WITH auth, auth_user, auth_user_role, module,
+WITH auth, auth_user, auth_user_roles, module, rolePerms,
 CASE
     WHEN head([p IN modPerms WHERE p.type = "create"]) IS NULL THEN false
     ELSE head([p IN modPerms WHERE p.type = "create"]).value
@@ -463,35 +464,20 @@ CASE
     ELSE head([p IN modPerms WHERE p.type = "delete"]).value
   END AS defaultDelete
 
-OPTIONAL MATCH (auth_user_role)-[perm:HAS_PERMISSIONS]->(module)
-WITH auth, auth_user, auth_user_role, module, defaultCreate, defaultRead, defaultUpdate, defaultDelete, collect(perm) AS rolePerms
+WITH auth, auth_user, auth_user_roles, module, defaultCreate, defaultRead, defaultUpdate, defaultDelete,
+     apoc.coll.flatten([p IN rolePerms | coalesce(apoc.convert.fromJsonList(p.permissions), [])]) AS rolePermsParsed
 
-WITH auth, auth_user, auth_user_role, module, defaultCreate, defaultRead, defaultUpdate, defaultDelete, apoc.coll.flatten([p IN rolePerms | apoc.convert.fromJsonList(p.permissions)]) AS rolePermsParsed
-
-WITH auth, auth_user, auth_user_role, module,
-     defaultCreate, defaultRead, defaultUpdate, defaultDelete, rolePermsParsed,
+WITH auth, auth_user, auth_user_roles, module,
      [defaultCreate] + [r IN rolePermsParsed WHERE r.type="create" | r.value] AS createValues,
      [defaultRead]   + [r IN rolePermsParsed WHERE r.type="read"   | r.value] AS readValues,
      [defaultUpdate] + [r IN rolePermsParsed WHERE r.type="update" | r.value] AS updateValues,
      [defaultDelete] + [r IN rolePermsParsed WHERE r.type="delete" | r.value] AS deleteValues
 
-WITH auth, auth_user,  auth_user_role, module,
-     CASE
-       WHEN any(x IN createValues WHERE x = true) THEN true
-       WHEN any(x IN createValues WHERE x <> true AND x <> false) THEN head([x IN createValues WHERE x <> true AND x <> false])
-       WHEN any(x IN createValues WHERE x = false) THEN false ELSE false END AS effectiveCreate,
-     CASE
-       WHEN any(x IN readValues WHERE x = true) THEN true
-       WHEN any(x IN readValues WHERE x <> true AND x <> false) THEN head([x IN readValues WHERE x <> true AND x <> false])
-       WHEN any(x IN readValues WHERE x = false) THEN false ELSE false END AS effectiveRead,
-     CASE
-       WHEN any(x IN updateValues WHERE x = true) THEN true
-       WHEN any(x IN updateValues WHERE x <> true AND x <> false) THEN head([x IN updateValues WHERE x <> true AND x <> false])
-       WHEN any(x IN updateValues WHERE x = false) THEN false ELSE false END AS effectiveUpdate,
-     CASE
-       WHEN any(x IN deleteValues WHERE x = true) THEN true
-       WHEN any(x IN deleteValues WHERE x <> true AND x <> false) THEN head([x IN deleteValues WHERE x <> true AND x <> false])
-       WHEN any(x IN deleteValues WHERE x = false) THEN false ELSE false END AS effectiveDelete
+WITH auth, auth_user, auth_user_roles, module,
+     ${effectivePermissionCypher("createValues")} AS effectiveCreate,
+     ${effectivePermissionCypher("readValues")} AS effectiveRead,
+     ${effectivePermissionCypher("updateValues")} AS effectiveUpdate,
+     ${effectivePermissionCypher("deleteValues")} AS effectiveDelete
 
           CALL apoc.create.vNode(
             labels(module),
@@ -507,6 +493,7 @@ WITH auth, auth_user,  auth_user_role, module,
             )
           ) YIELD node AS auth_user_module
 
+      UNWIND CASE WHEN size(auth_user_roles) = 0 THEN [null] ELSE auth_user_roles END AS auth_user_role
       RETURN auth, auth_user, auth_user_role, auth_user_module
       `;
 

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import * as path from "path";
 import {
+  appendLibraryFolder,
   buildGraph,
   buildModuleUserPaths,
   compareRoutes,
+  checkModuleIdMap,
   enumerateUserPaths,
   findDroppedPaths,
   parseModuleUserPathsFile,
@@ -62,13 +65,13 @@ describe("enumerateUserPaths", () => {
     ];
     const after = buildModuleUserPaths(withEstimate, { Quote: "q", Opportunity: "o", BoM: "b", Estimate: "e" }, 4);
 
-    expect(findDroppedPaths(before, after)).toEqual({});
+    expect(findDroppedPaths(before, after)).toEqual({ dropped: {}, unmatchedKeys: {} });
     expect(after.e).toContain("opportunity.owner");
   });
 
   /**
-   * A route is resolved at runtime by nextjs-jsonapi `getValueFromPath`, which walks the record's own
-   * properties: the JSON:API relationship keys, i.e. the descriptor's forward keys. A `reverse:` name
+   * A route is resolved on the web against the record's JSON:API relationships by name (model getters
+   * second): the names the serialiser emits, i.e. the descriptor's forward names. A `reverse:` name
    * exists only in the chatbot's graph catalogue; no record ever carries it, so a route through it can
    * never match and must not be offered.
    */
@@ -151,11 +154,50 @@ describe("buildModuleUserPaths", () => {
   });
 });
 
+describe("buildGraph with a repeated label", () => {
+  const main = entity("Opportunity", [rel("owner", "User"), rel("account", "Account")]);
+  const portal = entity("Opportunity", [rel("portalcompany", "PortalCompany"), rel("account", "Account")]);
+
+  it("merges the relationships of every descriptor of the label, whatever their order", () => {
+    const keys = (entities: EntityInfo[]) =>
+      buildGraph(entities)
+        .get("Opportunity")!
+        .map((e) => e.fieldName)
+        .sort();
+    expect(keys([main, portal])).toEqual(["account", "owner", "portalcompany"]);
+    expect(keys([portal, main])).toEqual(["account", "owner", "portalcompany"]);
+  });
+
+  it("leaves out a key of the label that leads to different entities", () => {
+    const clash = entity("Opportunity", [rel("owner", "PortalUser")]);
+    const keys = buildGraph([main, clash])
+      .get("Opportunity")!
+      .map((e) => e.fieldName);
+    expect(keys).not.toContain("owner");
+  });
+});
+
+describe("checkModuleIdMap", () => {
+  const scanned = [entity("Tool", [rel("createdBy", "User")])];
+  const idMap = { Tool: "id-tool", Missing: "id-missing", Role: "id-role" };
+
+  it("warns about every label in the id map that no scanned descriptor has, skipped labels apart", () => {
+    const result = checkModuleIdMap(scanned, idMap, ["Role"], false);
+    expect(result.unscanned).toEqual(["Missing"]);
+    expect(result.fail).toBe(false);
+  });
+
+  it("fails under --check when a label was not scanned", () => {
+    expect(checkModuleIdMap(scanned, idMap, ["Role"], true).fail).toBe(true);
+    expect(checkModuleIdMap(scanned, { Tool: "id-tool" }, [], true).fail).toBe(false);
+  });
+});
+
 describe("regression guard", () => {
   it("lists the paths a regeneration would drop, per module", () => {
     const previous = { m1: ["owner", "a.owner"], m2: ["x"], m3: ["y"] };
     const next = { m1: ["owner", "b.owner"], m2: ["x", "z"] };
-    expect(findDroppedPaths(previous, next)).toEqual({ m1: ["a.owner"], m3: ["y"] });
+    expect(findDroppedPaths(previous, next)).toEqual({ dropped: { m1: ["a.owner"] }, unmatchedKeys: { m3: ["y"] } });
   });
 
   it("reads back the file it writes", () => {
@@ -180,7 +222,108 @@ describe("regression guard", () => {
     expect(parseModuleUserPathsFile(formatted)).toEqual({ "a1-b2": ["owner", "a.owner"], "c3-d4": ["x.y"], plain: [] });
   });
 
+  it("reads a hand-written map: a Record<string, string[]> annotation and no `as const`", () => {
+    const handWritten = [
+      "/**",
+      " * AUTO-GENERATED FILE - DO NOT EDIT MANUALLY { not the map }",
+      " */",
+      "",
+      "export const MODULE_USER_PATHS: Record<string, string[]> = {",
+      '  account: ["owner", "user"],',
+      "  // a comment between entries",
+      "  'quote-email': ['owner'],",
+      '  "chat-count": [],',
+      "};",
+      "",
+      "export function unrelated() { return {}; }",
+    ].join("\n");
+    expect(parseModuleUserPathsFile(handWritten)).toEqual({
+      account: ["owner", "user"],
+      "quote-email": ["owner"],
+      "chat-count": [],
+    });
+  });
+
+  it("reads computed enum keys by their member name", () => {
+    const computed = [
+      "export const MODULE_USER_PATHS: Record<string, string[]> = {",
+      '  [ModuleId.Opportunity]: ["owner"],',
+      "  [CoreModuleId.Assistant]: [],",
+      "};",
+    ].join("\n");
+    expect(parseModuleUserPathsFile(computed)).toEqual({ Opportunity: ["owner"], Assistant: [] });
+  });
+
+  it("names the expected shape when the map cannot be read", () => {
+    expect(() => parseModuleUserPathsFile("export const MODULE_USER_PATHS = buildMap();")).toThrow(
+      /Record<string, string\[\]>/,
+    );
+  });
+
+  /**
+   * An app moving from a hand-written name-keyed map (a360ai: `annotation: [...]`) to the id-keyed one
+   * must still get a per-module comparison, not "every key disappeared".
+   */
+  it("matches old lower-cased name keys to the new id keys through the module id map", () => {
+    const previous = { opportunity: ["owner", "gone.owner"], workorder: ["assignedTo"], orphan: ["x"] };
+    const next = { "id-opp": ["owner"], "id-wo": ["assignedTo", "project.owner"] };
+    const idMap = { Opportunity: "id-opp", "Work Order": "id-wo" };
+    expect(findDroppedPaths(previous, next, idMap)).toEqual({
+      dropped: { "id-opp": ["gone.owner"] },
+      unmatchedKeys: { orphan: ["x"] },
+    });
+  });
+
+  it("matches computed enum member keys to the new id keys too", () => {
+    const previous = { Opportunity: ["owner"] };
+    expect(findDroppedPaths(previous, { "id-opp": ["owner"] }, { Opportunity: "id-opp" })).toEqual({
+      dropped: {},
+      unmatchedKeys: {},
+    });
+  });
+
+  it("an old key matching no module is listed separately", () => {
+    expect(findDroppedPaths({ ghost: ["owner"] }, {}, {})).toEqual({
+      dropped: {},
+      unmatchedKeys: { ghost: ["owner"] },
+    });
+  });
+
+  it("a module id of the id map whose paths all went is dropped, not unmatched", () => {
+    expect(findDroppedPaths({ "id-1": ["owner"] }, {}, { Opportunity: "id-1" })).toEqual({
+      dropped: { "id-1": ["owner"] },
+      unmatchedKeys: {},
+    });
+  });
+
+  it("reads annotated, satisfies and commented maps", () => {
+    expect(
+      parseModuleUserPathsFile('export const MODULE_USER_PATHS: Record<string, readonly string[]> = { a: ["x"] };'),
+    ).toEqual({ a: ["x"] });
+    expect(
+      parseModuleUserPathsFile(
+        "export const MODULE_USER_PATHS = { [ModuleId.A]: [\"x\"], 'b': ['y'], /* c */ } as const satisfies Record<string, readonly string[]>;",
+      ),
+    ).toEqual({ A: ["x"], b: ["y"] });
+  });
+
+  it("names the file and a line when the map cannot be read", () => {
+    const content = ["// header", "", "export const MODULE_USER_PATHS = {", "  a: buildPaths(),", "};"].join("\n");
+    expect(() => parseModuleUserPathsFile(content, "map.ts")).toThrow(/map\.ts.*line 4/);
+  });
+
   it("throws on a file without the map, instead of skipping the guard", () => {
     expect(() => parseModuleUserPathsFile("export const X = 1;")).toThrow("MODULE_USER_PATHS");
+  });
+});
+
+describe("appendLibraryFolder", () => {
+  it("appendLibraryFolder adds the library folder last, once", () => {
+    expect(appendLibraryFolder(["a", "b"], "/lib/dist/foundations")).toEqual(["a", "b", "/lib/dist/foundations"]);
+    const given = ["a", "/lib/dist/../dist/foundations/"];
+    expect(appendLibraryFolder(given, "/lib/dist/foundations")).toEqual(given);
+    expect(
+      appendLibraryFolder([path.relative(process.cwd(), "/lib/dist/foundations")], "/lib/dist/foundations"),
+    ).toHaveLength(1);
   });
 });

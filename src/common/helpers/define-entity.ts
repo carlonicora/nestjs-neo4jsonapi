@@ -459,6 +459,7 @@ export function defineEntity<T>() {
       isCompanyScoped,
       tenancy,
       linkScope,
+      isProjection,
       relationships,
       relationshipKeys,
 

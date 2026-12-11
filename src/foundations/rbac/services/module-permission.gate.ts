@@ -54,6 +54,9 @@ export function resolveRouteAcl(params: {
  * - A write with no section is refused (the boot audit makes this unreachable).
  * - Otherwise the caller's effective permission in the token's company decides:
  *   `true` or a record path allows, `false` or absent refuses with 403.
+ *   A record path allows at section level because a path is a front-end rule:
+ *   it decides what the web shows and offers. The gate does not check the
+ *   path against the record; protecting records is the app's own code.
  * - No administrator bypass.
  */
 @Injectable()
