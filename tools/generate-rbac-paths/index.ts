@@ -39,7 +39,8 @@ program
   .name("generate-rbac-paths")
   .description(
     "Generate the MODULE_USER_PATHS map: for each module, every route from its entity to a User " +
-      "(forward relationship keys only, no entity twice in one route), shortest first.",
+      "(forward relationships only, each named as JSON:API sends it: its dtoKey, else its key; " +
+      "no entity twice in one route), shortest first.",
   )
   .option(
     "--dir <path>",
