@@ -1,3 +1,9 @@
+## [8.51.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.1...v8.51.2) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* **rbac:** generate-rbac-paths runs from the published package, because commander, which it needs at run time, is now a dependency instead of a dev dependency ([2db8445](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/2db8445991a1832d9f46dc0ddc23d3e9c5118e48))
+
 ## [8.51.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.0...v8.51.1) (2026-12-11)
 
 ### 🐛 Bug Fixes
