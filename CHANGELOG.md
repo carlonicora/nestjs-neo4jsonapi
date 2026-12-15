@@ -1,3 +1,9 @@
+## [8.52.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.2...v8.52.0) (2026-12-15)
+
+### 🚀 Features
+
+* **rbac:** the API enforces each role's scoped permission paths; reads built with buildDefaultMatch and the library writes keep only the records the caller's path reaches, a write outside it answers 403, or 404 when the record does not exist, a link to a record the caller cannot read is refused, and a create the caller could not read back is rolled back; roles load once per request, runAsSystem marks system work and /*rbac:exempt <reason>*/ marks system reads; a repository that overrides a guarded method without @RbacSafeOverride stops the boot, and in development and test a read of a path label without the rule throws; a write clears the cached lists of the labels whose paths it changes, empty lists included; the role user lists and the user responses apply the caller's user read rule; generate-rbac-paths reports a polymorphic relationship with several targets as a clash ([1824c8d](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/1824c8d5dceb6401650a6aca878a24d57b7f7764))
+
 ## [8.51.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.1...v8.51.2) (2026-12-12)
 
 ### 🐛 Bug Fixes
