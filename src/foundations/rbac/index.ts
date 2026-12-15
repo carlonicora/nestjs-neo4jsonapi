@@ -27,6 +27,9 @@ export type { PermToken, ModuleBlock, RbacMatrix, ResolvedPermissions } from "./
 // declarative `permissions.ts` source file. CLI use only — see the JSDoc
 // on `dumpRbacMatrix` for the canonical script template.
 export { dumpRbacMatrix } from "./dump";
+
+// Record-level enforcement of scoped paths (rule, path compiler, role loading, boot check, cache).
+export * from "./access";
 export type { DumpRbacMatrixOptions, DumpRbacMatrixResult } from "./dump";
 // Note: the DSL's `Action` string-literal union is intentionally not re-exported
 // from the library root; `common/enums/action.ts` already exports an `Action`

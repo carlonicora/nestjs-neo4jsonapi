@@ -144,6 +144,7 @@ describe("AuthService - 2FA Integration", () => {
     } as any;
 
     mockSecurityService = {
+      runAsSystem: vi.fn((fn: () => Promise<unknown>) => fn()),
       signJwt: vi.fn().mockReturnValue("jwt-token"),
       signPendingJwt: vi.fn().mockReturnValue("pending-jwt-token"),
       refreshTokenExpiration: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),

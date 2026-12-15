@@ -25,6 +25,8 @@ const createMockNeo4jService = () => ({
 });
 
 const createMockSecurityService = () => ({
+  recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+  recordAccessApplies: () => false,
   userHasAccess: vi.fn(({ validator }: { validator: () => string }) => validator()),
   isCurrentUserCompanyAdmin: vi.fn().mockReturnValue(true),
 });
@@ -145,7 +147,7 @@ describe("DiscordUserRepository", () => {
       const result = await repository.findByUserIdInCompany({ userId: TEST_IDS.userId });
 
       expect(mockQuery.query.startsWith("MATCH (company:Company {id: $companyId})")).toBe(true);
-      expect(mockQuery.query).toContain("WHERE $companyId IS NULL");
+      expect(mockQuery.query).toContain("WHERE ($companyId IS NULL");
       expect(mockQuery.query).toContain("MATCH (discorduser)-[:BELONGS_TO]-(company)");
       expect(mockQuery.query).toContain("{ id: $userId })-[:HAS_DISCORD]->(discorduser)");
       expect(mockQuery.queryParams).toEqual({ companyId: TEST_IDS.companyId, userId: TEST_IDS.userId });

@@ -26,7 +26,11 @@ function buildSut(params: { readOneResults?: unknown[]; readRecords?: any[] } = 
     }),
     writeOne: vi.fn(async () => undefined),
   };
-  const securityService = { userHasAccess: (p: { validator: () => string }) => p.validator() };
+  const securityService = {
+    recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+    recordAccessApplies: () => false,
+    userHasAccess: (p: { validator: () => string }) => p.validator(),
+  };
   const clsService = { get: (key: string) => (key === "userId" ? "user-1" : undefined), has: () => true };
 
   const repository = new HandbookThreadMessageRepository(neo4j as any, securityService as any, clsService as any);

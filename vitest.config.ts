@@ -98,8 +98,13 @@ export default defineConfig({
     ],
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      // tools/generate-rbac-paths/scan.ts imports the main build's output (dist); Vitest runs it from source.
+      {
+        find: /^\.\.\/\.\.\/foundations\/rbac\/access\/label-relationships\.js$/,
+        replacement: path.resolve(__dirname, "./src/foundations/rbac/access/label-relationships.ts"),
+      },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
   },
 });

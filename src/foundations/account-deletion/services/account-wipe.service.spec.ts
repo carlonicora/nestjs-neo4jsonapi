@@ -48,6 +48,9 @@ describe("AccountWipeService", () => {
     removeUserTraces: ReturnType<typeof vi.fn>;
     deleteCompanyContent: ReturnType<typeof vi.fn>;
   };
+  let securityService: { runAsSystem: ReturnType<typeof vi.fn> };
+  /** Above 0 while a `runAsSystem` callback runs. */
+  let systemDepth: number;
   let fullCompany: FullCompanyDeletionService;
   let service: AccountWipeService;
 
@@ -92,6 +95,18 @@ describe("AccountWipeService", () => {
       deleteCompanyContent: vi.fn().mockResolvedValue(undefined),
     };
 
+    systemDepth = 0;
+    securityService = {
+      runAsSystem: vi.fn(async (fn: () => Promise<unknown>) => {
+        systemDepth++;
+        try {
+          return await fn();
+        } finally {
+          systemDepth--;
+        }
+      }),
+    };
+
     fullCompany = new FullCompanyDeletionService(
       {} as never,
       queue as never,
@@ -104,6 +119,7 @@ describe("AccountWipeService", () => {
       clsService as never,
       logger as never,
       { get: () => handler } as never,
+      securityService as never,
     );
     service = new AccountWipeService(
       {} as never,
@@ -116,6 +132,7 @@ describe("AccountWipeService", () => {
       clsService as never,
       logger as never,
       { get: () => handler } as never,
+      securityService as never,
     );
   });
 
@@ -144,6 +161,52 @@ describe("AccountWipeService", () => {
       expect(wipeRepository.deleteUserNode).toHaveBeenLastCalledWith({ userId: "u1" });
       expect(cls.get("userId")).toBe("u1");
       expect(cls.get("companyId")).toBe("c1");
+    });
+
+    it("runs every wipe step as system, once, with the user and company already in CLS", async () => {
+      const inside: boolean[] = [];
+      const track = (mock: ReturnType<typeof vi.fn>) =>
+        mock.mockImplementation(async () => {
+          inside.push(systemDepth > 0);
+        });
+      securityService.runAsSystem.mockImplementationOnce(async (fn: () => Promise<unknown>) => {
+        expect(cls.get("userId")).toBe("u1");
+        expect(cls.get("companyId")).toBe("c1");
+        systemDepth++;
+        try {
+          return await fn();
+        } finally {
+          systemDepth--;
+        }
+      });
+      track(handler.removeUserTraces);
+      track(handler.deleteCompanyContent);
+      track(wipeRepository.deleteUserLinkedNodes);
+      track(queue.add);
+      track(wipeRepository.deleteUserNode);
+
+      await service.deleteAccount({ userId: "u1" });
+
+      // wipeCompany finds u1 in CLS and runs inside the account wipe's system context
+      expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+      expect(inside).toHaveLength(5);
+      expect(inside.every(Boolean)).toBe(true);
+    });
+
+    it("a failing step rejects through runAsSystem", async () => {
+      wipeRepository.deleteUserNode.mockRejectedValueOnce(new Error("Neo4j connection lost"));
+
+      await expect(service.deleteAccount({ userId: "u1" })).rejects.toThrow("Neo4j connection lost");
+      expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+      expect(systemDepth).toBe(0);
+    });
+
+    it("a cancelled request never enters runAsSystem", async () => {
+      accountDeletionRepository.findTargetUser.mockResolvedValue(makeUser({ deletionScheduledAt: undefined }));
+
+      await service.deleteAccount({ userId: "u1" });
+
+      expect(securityService.runAsSystem).not.toHaveBeenCalled();
     });
 
     it("placeholder user keeps the company", async () => {
@@ -331,6 +394,51 @@ describe("AccountWipeService", () => {
 
       expect(cls.get("userId")).toBe("gm1");
       expect(handler.deleteCompanyContent).toHaveBeenCalledWith({ companyId: "c1", actingUserId: "gm1" });
+    });
+
+    it("admin company delete: runs the whole wipe as system", async () => {
+      wipeRepository.findCompanyUserIds.mockResolvedValue(["gm1"]);
+      const inside: boolean[] = [];
+      for (const mock of [
+        handler.deleteCompanyContent,
+        wipeRepository.deleteCompanyNodes,
+        wipeRepository.deleteCompanyShell,
+      ])
+        mock.mockImplementation(async () => {
+          inside.push(systemDepth > 0);
+        });
+
+      await fullCompany.wipeCompany({ companyId: "c1" });
+
+      expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+      expect(inside).toEqual([true, true, true]);
+    });
+
+    it("with a user already in CLS (account wipe), does not enter runAsSystem itself", async () => {
+      cls.set("userId", "u1");
+
+      await fullCompany.wipeCompany({ companyId: "c1" });
+
+      expect(securityService.runAsSystem).not.toHaveBeenCalled();
+      expect(handler.deleteCompanyContent).toHaveBeenCalledWith({ companyId: "c1", actingUserId: "u1" });
+    });
+
+    it("with no company users and no user in CLS, does not enter runAsSystem", async () => {
+      wipeRepository.findCompanyUserIds.mockResolvedValue([]);
+
+      await fullCompany.wipeCompany({ companyId: "c1" });
+
+      expect(securityService.runAsSystem).not.toHaveBeenCalled();
+      expect(wipeRepository.deleteCompanyShell).toHaveBeenCalledWith({ companyId: "c1" });
+    });
+
+    it("a Stripe error rejects through runAsSystem on an admin company delete", async () => {
+      wipeRepository.findCompanyUserIds.mockResolvedValue(["gm1"]);
+      stripeCustomerApiService.deleteCustomer.mockRejectedValue(new Error("api down"));
+
+      await expect(fullCompany.wipeCompany({ companyId: "c1" })).rejects.toThrow("api down");
+      expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+      expect(wipeRepository.deleteCompanyShell).not.toHaveBeenCalled();
     });
   });
 

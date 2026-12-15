@@ -56,7 +56,11 @@ const buildSut = (descriptor: any, bindsRequestContext?: boolean) => {
   };
   // Absent = a Neo4jService with the default (binds request context)
   if (bindsRequestContext !== undefined) neo4j.bindsRequestContext = bindsRequestContext;
-  const securityService = { userHasAccess: () => "" };
+  const securityService = {
+    recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+    recordAccessApplies: () => false,
+    userHasAccess: () => "",
+  };
   const repo = new TestRepo({ neo4j, securityService, clsService, descriptor });
   (repo as any).buildReturnStatement = () => "RETURN node";
   return { repo, captured, neo4j };
@@ -66,7 +70,7 @@ describe("AbstractRepository — bindRequestContext: false", () => {
   it("carries neither company nor currentUser for a global entity, even with both in CLS", () => {
     const { repo } = buildSut(globalDescriptor, false);
     const cypher = squash(repo.defaultMatch());
-    expect(cypher).toBe("MATCH (edpbdocument:EdpbDocument) WITH edpbdocument");
+    expect(cypher).toBe("MATCH (edpbdocument:EdpbDocument) WHERE /*rbac:EdpbDocument*/ true WITH edpbdocument");
   });
 
   it("carries neither alias through the fulltext search branch", async () => {
@@ -141,12 +145,12 @@ describe("AbstractRepository — bindRequestContext: false", () => {
 describe("AbstractRepository — bindRequestContext default", () => {
   it.each([undefined, true])("keeps today's output (bindsRequestContext %s)", async (binds) => {
     expect(squash(buildSut(globalDescriptor, binds).repo.defaultMatch())).toBe(
-      "MATCH (edpbdocument:EdpbDocument) WITH edpbdocument",
+      "MATCH (edpbdocument:EdpbDocument) WHERE /*rbac:EdpbDocument*/ true WITH edpbdocument",
     );
 
     const scoped = squash(buildSut(scopedDescriptor, binds).repo.defaultMatch());
     expect(scoped).toBe(
-      "MATCH (note:Note) WHERE $companyId IS NULL OR EXISTS { MATCH (note)-[:BELONGS_TO]-(company) } WITH note, company, currentUser",
+      "MATCH (note:Note) WHERE ($companyId IS NULL OR EXISTS { MATCH (note)-[:BELONGS_TO]-(company) }) AND /*rbac:Note*/ true WITH note, company, currentUser",
     );
 
     const { repo, captured } = buildSut(globalDescriptor, binds);

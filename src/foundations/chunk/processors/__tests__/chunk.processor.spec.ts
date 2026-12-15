@@ -7,6 +7,7 @@ describe("ChunkProcessor", () => {
     const chunkService = { generateGraph: vi.fn(async () => undefined) };
     const cls = { run: vi.fn(async (fn: () => Promise<void>) => fn()), set: vi.fn() };
     const config = { get: vi.fn(() => undefined) };
+    const securityService = { runAsSystem: vi.fn(async (fn: () => Promise<unknown>) => fn()) };
     const processor = new ChunkProcessor(
       { debug: vi.fn(), error: vi.fn() } as any,
       {} as any,
@@ -14,10 +15,11 @@ describe("ChunkProcessor", () => {
       chunkService as any,
       { updateStatus: vi.fn() } as any,
       {} as any,
+      securityService as any,
       config as any,
       creditValidator as any,
     );
-    return { processor, chunkService, cls };
+    return { processor, chunkService, cls, securityService };
   };
 
   const job = (data: Record<string, unknown>) =>
@@ -46,6 +48,25 @@ describe("ChunkProcessor", () => {
       type: "ScopedItem",
       finalise: true,
     });
+  });
+
+  it("runs the work as system, after the job's CLS values are set", async () => {
+    const { processor, chunkService, cls, securityService } = build();
+    securityService.runAsSystem.mockImplementation(async (fn: () => Promise<unknown>) => {
+      expect(chunkService.generateGraph).not.toHaveBeenCalled();
+      const result = await fn();
+      expect(chunkService.generateGraph).toHaveBeenCalledTimes(1);
+      return result;
+    });
+
+    await processor.process(job({}));
+
+    expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+    expect(cls.set).toHaveBeenCalledWith("companyId", "c-1");
+    expect(cls.set).toHaveBeenCalledWith("userId", "u-1");
+    expect(cls.set.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      securityService.runAsSystem.mock.invocationCallOrder[0],
+    );
   });
 
   it("puts the payload's language in CLS and forwards it to the content's finalisation", async () => {

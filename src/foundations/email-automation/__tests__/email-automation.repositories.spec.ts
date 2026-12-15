@@ -44,6 +44,8 @@ describe("email-automation repositories", () => {
       validateRelatedNodes: vi.fn(async () => undefined),
     } as unknown as MockedObject<Neo4jService>;
     securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
     } as unknown as MockedObject<SecurityService>;
     cls = { get: vi.fn(() => undefined), has: vi.fn(() => false) } as unknown as MockedObject<ClsService>;

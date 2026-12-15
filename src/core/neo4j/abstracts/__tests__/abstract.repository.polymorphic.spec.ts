@@ -48,6 +48,8 @@ const mockNeo4j = () =>
 
 const mockSecurity = () =>
   ({
+    recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+    recordAccessApplies: () => false,
     userHasAccess: vi.fn((p: { validator: () => string }) => p.validator()),
   }) as unknown as SecurityService;
 

@@ -21,6 +21,8 @@ describe("AnalyticsPageViewRepository", () => {
     };
     const cls = { get: vi.fn(() => undefined), set: vi.fn() } as unknown as ClsService;
     const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
     } as any;
 

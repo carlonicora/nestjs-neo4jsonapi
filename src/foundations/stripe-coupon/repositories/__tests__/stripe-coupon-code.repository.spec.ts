@@ -33,7 +33,10 @@ describe("StripeCouponCodeRepository", () => {
       executeInTransaction: vi.fn(async () => []),
       bindsRequestContext: true,
     } as unknown as MockedObject<Neo4jService>;
-    const securityService = {} as unknown as MockedObject<SecurityService>;
+    const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+    } as unknown as MockedObject<SecurityService>;
     const cls = { get: vi.fn(() => undefined), has: vi.fn(() => false) } as unknown as MockedObject<ClsService>;
 
     repository = new StripeCouponCodeRepository(neo4j, securityService, cls);

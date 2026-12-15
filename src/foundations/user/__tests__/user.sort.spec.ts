@@ -26,7 +26,12 @@ function createRepository(neo4j = createNeo4j()) {
     default: vi.fn(() => "MATCH (user:User)"),
     returnStatement: vi.fn(() => "RETURN user"),
   };
-  const repository = new UserRepository(neo4j as any, {} as any, { get: vi.fn() } as any, userCypherService as any);
+  const repository = new UserRepository(
+    neo4j as any,
+    { recordAccess: vi.fn(() => "/*rbac:User*/ true") } as any,
+    { get: vi.fn() } as any,
+    userCypherService as any,
+  );
   return { repository, neo4j };
 }
 

@@ -8,6 +8,7 @@ import { CacheService } from "../../../core/cache/services/cache.service";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { AbstractService } from "../../../core/neo4j/abstracts/abstract.service";
+import { SecurityService } from "../../../core/security/services/security.service";
 import type {
   CompanyDeletionHandler,
   DeletionOptions,
@@ -57,6 +58,7 @@ export class FullCompanyDeletionService
     clsService: ClsService,
     private readonly logger: AppLoggingService,
     private readonly moduleRef: ModuleRef,
+    private readonly securityService: SecurityService,
   ) {
     super(jsonApiService, accountDeletionRepository, clsService, UserDescriptor.model);
   }
@@ -99,8 +101,20 @@ export class FullCompanyDeletionService
     // Set when an account wipe calls this: that user is deleted by the account wipe, not here.
     const deletingUserId: string | undefined = this.clsService.get("userId") ?? undefined;
     if (!deletingUserId && companyUserIds.length > 0) {
+      // Admin company delete: no user in CLS, so the first company user acts, as system.
       this.clsService.set("userId", companyUserIds[0]);
+      await this.securityService.runAsSystem(() => this._wipe({ companyId, companyUserIds, deletingUserId }));
+      return;
     }
+    await this._wipe({ companyId, companyUserIds, deletingUserId });
+  }
+
+  private async _wipe(params: {
+    companyId: string;
+    companyUserIds: string[];
+    deletingUserId: string | undefined;
+  }): Promise<void> {
+    const { companyId, companyUserIds, deletingUserId } = params;
     const actingUserId: string | undefined = this.clsService.get("userId") ?? undefined;
 
     this.logger.log(`Wiping company ${companyId}`, "FullCompanyDeletionService");

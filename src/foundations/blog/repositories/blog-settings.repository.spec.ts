@@ -31,7 +31,14 @@ describe("BlogSettingsRepository", () => {
       providers: [
         BlogSettingsRepository,
         { provide: Neo4jService, useValue: mockNeo4jService },
-        { provide: SecurityService, useValue: { userHasAccess: vi.fn() } },
+        {
+          provide: SecurityService,
+          useValue: {
+            recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+            recordAccessApplies: () => false,
+            userHasAccess: vi.fn(),
+          },
+        },
         { provide: ClsService, useValue: { get: vi.fn(), set: vi.fn(), has: vi.fn() } },
       ],
     }).compile();

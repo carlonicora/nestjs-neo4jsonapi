@@ -11,14 +11,22 @@ import { RBAC_MATRIX_TOKEN } from "./rbac.tokens";
 import type { RbacMatrix } from "./dsl/types";
 import { RbacDevController } from "./controllers/rbac-dev.controller";
 import { createWorkerProvider } from "../../common/decorators/conditional-service.decorator";
+import { RbacAccessRegistry } from "./access/rbac-access.registry";
 
 @Module({})
 export class RbacModule {
   static register(options: {
     moduleUserPaths: Record<string, readonly string[]>;
     rbac?: RbacMatrix;
+    /** The app's label → module id map (`module-id.map.json`). Required when `rbac` is passed. */
+    moduleIds?: Record<string, string>;
     devMode?: boolean;
   }): DynamicModule {
+    if (options.rbac && !options.moduleIds) {
+      throw new Error("RbacModule.register: moduleIds is required when rbac is passed");
+    }
+    RbacAccessRegistry.configure({ rbac: options.rbac ?? null, moduleIds: options.moduleIds ?? {} });
+
     const providers: Provider[] = [
       RbacRepository,
       RbacService,

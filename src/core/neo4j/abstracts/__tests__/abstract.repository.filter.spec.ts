@@ -22,7 +22,11 @@ describe("AbstractRepository.find with structured filters and multi-key sort", (
         return [];
       }),
     };
-    const securityService = { userHasAccess: () => "" };
+    const securityService = {
+      recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: () => "",
+    };
     const descriptor = {
       model: { nodeName: "account", type: "accounts", labelName: "Account" },
       defaultOrderBy: "updatedAt DESC",
@@ -51,7 +55,11 @@ describe("AbstractRepository.find with structured filters and multi-key sort", (
   it("emits WHERE (not AND) when filters follow a WITH from userHasAccess", async () => {
     const { repo, capturedRef } = buildSut();
     // Swap the no-op securityService stub with one that emits a realistic WITH
-    (repo as any).securityService = { userHasAccess: () => "WITH account" };
+    (repo as any).securityService = {
+      recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: () => "WITH account",
+    };
     await repo.find({ filters: [{ field: "status", op: "eq", value: "open" }] });
     // The filter must be prefixed with WHERE (there is no upstream WHERE at this point)
     expect(capturedRef.query.query).toMatch(/WITH account\s+WHERE account\.status = \$filter_0/);
@@ -86,7 +94,11 @@ describe("AbstractRepository.findByRelated with filters and sort", () => {
         return [];
       }),
     };
-    const securityService = { userHasAccess: () => "" };
+    const securityService = {
+      recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: () => "",
+    };
     const descriptor = {
       model: { nodeName: "order", type: "orders", labelName: "Order" },
       relationships: {
@@ -143,7 +155,11 @@ describe("AbstractRepository filters cast by the descriptor field type", () => {
         return [];
       }),
     };
-    const securityService = { userHasAccess: () => "" };
+    const securityService = {
+      recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: () => "",
+    };
     const descriptor = {
       model: { nodeName: "task", type: "tasks", labelName: "Task" },
       fields: {

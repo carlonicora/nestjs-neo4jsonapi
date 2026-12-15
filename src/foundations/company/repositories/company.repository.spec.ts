@@ -57,6 +57,8 @@ describe("CompanyRepository", () => {
     } as any;
 
     mockSecurityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn().mockImplementation(({ validator }: any) => validator()),
     } as any;
 

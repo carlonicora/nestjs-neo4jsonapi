@@ -141,6 +141,8 @@ const createMockNeo4jService = () => ({
 });
 
 const createMockSecurityService = () => ({
+  recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+  recordAccessApplies: () => false,
   userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
   isCurrentUserCompanyAdmin: vi.fn().mockReturnValue(true),
   validateAdmin: vi.fn(),
@@ -302,7 +304,7 @@ describe("AbstractRepository", () => {
       const result = repository.exposedBuildDefaultMatch();
 
       expect(result).toContain("MATCH (testEntity:TestEntity)");
-      expect(result).toContain("WHERE $companyId IS NULL");
+      expect(result).toContain("WHERE ($companyId IS NULL");
       expect(result).toContain("BELONGS_TO");
     });
 
@@ -1207,7 +1209,7 @@ describe("AbstractRepository", () => {
       for (const q of [findQuery.query, relatedQuery.query]) {
         expect(q).toContain("db.index.fulltext.queryNodes");
         expect(q).toContain(ACCESS_MARKER);
-        expect(q).toContain("WHERE $companyId IS NULL");
+        expect(q).toContain("WHERE ($companyId IS NULL");
         expect(q).toContain("MATCH (testEntity)-[:BELONGS_TO]-(company)");
         expect(q).toContain("ORDER BY score DESC");
         // The access block runs AFTER the fulltext hits are bound to the entity alias.

@@ -200,6 +200,7 @@ describe("buildReturnStatement — default read (no readAs)", () => {
   it("emits the row shape for every kind of relationship", () => {
     expect(returnStatement(hostDescriptor(defaultRelationships()))).toBe(
       [
+        "/*rbac:linked*/",
         "MATCH (host:Host)-[:BELONGS_TO]->(host_company:Company)",
         "MATCH (host)-[:AUTHORED_BY]->(host_author:User)",
         "OPTIONAL MATCH (host)-[host_editor_relationship:EDITED_BY]->(host_editor:User)",
@@ -267,27 +268,29 @@ const listedTurns = (include?: string[], fields?: RelationshipDef["fields"]) =>
 describe('buildReturnStatement — readAs: "list"', () => {
   it("returns the related nodes as one list column, with no MATCH, WITH or UNWIND", () => {
     const cypher = returnStatement(listedTurns());
-    expect(cypher).toBe(`RETURN host, [${TURNS} | host_turns] AS host_turns`);
+    expect(cypher).toBe(`/*rbac:linked*/\n` + `RETURN host, [${TURNS} | host_turns] AS host_turns`);
   });
 
   it("nests includes in each item: a to-one segment as head([...]), a to-many one as a list, shared prefixes once", () => {
     const cypher = returnStatement(listedTurns(["npc.faction", "npc", "user", "watchers"]));
     expect(cypher).toBe(
-      `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC_WITH_FACTION}, user: ${USER}, watchers: ${WATCHERS} }] AS host_turns`,
+      `/*rbac:linked*/\n` +
+        `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC_WITH_FACTION}, user: ${USER}, watchers: ${WATCHERS} }] AS host_turns`,
     );
     expect(cypher).not.toMatch(/\b(MATCH|WITH|UNWIND|COLLECT)\b/);
   });
 
   it("puts a single include segment in the item map", () => {
     expect(returnStatement(listedTurns(["npc"]))).toBe(
-      `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC} }] AS host_turns`,
+      `/*rbac:linked*/\n` + `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC} }] AS host_turns`,
     );
   });
 
   it("keeps edge fields in their own complete column beside the includes", () => {
     const cypher = returnStatement(listedTurns(["npc.faction"], [{ name: "position", type: "number" }]));
     expect(cypher).toBe(
-      `RETURN host, [${TURNS_WITH_EDGE} | { node: host_turns, npc: ${NPC_WITH_FACTION} }] AS host_turns, ` +
+      `/*rbac:linked*/\n` +
+        `RETURN host, [${TURNS_WITH_EDGE} | { node: host_turns, npc: ${NPC_WITH_FACTION} }] AS host_turns, ` +
         `[${TURNS_WITH_EDGE} | { nodeId: host_turns.id, edgeProps: {position: host_turns_relationship.position} }] AS host_turns_edgePropsCollection`,
     );
   });
@@ -318,7 +321,8 @@ describe('buildReturnStatement — readAs: "list"', () => {
       hostDescriptor({ references: { ...relationships.references, readAs: "list" } }, false),
     );
     expect(cypher).toBe(
-      "RETURN host, [(host)-[:REFERENCES]->(host_references) WHERE any(l IN labels(host_references) WHERE l IN $polyLabels_references) | host_references] AS host_references",
+      `/*rbac:linked*/\n` +
+        "RETURN host, [(host)-[:REFERENCES]->(host_references) WHERE any(l IN labels(host_references) WHERE l IN $polyLabels_references) | host_references] AS host_references",
     );
   });
 
@@ -331,7 +335,8 @@ describe('buildReturnStatement — readAs: "list"', () => {
     };
     const pattern = "(host)-[host_taxonomy_relationship:REQUIRES]->(host_taxonomy:Taxonomy)";
     expect(returnStatement(hostDescriptor({ taxonomy }, false))).toBe(
-      `RETURN host, [${pattern} | { node: host_taxonomy, hasParent: EXISTS((host_taxonomy)<-[:SPECIALISES]-()), ` +
+      `/*rbac:linked*/\n` +
+        `RETURN host, [${pattern} | { node: host_taxonomy, hasParent: EXISTS((host_taxonomy)<-[:SPECIALISES]-()), ` +
         "discTarget: head([(host_taxonomy)<-[:SPECIALISES]-(host_taxonomy_discTarget:Taxonomy) | host_taxonomy_discTarget]) }] AS host_taxonomy, " +
         `[${pattern} | { nodeId: host_taxonomy.id, edgeProps: {level: host_taxonomy_relationship.level} }] AS host_taxonomy_edgePropsCollection`,
     );
@@ -341,7 +346,8 @@ describe('buildReturnStatement — readAs: "list"', () => {
     const relationships = defaultRelationships();
     const pattern = "(host)-[host_ranked_relationship:RANKS]->(host_ranked:Doc)";
     expect(returnStatement(hostDescriptor({ ranked: { ...relationships.ranked, readAs: "list" } }, false))).toBe(
-      `RETURN host, [${pattern} | CASE WHEN host_ranked IS NULL THEN NULL ELSE { labels: labels(host_ranked), properties: { id: host_ranked.id } } END] AS host_ranked, ` +
+      `/*rbac:linked*/\n` +
+        `RETURN host, [${pattern} | CASE WHEN host_ranked IS NULL THEN NULL ELSE { labels: labels(host_ranked), properties: { id: host_ranked.id } } END] AS host_ranked, ` +
         `[${pattern} | { nodeId: host_ranked.id, edgeProps: {rank: host_ranked_relationship.rank} }] AS host_ranked_edgePropsCollection`,
     );
   });

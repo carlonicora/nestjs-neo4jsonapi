@@ -95,6 +95,7 @@ describe("UserService", () => {
     findInRole: vi.fn(),
     findNotInRole: vi.fn(),
     findByUserId: vi.fn(),
+    findReadableByUserId: vi.fn(),
     findOneForAdmin: vi.fn(),
     findFullUser: vi.fn(),
     putUser: vi.fn(),
@@ -394,14 +395,23 @@ describe("UserService", () => {
 
   describe("findByUserId", () => {
     it("should find user by ID", async () => {
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.findByUserId({ userId: TEST_IDS.userId });
 
-      expect(userRepository.findByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
+      expect(userRepository.findReadableByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
       expect(jsonApiService.buildSingle).toHaveBeenCalled();
       expect(result).toEqual(MOCK_JSON_API_RESPONSE);
+    });
+
+    it("answers the caller, so it reads through the rule-applying query, never the exempt system lookup", async () => {
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
+      jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
+
+      await service.findByUserId({ userId: TEST_IDS.userId });
+
+      expect(userRepository.findByUserId).not.toHaveBeenCalled();
     });
   });
 
@@ -437,7 +447,7 @@ describe("UserService", () => {
 
   describe("findByUserIdCompanyId", () => {
     it("should find user by ID and company ID", async () => {
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.findByUserIdCompanyId({
@@ -445,11 +455,82 @@ describe("UserService", () => {
         companyId: TEST_IDS.companyId,
       });
 
-      expect(userRepository.findByUserId).toHaveBeenCalledWith({
+      expect(userRepository.findReadableByUserId).toHaveBeenCalledWith({
         userId: TEST_IDS.userId,
         companyId: TEST_IDS.companyId,
       });
       expect(result).toEqual(MOCK_JSON_API_RESPONSE);
+    });
+  });
+
+  describe("read-backs after a write answer the caller (spec 5.5)", () => {
+    const createData = (adminCreated: boolean) =>
+      ({
+        id: TEST_IDS.userId,
+        type: "users",
+        attributes: { name: "New User", email: "new@example.com", adminCreated },
+        relationships: { company: { data: { type: "companies", id: TEST_IDS.companyId } } },
+      }) as any;
+
+    const cases: [string, () => Promise<unknown>, Record<string, string>][] = [
+      [
+        "putUser of another user",
+        () =>
+          service.putUser({
+            data: { id: TEST_IDS.userId, type: "users", attributes: { name: "N" } } as any,
+            isAdmin: true,
+            isCurrentUser: false,
+          }),
+        { userId: TEST_IDS.userId },
+      ],
+      ["reactivate", () => service.reactivate({ userId: TEST_IDS.userId }), { userId: TEST_IDS.userId }],
+      [
+        "patchAvatar",
+        () =>
+          service.patchAvatar({ data: { id: TEST_IDS.userId, attributes: { avatar: "a.png" } } as any, isSelf: true }),
+        { userId: TEST_IDS.userId },
+      ],
+      [
+        "patchLanguage (not a platform administrator)",
+        () => service.patchLanguage({ data: { id: TEST_IDS.userId, attributes: { language: "it" } } as any }),
+        { userId: TEST_IDS.userId },
+      ],
+      [
+        "patchRate",
+        () => service.patchRate({ data: { id: TEST_IDS.userId, attributes: { rate: 10 } } as any }),
+        { userId: TEST_IDS.userId },
+      ],
+      [
+        "createUser (adminCreated)",
+        () => service.createUser({ data: createData(true), language: "en" }),
+        { userId: TEST_IDS.userId },
+      ],
+      [
+        "createForCompany",
+        () => service.createForCompany({ companyId: TEST_IDS.companyId, data: createData(false), language: "en" }),
+        { userId: TEST_IDS.userId, companyId: TEST_IDS.companyId },
+      ],
+      [
+        "addUserToRole",
+        () => service.addUserToRole({ userId: TEST_IDS.userId, roleId: TEST_IDS.roleId, returnsFull: true }),
+        { userId: TEST_IDS.userId },
+      ],
+      [
+        "removeUserFromRole",
+        () => service.removeUserFromRole({ userId: TEST_IDS.userId, roleId: TEST_IDS.roleId, returnsFull: true }),
+        { userId: TEST_IDS.userId },
+      ],
+    ];
+
+    it.each(cases)("%s reads the user back through the rule-applying query", async (_name, call, expected) => {
+      userRepository.createUser.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
+      jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
+
+      await call();
+
+      expect(userRepository.findReadableByUserId).toHaveBeenCalledWith(expected);
+      expect(userRepository.findByUserId).not.toHaveBeenCalled();
     });
   });
 
@@ -479,7 +560,7 @@ describe("UserService", () => {
 
   describe("put", () => {
     it("leaves the user untouched when the request has no attributes", async () => {
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.putUser({
@@ -494,7 +575,7 @@ describe("UserService", () => {
 
     it("should update user with password", async () => {
       userRepository.putUser.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.putUser({
@@ -523,7 +604,7 @@ describe("UserService", () => {
 
     it("should update user name without password", async () => {
       userRepository.putUser.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       await service.putUser({
@@ -570,7 +651,7 @@ describe("UserService", () => {
     });
 
     it("should not update if no password or name provided", async () => {
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       await service.putUser({
@@ -590,7 +671,7 @@ describe("UserService", () => {
 
     it("should handle roles update for admin", async () => {
       userRepository.putUser.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       await service.putUser({
@@ -622,7 +703,7 @@ describe("UserService", () => {
   describe("reactivate", () => {
     it("should reactivate user", async () => {
       userRepository.reactivate.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.reactivate({ userId: TEST_IDS.userId });
@@ -633,7 +714,7 @@ describe("UserService", () => {
 
     it("passes the platform-administrator flag to the repository", async () => {
       userRepository.reactivate.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
 
       await service.reactivate({ userId: TEST_IDS.userId, isPlatformAdmin: true });
 
@@ -644,7 +725,7 @@ describe("UserService", () => {
   describe("patchAvatar", () => {
     it("writes body.data.id and passes isSelf to the repository", async () => {
       userRepository.patchAvatar.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
 
       await service.patchAvatar({
         data: { id: TEST_IDS.userId, type: "users", attributes: { avatar: "a.png" } } as any,
@@ -662,7 +743,7 @@ describe("UserService", () => {
   describe("patchRate", () => {
     it("should update user rate", async () => {
       userRepository.patchRate.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.patchRate({
@@ -705,7 +786,7 @@ describe("UserService", () => {
 
     it("saves a supported language and returns the user", async () => {
       userRepository.patchLanguage.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
       const findByUserId = vi.spyOn(service, "findByUserId");
 
@@ -787,7 +868,7 @@ describe("UserService", () => {
   describe("create", () => {
     it("should create user with password", async () => {
       userRepository.createUser.mockResolvedValue(MOCK_USER);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.createUser({
@@ -925,7 +1006,7 @@ describe("UserService", () => {
   describe("createForCompany", () => {
     it("should create user for company", async () => {
       userRepository.createUser.mockResolvedValue(MOCK_USER);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.createForCompany({
@@ -951,7 +1032,7 @@ describe("UserService", () => {
 
     it("sends the invitation in the recipient's resolved language", async () => {
       userRepository.createUser.mockResolvedValue(MOCK_USER);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       responseLanguage.resolveForEmail.mockResolvedValue("it");
 
       await service.createForCompany({
@@ -994,7 +1075,7 @@ describe("UserService", () => {
   describe("addUserToRole", () => {
     it("should add user to role", async () => {
       userRepository.addUserToRole.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.addUserToRole({
@@ -1014,7 +1095,7 @@ describe("UserService", () => {
   describe("removeUserFromRole", () => {
     it("should remove user from role", async () => {
       userRepository.removeUserFromRole.mockResolvedValue(undefined);
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       const result = await service.removeUserFromRole({
@@ -1038,7 +1119,7 @@ describe("UserService", () => {
     });
 
     it("should build single responses with this.model", async () => {
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       await service.findByUserId({ userId: TEST_IDS.userId });
@@ -1076,7 +1157,7 @@ describe("UserService", () => {
         responseLanguage as any,
       );
 
-      userRepository.findByUserId.mockResolvedValue(MOCK_USER);
+      userRepository.findReadableByUserId.mockResolvedValue(MOCK_USER);
       jsonApiService.buildSingle.mockReturnValue(MOCK_JSON_API_RESPONSE as any);
 
       await extended.findByUserId({ userId: TEST_IDS.userId });

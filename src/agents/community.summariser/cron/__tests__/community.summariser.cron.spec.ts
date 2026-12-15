@@ -252,7 +252,10 @@ describe("CommunitySummariserCron", () => {
       };
       const repository = new CommunityRepository(
         neo4j as unknown as Neo4jService,
-        {} as SecurityService,
+        {
+          recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+          recordAccessApplies: () => false,
+        } as unknown as SecurityService,
         cls as unknown as ClsService,
         {} as EmbedderService,
         {} as ModelService,

@@ -69,7 +69,7 @@ export class CacheInterceptor implements NestInterceptor {
       return next.handle().pipe(
         tap(async (responseData) => {
           if (responseData && !this.isErrorResponse(responseData)) {
-            await this.cacheService.set(cacheKey, responseData, ttl);
+            await this.cacheService.set(cacheKey, responseData, ttl, this.listTypeOf(request, responseData));
 
             response.headers({
               "X-Cache": "MISS",
@@ -85,6 +85,20 @@ export class CacheInterceptor implements NestInterceptor {
       );
       return next.handle();
     }
+  }
+
+  /**
+   * The primary type of a list response: the last static segment of the matched route template
+   * (`/exams` and `/students/:studentId/exams` both give `exams`), which is the endpoint
+   * `CacheInvalidate` and `RbacCacheInvalidator` pass to `invalidateByType`. Undefined for a
+   * response that is not a list.
+   */
+  private listTypeOf(request: FastifyRequest, responseData: any): string | undefined {
+    if (!Array.isArray(responseData?.data)) return undefined;
+    const route = request.routeOptions?.url;
+    if (!route) return undefined;
+    const segments = route.split("/").filter((segment) => segment && !segment.startsWith(":") && segment !== "*");
+    return segments[segments.length - 1];
   }
 
   private isErrorResponse(responseData: any): boolean {

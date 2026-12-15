@@ -112,7 +112,7 @@ const buildSut = (cls: { companyId?: string; userId?: string } = { companyId: MY
     }),
     writeOne: vi.fn().mockResolvedValue(undefined),
   });
-  const repo = new ThingRepository(neo4j, {} as any, clsService as any);
+  const repo = new ThingRepository(neo4j, { recordAccessApplies: () => false } as any, clsService as any);
   return { repo, neo4j, read };
 };
 

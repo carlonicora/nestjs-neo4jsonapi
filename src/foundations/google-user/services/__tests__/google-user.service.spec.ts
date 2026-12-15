@@ -1,5 +1,6 @@
 import { vi, describe, it, expect, beforeEach, afterEach, MockedObject } from "vitest";
 import { Test, TestingModule } from "@nestjs/testing";
+import { SecurityService } from "../../../../core/security/services/security.service";
 import { ClsService } from "nestjs-cls";
 import { GoogleUserService } from "../google-user.service";
 import { GoogleUserRepository } from "../../repositories/google-user.repository";
@@ -76,6 +77,7 @@ describe("GoogleUserService", () => {
         { provide: UserRepository, useValue: createMockUserRepository() },
         { provide: CompanyRepository, useValue: createMockCompanyRepository() },
         { provide: ClsService, useValue: createMockClsService() },
+        { provide: SecurityService, useValue: { runAsSystem: vi.fn((fn: () => Promise<unknown>) => fn()) } },
       ],
     }).compile();
 

@@ -206,17 +206,33 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
     );
   }
 
+  /**
+   * The user document for the caller, also the read-back after every user write. A read that
+   * answers the caller, so the caller's User read rule applies (spec 5.5): a user they cannot
+   * read is 404.
+   */
   async findByUserId(params: { userId: string }): Promise<JsonApiSingleDocument> {
     return this.jsonApiService.buildSingle(
       this.model,
-      await this.userRepository.findByUserId({ userId: params.userId }),
+      await this.userRepository.findReadableByUserId({ userId: params.userId }),
     );
+  }
+
+  /**
+   * `GET users/:userId` for a non-administrator caller: a caller read, so the user's read path
+   * applies (spec §5.5). The standard read (`findById`, through `buildDefaultMatch()`) refuses a
+   * user the caller cannot read with 403 and an unknown one with 404; the full user document is
+   * then read through `findByUserId`, which applies the same rule.
+   */
+  async findReadableByUserId(params: { userId: string }): Promise<JsonApiSingleDocument> {
+    await this.userRepository.findById({ id: params.userId });
+    return this.findByUserId({ userId: params.userId });
   }
 
   /**
    * The user record (no JSON:API document), for worker code that needs a user's
    * name, email or language: a processor calls this service, never the repository.
-   * Reads through the same company-scoped query as `findByUserId`.
+   * A system read (the repository's exempt `findByUserId`): it never answers the caller.
    */
   async findRecordByUserId(params: { userId: string }): Promise<User | null> {
     return (await this.userRepository.findByUserId({ userId: params.userId })) ?? null;
@@ -232,7 +248,7 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
   async findByUserIdCompanyId(params: { userId: string; companyId: string }): Promise<JsonApiSingleDocument> {
     return this.jsonApiService.buildSingle(
       this.model,
-      await this.userRepository.findByUserId({ userId: params.userId, companyId: params.companyId }),
+      await this.userRepository.findReadableByUserId({ userId: params.userId, companyId: params.companyId }),
     );
   }
 

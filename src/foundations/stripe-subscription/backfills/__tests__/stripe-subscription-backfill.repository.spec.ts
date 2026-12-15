@@ -55,7 +55,14 @@ describe("StripeSubscriptionRepository.findAll", () => {
       readMany: vi.fn().mockResolvedValue([]),
     };
     const cls = { get: vi.fn(() => undefined), has: vi.fn(() => false) };
-    const repository = new StripeSubscriptionRepository(neo4j as any, {} as any, cls as any);
+    const repository = new StripeSubscriptionRepository(
+      neo4j as any,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as any,
+      cls as any,
+    );
 
     await repository.findAll();
 
@@ -64,7 +71,7 @@ describe("StripeSubscriptionRepository.findAll", () => {
     const n = stripeSubscriptionMeta.nodeName;
     expect(query.startsWith("PREAMBLE")).toBe(true);
     // update() starts from the same default match, so every row read here can be updated
-    expect(flat(query)).toContain(`MATCH (${n}:${stripeSubscriptionMeta.labelName}) WHERE $companyId IS NULL`);
+    expect(flat(query)).toContain(`MATCH (${n}:${stripeSubscriptionMeta.labelName}) WHERE ($companyId IS NULL`);
     expect(flat(query)).toContain(`MATCH (${n})-[:BELONGS_TO]->(${n}_stripeCustomer:StripeCustomer)`);
     expect(flat(query)).toContain(`MATCH (${n})-[:USES_PRICE]->`);
     expect(query).not.toMatch(/SKIP|LIMIT|\{CURSOR\}/);

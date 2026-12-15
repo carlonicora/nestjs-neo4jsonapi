@@ -86,7 +86,10 @@ describe("CommunityRepository", () => {
 
     repository = new CommunityRepository(
       neo4j as unknown as Neo4jService,
-      {} as SecurityService,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as unknown as SecurityService,
       cls as unknown as ClsService,
       { vectoriseText: vi.fn() } as unknown as EmbedderService,
       { getEmbedderDimensions: vi.fn(() => 1536) } as unknown as ModelService,

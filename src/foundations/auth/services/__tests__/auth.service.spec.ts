@@ -176,6 +176,7 @@ describe("AuthService", () => {
   });
 
   const createMockSecurityService = () => ({
+    runAsSystem: vi.fn((fn: () => Promise<unknown>) => fn()),
     signJwt: vi.fn().mockReturnValue("jwt-token"),
     signCompanySelectionJwt: vi.fn().mockReturnValue("selection-token"),
     signPendingJwt: vi.fn().mockReturnValue("pending-jwt-token"),
@@ -1010,6 +1011,40 @@ describe("AuthService", () => {
       expect(pendingRegistrationService.delete).toHaveBeenCalledWith(oauthParams.pendingId);
       expect(result).toHaveProperty("code");
       expect(eventEmitter.emit).toHaveBeenCalledWith(USER_ACTIVATED_EVENT, { user: MOCK_USER });
+    });
+
+    it("reads the new user and builds the token inside the system context (spec §5.7)", async () => {
+      let inSystem = false;
+      const seenInSystem: string[] = [];
+      securityService.runAsSystem.mockImplementation(async (fn: () => Promise<unknown>) => {
+        const outer = inSystem;
+        inSystem = true;
+        try {
+          return await fn();
+        } finally {
+          inSystem = outer;
+        }
+      });
+      pendingRegistrationService.get.mockResolvedValue(mockPendingDiscord);
+      discordUserService.create.mockResolvedValue(undefined);
+      pendingRegistrationService.delete.mockResolvedValue(undefined);
+      userRepository.findByUserId.mockImplementation(async () => {
+        if (inSystem) seenInSystem.push("findByUserId");
+        return MOCK_USER;
+      });
+      authRepository.createSession.mockResolvedValue(MOCK_AUTH);
+      authRepository.setLastLogin.mockResolvedValue(undefined);
+      authRepository.createCode.mockImplementation(async () => {
+        if (inSystem) seenInSystem.push("createCode");
+      });
+      authRepository.findByCode.mockResolvedValue(MOCK_AUTH_CODE);
+      jsonApiService.buildSingle.mockResolvedValue({
+        data: { attributes: { refreshToken: TEST_IDS.authId } },
+      });
+
+      await service.completeOAuthRegistration(oauthParams);
+
+      expect(seenInSystem).toEqual(["findByUserId", "createCode"]);
     });
 
     it("should complete OAuth registration for Google user", async () => {

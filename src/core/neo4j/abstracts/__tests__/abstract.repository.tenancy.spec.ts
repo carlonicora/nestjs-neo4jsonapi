@@ -52,7 +52,11 @@ const buildSut = (descriptor: any, cls: Record<string, string | undefined> = { c
       return { id: "x" };
     }),
   };
-  const securityService = { userHasAccess: () => "" };
+  const securityService = {
+    recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+    recordAccessApplies: () => false,
+    userHasAccess: () => "",
+  };
   const repo = new TestRepo({ neo4j, securityService, clsService, descriptor });
   (repo as any).buildReturnStatement = () => "RETURN node";
   return { repo, captured };
@@ -64,7 +68,7 @@ describe("AbstractRepository.buildDefaultMatch — tenancy", () => {
     const cypher = squash(repo.defaultMatch());
     expect(cypher).toContain("MATCH (message:Message)");
     expect(cypher).toContain(
-      "WHERE $companyId IS NULL OR EXISTS { MATCH (message)<-[:HAS_MESSAGE]-(:LegalResearch)-[:BELONGS_TO]->(company) }",
+      "WHERE ($companyId IS NULL OR EXISTS { MATCH (message)<-[:HAS_MESSAGE]-(:LegalResearch)-[:BELONGS_TO]->(company) })",
     );
     expect(cypher).toContain("WITH message, company, currentUser");
   });
@@ -97,7 +101,7 @@ describe("AbstractRepository.buildDefaultMatch — tenancy", () => {
     };
     const inCypher = squash(buildSut(invitationDescriptor).repo.defaultMatch());
     expect(inCypher).toContain(
-      "WHERE $companyId IS NULL OR EXISTS { MATCH (invitation)<-[:HAS_INVITATION]-(company) }",
+      "WHERE ($companyId IS NULL OR EXISTS { MATCH (invitation)<-[:HAS_INVITATION]-(company) })",
     );
     expect(inCypher).not.toContain("BELONGS_TO");
     expect(inCypher).toMatch(/WITH invitation, company, currentUser$/);
@@ -123,7 +127,7 @@ describe("AbstractRepository.buildDefaultMatch — tenancy", () => {
     });
     const cypher = squash(repo.defaultMatch({ searchField: "id" }));
     expect(cypher).toContain("MATCH (company:Company {id: $searchValue})");
-    expect(cypher).toContain("WHERE $companyId IS NULL OR company.id = $companyId");
+    expect(cypher).toContain("WHERE ($companyId IS NULL OR company.id = $companyId)");
     expect(cypher).toMatch(/WITH company, currentUser$/);
   });
 
@@ -135,7 +139,7 @@ describe("AbstractRepository.buildDefaultMatch — tenancy", () => {
       relationships: {},
     });
     const cypher = squash(repo.defaultMatch());
-    expect(cypher).toBe("MATCH (law:Law) WITH law");
+    expect(cypher).toBe("MATCH (law:Law) WHERE /*rbac:Law*/ true WITH law");
   });
 
   it("omits company and currentUser from the WITH tail when CLS has none", () => {

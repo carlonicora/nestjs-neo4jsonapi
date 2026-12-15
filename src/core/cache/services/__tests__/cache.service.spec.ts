@@ -276,6 +276,31 @@ describe("CacheService", () => {
       expect(mockPipeline.exec).toHaveBeenCalled();
     });
 
+    it("indexes an empty list under its list type, with the element TTL", async () => {
+      mockRedisInstance.setex.mockResolvedValue("OK");
+
+      await service.set("cache-empty", { data: [] }, 600, "exams");
+
+      expect(mockPipeline.sadd).toHaveBeenCalledWith("testapp:list_type:exams", "cache-empty");
+      expect(mockPipeline.expire).toHaveBeenCalledWith("testapp:list_type:exams", 900);
+    });
+
+    it("does not index a single-resource response under a list type", async () => {
+      mockRedisInstance.setex.mockResolvedValue("OK");
+
+      await service.set("cache-one", { data: { type: "exams", id: "1" } }, 600, "exams");
+
+      expect(mockPipeline.sadd).not.toHaveBeenCalledWith("testapp:list_type:exams", expect.anything());
+    });
+
+    it("does not index a list without a list type", async () => {
+      mockRedisInstance.setex.mockResolvedValue("OK");
+
+      await service.set("cache-empty", { data: [] }, 600);
+
+      expect(mockPipeline.sadd).not.toHaveBeenCalled();
+    });
+
     it("should handle Redis errors gracefully", async () => {
       mockRedisInstance.setex.mockRejectedValue(new Error("Redis error"));
 
@@ -384,12 +409,42 @@ describe("CacheService", () => {
       expect(mockRedisInstance.keys).toHaveBeenCalledWith("testapp:element:users:*");
     });
 
-    it("should not do anything if no elements of type exist", async () => {
+    it("should not do anything if no elements and no lists of type exist", async () => {
       mockRedisInstance.keys.mockResolvedValue([]);
+      mockRedisInstance.smembers.mockResolvedValue([]);
 
       await service.invalidateByType("nonexistent");
 
-      expect(mockRedisInstance.smembers).not.toHaveBeenCalled();
+      expect(mockRedisInstance.smembers).toHaveBeenCalledWith("testapp:list_type:nonexistent");
+      expect(mockPipeline.del).not.toHaveBeenCalled();
+    });
+
+    it("clears a cached empty list of the type through the list-type key", async () => {
+      // No record of the type is cached anywhere: only the list-type index reaches the empty list.
+      mockRedisInstance.keys.mockResolvedValue([]);
+      mockRedisInstance.smembers.mockImplementation(async (key: string) =>
+        key === "testapp:list_type:exams" ? ["testapp:api_cache:userB:GET:/exams:empty"] : [],
+      );
+
+      await service.invalidateByType("exams");
+
+      expect(mockPipeline.del).toHaveBeenCalledWith("testapp:api_cache:userB:GET:/exams:empty");
+      expect(mockPipeline.del).toHaveBeenCalledWith("testapp:list_type:exams");
+      expect(mockPipeline.exec).toHaveBeenCalled();
+    });
+
+    it("clears both element-indexed and list-indexed entries in one pass", async () => {
+      mockRedisInstance.keys.mockResolvedValue(["testapp:element:exams:1"]);
+      mockRedisInstance.smembers.mockImplementation(async (key: string) =>
+        key === "testapp:list_type:exams" ? ["cache-empty", "cache-list"] : ["cache-list", "cache-single"],
+      );
+
+      await service.invalidateByType("exams");
+
+      const deleted = mockPipeline.del.mock.calls.map(([key]) => key).sort();
+      expect(deleted).toEqual(
+        ["cache-empty", "cache-list", "cache-single", "testapp:element:exams:1", "testapp:list_type:exams"].sort(),
+      );
     });
   });
 
@@ -436,12 +491,16 @@ describe("CacheService", () => {
     it("should clear all cache and element keys", async () => {
       const cacheKeys = ["testapp:api_cache:key1", "testapp:api_cache:key2"];
       const elementKeys = ["testapp:element:users:1"];
-      mockRedisInstance.keys.mockResolvedValueOnce(cacheKeys).mockResolvedValueOnce(elementKeys);
-      mockRedisInstance.del.mockResolvedValue(3);
+      const listTypeKeys = ["testapp:list_type:exams"];
+      mockRedisInstance.keys
+        .mockResolvedValueOnce(cacheKeys)
+        .mockResolvedValueOnce(elementKeys)
+        .mockResolvedValueOnce(listTypeKeys);
+      mockRedisInstance.del.mockResolvedValue(4);
 
       await service.clearAll();
 
-      expect(mockRedisInstance.del).toHaveBeenCalledWith(...cacheKeys, ...elementKeys);
+      expect(mockRedisInstance.del).toHaveBeenCalledWith(...cacheKeys, ...elementKeys, ...listTypeKeys);
     });
 
     it("should not call del if no keys exist", async () => {

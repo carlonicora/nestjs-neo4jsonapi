@@ -208,9 +208,15 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
   async createToken(params: { user: User; refreshToken?: string }): Promise<JsonApiSingleDocument> {
     const auth = await this.createAuth({ user: params.user, refreshToken: params.refreshToken });
 
+    // Building the token response acts for the system on the user's account (spec §5.7): the CLS
+    // user is set in a nested context, never in the live request context.
     if (auth.user.company?.id) {
-      this.clsService.set("companyId", auth.user.company.id);
-      this.clsService.set("userId", auth.user.id);
+      const companyId = auth.user.company.id;
+      return this.security.runAsSystem(async () => {
+        this.clsService.set("companyId", companyId);
+        this.clsService.set("userId", auth.user.id);
+        return await this.jsonApiService.buildSingle(this.descriptor.model, auth);
+      });
     }
 
     return await this.jsonApiService.buildSingle(this.descriptor.model, auth);
@@ -484,86 +490,90 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
           }),
     });
 
-    // Set CLS context for registration hooks
-    this.clsService.set("companyId", company.id);
-    this.clsService.set("userId", user.id);
+    // The rest of the sign-up acts for the system on the new account (spec §5.7): the CLS company
+    // and user are set in a nested context, never in the live request context, and every step
+    // below (hook, trial, waitlist, user read, events, token) runs inside it.
+    return this.security.runAsSystem(async () => {
+      this.clsService.set("companyId", company.id);
+      this.clsService.set("userId", user.id);
 
-    // Call registration hook (for referral tracking, etc.)
-    if (params.data.attributes.referralCode) {
-      const registrationHook = this.getRegistrationHook();
-      if (registrationHook) {
-        try {
-          await registrationHook.onRegistrationComplete({
-            companyId: company.id,
-            userId: user.id,
-            referralCode: params.data.attributes.referralCode,
-          });
-        } catch (error) {
-          // Log but don't fail registration if hook fails
-          this.logger.error("Registration hook failed:", error);
+      // Call registration hook (for referral tracking, etc.)
+      if (params.data.attributes.referralCode) {
+        const registrationHook = this.getRegistrationHook();
+        if (registrationHook) {
+          try {
+            await registrationHook.onRegistrationComplete({
+              companyId: company.id,
+              userId: user.id,
+              referralCode: params.data.attributes.referralCode,
+            });
+          } catch (error) {
+            // Log but don't fail registration if hook fails
+            this.logger.error("Registration hook failed:", error);
+          }
         }
       }
-    }
 
-    // After successful registration, mark waitlist entry as registered.
-    // `?.` only for the type checker: waitlist mode already threw above when the
-    // service is absent, so this call always happens when it is reached.
-    let waitlistEntry: Waitlist | null = null;
-    if (registrationMode === "waitlist" && params.data.attributes.inviteCode) {
-      waitlistEntry =
-        (await this.waitlistService?.markAsRegistered({
-          inviteCode: params.data.attributes.inviteCode,
-          userId: user.id,
-        })) ?? null;
-    }
-
-    await this.applySignupSource({ userId: user.id, waitlistEntry, browserSource: params.data.attributes });
-
-    if (invite) {
-      // Clear the activation code createUser always sets, so nobody holding it
-      // can run the activation steps a second time.
-      await this.authRepository.activateAccount({ userId: user.id });
-
-      // Same rule as the activation email below: the account exists, and a
-      // retry would hit the duplicate-email 409, so a failure here is logged.
-      try {
-        await this.runActivationSteps({ user, language: params.language });
-      } catch (error) {
-        this.logger.error("Activation steps failed after invite sign-up:", error);
+      // After successful registration, mark waitlist entry as registered.
+      // `?.` only for the type checker: waitlist mode already threw above when the
+      // service is absent, so this call always happens when it is reached.
+      let waitlistEntry: Waitlist | null = null;
+      if (registrationMode === "waitlist" && params.data.attributes.inviteCode) {
+        waitlistEntry =
+          (await this.waitlistService?.markAsRegistered({
+            inviteCode: params.data.attributes.inviteCode,
+            userId: user.id,
+          })) ?? null;
       }
 
-      return;
-    }
+      await this.applySignupSource({ userId: user.id, waitlistEntry, browserSource: params.data.attributes });
 
-    // Delivery failure must not fail registration. By this point the company, the
-    // user and its membership are already committed, so throwing here reports a
-    // failure for an account that demonstrably exists — and the caller cannot
-    // recover, because retrying now trips `expectNotExists` on the same email.
-    // The registration hook above is guarded for exactly this reason; so is the
-    // admin notification below. Log and continue: the activation mail can be
-    // re-sent, an unreachable SMTP host cannot be un-registered.
-    try {
-      // The new user has no saved language yet, so resolveForEmail falls back to the
-      // request language (x-language) instead of the app default.
-      const locale = (await this.responseLanguage.resolveForEmail({ email: user.email })) ?? this.emailLocale;
+      if (invite) {
+        // Clear the activation code createUser always sets, so nobody holding it
+        // can run the activation steps a second time.
+        await this.authRepository.activateAccount({ userId: user.id });
 
-      const link: string = `${this.appConfig.url}${locale}/activation/${user.code}`;
+        // Same rule as the activation email below: the account exists, and a
+        // retry would hit the duplicate-email 409, so a failure here is logged.
+        try {
+          await this.runActivationSteps({ user, language: params.language });
+        } catch (error) {
+          this.logger.error("Activation steps failed after invite sign-up:", error);
+        }
 
-      await this.emailService.sendEmail(
-        "activationEmail",
-        {
-          to: user.email,
-          activationLink: link,
-          expirationDate: user.codeExpiration.toDateString(),
-          expirationTime: user.codeExpiration.toTimeString(),
-          expiresAt: user.codeExpiration.toISOString(),
-          companyName: user.company.name,
-        },
-        locale,
-      );
-    } catch (emailError) {
-      this.logger.error(`Failed to send activation email to ${user.email}:`, emailError);
-    }
+        return;
+      }
+
+      // Delivery failure must not fail registration. By this point the company, the
+      // user and its membership are already committed, so throwing here reports a
+      // failure for an account that demonstrably exists — and the caller cannot
+      // recover, because retrying now trips `expectNotExists` on the same email.
+      // The registration hook above is guarded for exactly this reason; so is the
+      // admin notification below. Log and continue: the activation mail can be
+      // re-sent, an unreachable SMTP host cannot be un-registered.
+      try {
+        // The new user has no saved language yet, so resolveForEmail falls back to the
+        // request language (x-language) instead of the app default.
+        const locale = (await this.responseLanguage.resolveForEmail({ email: user.email })) ?? this.emailLocale;
+
+        const link: string = `${this.appConfig.url}${locale}/activation/${user.code}`;
+
+        await this.emailService.sendEmail(
+          "activationEmail",
+          {
+            to: user.email,
+            activationLink: link,
+            expirationDate: user.codeExpiration.toDateString(),
+            expirationTime: user.codeExpiration.toTimeString(),
+            expiresAt: user.codeExpiration.toISOString(),
+            companyName: user.company.name,
+          },
+          locale,
+        );
+      } catch (emailError) {
+        this.logger.error(`Failed to send activation email to ${user.email}:`, emailError);
+      }
+    });
   }
 
   async findAuthByCode(params: { code: string }): Promise<JsonApiSingleDocument> {
@@ -815,78 +825,82 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
       throw new HttpException(`Unsupported provider: ${pending.provider}`, HttpStatus.BAD_REQUEST);
     }
 
-    // Set CLS context
-    this.clsService.set("companyId", companyId);
-    this.clsService.set("userId", userId);
+    // The rest of the sign-up acts for the system on the new account (spec §5.7): the CLS company
+    // and user are set in a nested context, never in the live request context, and every step
+    // below (hook, trial, waitlist, user read, events, token) runs inside it.
+    return this.security.runAsSystem(async () => {
+      this.clsService.set("companyId", companyId);
+      this.clsService.set("userId", userId);
 
-    // Call registration hook (for referral tracking, etc.)
-    if (pending.referralCode) {
-      const registrationHook = this.getRegistrationHook();
-      if (registrationHook) {
-        try {
-          await registrationHook.onRegistrationComplete({
-            companyId: companyId,
-            userId: userId,
-            referralCode: pending.referralCode,
-          });
-        } catch (error) {
-          // Log but don't fail registration if hook fails
-          this.logger.error("Registration hook failed:", error);
+      // Call registration hook (for referral tracking, etc.)
+      if (pending.referralCode) {
+        const registrationHook = this.getRegistrationHook();
+        if (registrationHook) {
+          try {
+            await registrationHook.onRegistrationComplete({
+              companyId: companyId,
+              userId: userId,
+              referralCode: pending.referralCode,
+            });
+          } catch (error) {
+            // Log but don't fail registration if hook fails
+            this.logger.error("Registration hook failed:", error);
+          }
         }
       }
-    }
 
-    // A pass sign-up gets no trial and no USER_ACTIVATED_EVENT (no GM email automations).
-    // Queue trial creation (async, non-blocking) - see activateAccount()
-    if (this.trialQueueService && !pending.pass && this.authConfig.trialOnActivation !== false) {
-      await this.trialQueueService.queueTrialCreation({
-        companyId: companyId,
-        userId: userId,
-      });
-    }
-
-    // After successful OAuth registration, mark waitlist entry as registered.
-    // `?.` only for the type checker - see register().
-    let waitlistEntry: Waitlist | null = null;
-    if (registrationMode === "waitlist" && pending.inviteCode) {
-      waitlistEntry =
-        (await this.waitlistService?.markAsRegistered({
-          inviteCode: pending.inviteCode,
+      // A pass sign-up gets no trial and no USER_ACTIVATED_EVENT (no GM email automations).
+      // Queue trial creation (async, non-blocking) - see activateAccount()
+      if (this.trialQueueService && !pending.pass && this.authConfig.trialOnActivation !== false) {
+        await this.trialQueueService.queueTrialCreation({
+          companyId: companyId,
           userId: userId,
-        })) ?? null;
-    }
+        });
+      }
 
-    await this.applySignupSource({ userId, waitlistEntry, browserSource: pending.source });
+      // After successful OAuth registration, mark waitlist entry as registered.
+      // `?.` only for the type checker - see register().
+      let waitlistEntry: Waitlist | null = null;
+      if (registrationMode === "waitlist" && pending.inviteCode) {
+        waitlistEntry =
+          (await this.waitlistService?.markAsRegistered({
+            inviteCode: pending.inviteCode,
+            userId: userId,
+          })) ?? null;
+      }
 
-    // Delete pending registration
-    await this.pendingRegistrationService.delete(params.pendingId);
+      await this.applySignupSource({ userId, waitlistEntry, browserSource: pending.source });
 
-    // Get created user
-    const user = await this.users.findByUserId({ userId });
+      // Delete pending registration
+      await this.pendingRegistrationService.delete(params.pendingId);
 
-    if (pending.pass) {
-      // The account exists: the pass cannot be reused. passHook is set: a pass
-      // without a hook was refused before any write.
-      await passHook?.consume({ pass: pending.pass });
-    } else {
-      // Emitted here rather than right after the registration hook: the created user is loaded only now.
-      const event: UserActivatedEvent = { user, language };
-      this.eventEmitter.emit(USER_ACTIVATED_EVENT, event);
-    }
+      // Get created user
+      const user = await this.users.findByUserId({ userId });
 
-    // Notify platform administrators (non-blocking)
-    await this.notifyAdminsOfRegistration(user);
+      if (pending.pass) {
+        // The account exists: the pass cannot be reused. passHook is set: a pass
+        // without a hook was refused before any write.
+        await passHook?.consume({ pass: pending.pass });
+      } else {
+        // Emitted here rather than right after the registration hook: the created user is loaded only now.
+        const event: UserActivatedEvent = { user, language };
+        this.eventEmitter.emit(USER_ACTIVATED_EVENT, event);
+      }
 
-    // Create auth token
-    const token: any = await this.createToken({ user });
-    const authCodeId = randomUUID();
+      // Notify platform administrators (non-blocking)
+      await this.notifyAdminsOfRegistration(user);
 
-    await this.createCode({
-      authCodeId,
-      authId: token.data.attributes.refreshToken,
+      // Create auth token
+      const token: any = await this.createToken({ user });
+      const authCodeId = randomUUID();
+
+      await this.createCode({
+        authCodeId,
+        authId: token.data.attributes.refreshToken,
+      });
+
+      return { code: authCodeId };
     });
-
-    return { code: authCodeId };
   }
 
   /**

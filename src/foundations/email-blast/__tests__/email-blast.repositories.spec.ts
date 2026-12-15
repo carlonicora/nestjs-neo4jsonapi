@@ -45,7 +45,10 @@ describe("email-blast repositories", () => {
       read: vi.fn(async () => ({ records: [] })),
       executeInTransaction: vi.fn(async () => []),
     } as unknown as Mocked<Neo4jService>;
-    securityService = {} as unknown as Mocked<SecurityService>;
+    securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+    } as unknown as Mocked<SecurityService>;
     cls = { get: vi.fn(() => undefined), has: vi.fn(() => false) } as unknown as Mocked<ClsService>;
 
     blastRepository = new EmailBlastRepository(neo4j, securityService, cls);

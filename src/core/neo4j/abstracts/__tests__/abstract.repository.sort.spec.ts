@@ -37,7 +37,11 @@ const buildSut = () => {
   };
   const repo: any = new TestRepo({
     neo4j,
-    securityService: { userHasAccess: () => "" },
+    securityService: {
+      recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: () => "",
+    },
     clsService: { get: () => undefined },
     descriptor,
   });

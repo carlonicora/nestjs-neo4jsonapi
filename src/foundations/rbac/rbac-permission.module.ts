@@ -1,5 +1,8 @@
 import { Global, Module } from "@nestjs/common";
 import { DiscoveryModule } from "@nestjs/core";
+import { RbacCacheInvalidator } from "./access/rbac-cache.invalidator";
+import { RbacOverrideAuditService } from "./access/rbac-override-audit.service";
+import { RbacRoleLoader } from "./access/rbac-role.loader";
 import { RbacPermissionRepository } from "./repositories/rbac-permission.repository";
 import { ModulePermissionAuditService } from "./services/module-permission-audit.service";
 import { ModulePermissionGate } from "./services/module-permission.gate";
@@ -30,7 +33,17 @@ import { RbacPermissionService } from "./services/rbac-permission.service";
     ModulePermissionService,
     ModulePermissionGate,
     ModulePermissionAuditService,
+    RbacRoleLoader,
+    RbacOverrideAuditService,
+    RbacCacheInvalidator,
   ],
-  exports: [RbacPermissionRepository, RbacPermissionService, ModulePermissionService, ModulePermissionGate],
+  exports: [
+    RbacPermissionRepository,
+    RbacPermissionService,
+    ModulePermissionService,
+    ModulePermissionGate,
+    RbacRoleLoader,
+    RbacCacheInvalidator,
+  ],
 })
 export class RbacPermissionModule {}

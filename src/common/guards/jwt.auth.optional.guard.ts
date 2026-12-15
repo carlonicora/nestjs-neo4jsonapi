@@ -2,12 +2,18 @@ import { ExecutionContext, HttpException, Inject, Injectable, Optional } from "@
 import { Reflector } from "@nestjs/core";
 import { AuthGuard } from "@nestjs/passport";
 import { ClsService } from "nestjs-cls";
+import { RbacRoleLoader } from "../../foundations/rbac/access/rbac-role.loader";
 import { ModulePermissionGate } from "../../foundations/rbac/services/module-permission.gate";
 import { SYSTEM_ROLES, SystemRolesInterface } from "../tokens";
 import { assertSessionPayload, resolveSessionCompanyId, SessionPayload } from "./session.token";
 
 @Injectable()
 export class OptionalJwtAuthGuard extends AuthGuard("jwt") {
+  // Loads CLS `rbacRoles` for the record rule (no-op while the matrix has no path).
+  @Optional()
+  @Inject(RbacRoleLoader)
+  private readonly rbacRoleLoader?: RbacRoleLoader;
+
   constructor(
     private readonly cls: ClsService,
     private reflector: Reflector,
@@ -34,6 +40,7 @@ export class OptionalJwtAuthGuard extends AuthGuard("jwt") {
 
     // Only a caller that authenticated as a session is checked; an anonymous
     // caller (no token) keeps today's behaviour.
+    if (isAuthenticated && request.user) await this.rbacRoleLoader?.load();
     if (isAuthenticated && request.user && this.permissionGate) await this.permissionGate.assert({ request, context });
 
     return isAuthenticated;

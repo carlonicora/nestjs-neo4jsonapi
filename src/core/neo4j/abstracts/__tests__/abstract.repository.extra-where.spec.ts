@@ -20,7 +20,11 @@ const buildSut = (overrides: { fulltextIndexName?: string; initParams?: Record<s
       return [];
     }),
   };
-  const securityService = { userHasAccess: () => "" };
+  const securityService = {
+    recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+    recordAccessApplies: () => false,
+    userHasAccess: () => "",
+  };
   const descriptor = {
     model: { nodeName: "x", type: "xs", labelName: "X" },
     relationships: {

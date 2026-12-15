@@ -47,6 +47,8 @@ describe("AssistantActionRepository.resolveStatus", () => {
     // Mirrors SecurityService.userHasAccess(): it simply invokes the
     // repository's buildUserHasAccess() validator and returns its Cypher.
     securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
     };
     repo = new AssistantActionRepository(neo4j, securityService, cls);
@@ -161,6 +163,8 @@ describe("AssistantActionRepository.expireAction", () => {
     };
     const cls = { get: vi.fn(() => undefined) } as unknown as ClsService;
     const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
     } as any;
     repo = new AssistantActionRepository(neo4j, securityService, cls);
@@ -210,6 +214,8 @@ describe("AssistantActionRepository.findOverduePendingActions", () => {
     };
     const cls = { get: vi.fn(() => undefined) } as unknown as ClsService;
     const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
     } as any;
     repo = new AssistantActionRepository(neo4j, securityService, cls);
@@ -301,7 +307,11 @@ describe("AssistantActionRepository.updateApprovedCall", () => {
       initQuery: vi.fn(() => ({ query: initQueryPrefix, queryParams: {} })),
       writeOne: vi.fn(async () => ({ id: "act-1" })),
     };
-    securityService = { userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()) };
+    securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: vi.fn((params: { validator: () => string }) => params.validator()),
+    };
     repo = new AssistantActionRepository(neo4j, securityService, { get: vi.fn() } as unknown as ClsService);
   });
 

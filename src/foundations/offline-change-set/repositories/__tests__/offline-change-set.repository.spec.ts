@@ -17,7 +17,14 @@ describe("OfflineChangeSetRepository.deleteOlderThan", () => {
       writeOne: vi.fn(async () => null),
     };
     const clsService = { get: (key: string) => cls[key], has: (key: string) => key in cls } as any;
-    repository = new OfflineChangeSetRepository(neo4j, {} as any, clsService);
+    repository = new OfflineChangeSetRepository(
+      neo4j,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as any,
+      clsService,
+    );
   });
 
   it("deletes the company's change sets created before the cut-off, with a parameterized, company-scoped query", async () => {

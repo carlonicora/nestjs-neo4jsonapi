@@ -1,7 +1,8 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { ClsService } from "nestjs-cls";
 import { RoleId } from "../../../common/constants/system.roles";
+import { CacheService } from "../../../core/cache/services/cache.service";
 import { JsonApiCursorInterface } from "../../../core/jsonapi/interfaces/jsonapi.cursor.interface";
 import { AbstractRepository } from "../../../core/neo4j/abstracts/abstract.repository";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
@@ -25,6 +26,7 @@ import { buildListOrderByClause, codeOrderBy } from "../../../core/neo4j/helpers
 import { SortCriterion } from "../../../core/neo4j/types/filter.criterion";
 import { sanitiseSignupSource, SignupSource } from "../../waitlist/utils/signup-source";
 import { revokeUserOAuthTokensClause } from "../../oauth/queries/revoke-user-oauth-tokens.query";
+import { rbacExempt } from "../../rbac/access/rbac-access.constants";
 
 /**
  * User repository.
@@ -44,6 +46,9 @@ import { revokeUserOAuthTokensClause } from "../../oauth/queries/revoke-user-oau
 @Injectable()
 export class UserRepository extends AbstractRepository<User, typeof UserDescriptor.relationships> {
   protected readonly descriptor = UserDescriptor;
+
+  /** Clears a user's cached responses when their roles change (spec 5.10). */
+  @Optional() @Inject(CacheService) private readonly cacheService?: CacheService;
 
   constructor(
     neo4j: Neo4jService,
@@ -131,15 +136,21 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     await this.neo4j.writeOne(query);
   }
 
+  /**
+   * `GET users/:id` for a platform administrator: the user in any company, so no company match. A read that answers the caller, so the caller's User
+   * read rule applies (spec 5.5); a platform administrator's rule is `true`.
+   */
   async findOneForAdmin(params: { userId: string }): Promise<User> {
     const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
 
     query.queryParams = {
       userId: params.userId,
+      currentUserId: query.queryParams.currentUserId,
     };
 
     query.query = `
       MATCH (user:User {id: $userId})
+      WHERE ${this.securityService.recordAccess({ label: userMeta.labelName, alias: userMeta.nodeName, action: "read" })}
 
       OPTIONAL MATCH (user)-[:BELONGS_TO]->(user_company:Company)
       // membershipRoleMatch bound to the matched company alias: this query has no
@@ -167,6 +178,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("authentication")}
       MATCH (${userMeta.nodeName}:User {id: $userId})
 
       OPTIONAL MATCH (${userMeta.nodeName})-[:BELONGS_TO]->(${userMeta.nodeName}_${companyMeta.nodeName}:${companyMeta.labelName})
@@ -244,7 +256,24 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     return user;
   }
 
+  /**
+   * The user with roles, company and features, for the library's own lookups (tokens,
+   * authentication, membership checks, worker code). A system read: it never answers the
+   * caller. A read whose result goes back to the caller uses {@link findReadableByUserId}.
+   */
   async findByUserId(params: { userId: string; companyId?: string }): Promise<User> {
+    return this.readUserInCompany({ ...params, applyRule: false });
+  }
+
+  /**
+   * {@link findByUserId} for a read that answers the caller (a user document, the read-back
+   * after a write): same shape, and the caller's User read rule applies (spec 5.5).
+   */
+  async findReadableByUserId(params: { userId: string; companyId?: string }): Promise<User> {
+    return this.readUserInCompany({ ...params, applyRule: true });
+  }
+
+  private async readUserInCompany(params: { userId: string; companyId?: string; applyRule: boolean }): Promise<User> {
     const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
 
     query.queryParams = {
@@ -255,8 +284,10 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     if (params.companyId) query.queryParams.companyId = params.companyId;
 
     query.query = `
+      ${params.applyRule ? `` : rbacExempt("membership and token lookup")}
       MATCH (company:Company {id: $companyId})
       MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company)
+      ${params.applyRule ? `WHERE ${this.securityService.recordAccess({ label: userMeta.labelName, alias: userMeta.nodeName, action: "read" })}` : ``}
       ${membershipRoleMatch({ userAlias: "user", roleAlias: "user_role" })}
       OPTIONAL MATCH (user)-[:BELONGS_TO]->(user_company:Company)
 
@@ -278,6 +309,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("authentication")}
       MATCH (${userMeta.nodeName}:User)
       WHERE toLower(${userMeta.nodeName}.email) = $email
       ${params.includeDeleted ? `` : `AND ${userMeta.nodeName}.isDeleted = false`}
@@ -310,6 +342,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("authentication")}
       MATCH (user:User {code: $code, isDeleted: false})
 
       OPTIONAL MATCH (user)-[:BELONGS_TO]->(user_company:Company)
@@ -349,10 +382,11 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
       // pattern expression may not introduce one (Neo4j 42001), so the bare
       // form 500s every platform-wide search. (No backtick may appear in this
       // comment: the whole query is a template literal.)
-      WHERE $companyId IS NULL
+      WHERE ($companyId IS NULL
       OR EXISTS {
         MATCH (node)-[:BELONGS_TO]->(company)
-      }
+      })
+      AND ${this.securityService.recordAccess({ label: userMeta.labelName, alias: "node", action: "read" })}
 
       WITH node as ${userMeta.nodeName}, score
       ${buildListOrderByClause({
@@ -432,16 +466,23 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
   }): Promise<User[]> {
     const query = this.neo4j.initQuery({ serialiser: this.descriptor.model, cursor: params.cursor });
 
+    // The requested company replaces the CLS one. Assigned, not appended: the
+    // initQuery preamble also requires the CALLER to belong to the company,
+    // which a platform administrator listing another company does not. The
+    // explicit company MATCH binds `company`, so default()'s company predicate
+    // uses the requested company; $currentUserId stays bound for the rule.
     query.queryParams = {
+      ...query.queryParams,
       companyId: params.companyId,
       term: params.term,
       isDeleted: params.isDeleted ?? false,
     };
 
     query.query = `
-      MATCH (company:Company {id: $companyId})<-[:BELONGS_TO]-(user:User)
-      ${params.isDeleted ? `WHERE user.isDeleted = $isDeleted` : ``}
-      ${params.term ? `${params.isDeleted ? `AND` : `WHERE`} toLower(user.name) CONTAINS toLower($term)` : ``}
+      MATCH (company:Company {id: $companyId})
+      ${this.userCypherService.default()}
+      ${params.isDeleted ? `AND user.isDeleted = $isDeleted` : ``}
+      ${params.term ? `AND toLower(user.name) CONTAINS toLower($term)` : ``}
       ${membershipRoleMatch({ userAlias: "user", roleAlias: "user_role" })}
       RETURN user, user_role
       ${buildListOrderByClause({
@@ -454,6 +495,11 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     return this.neo4j.readMany(query);
   }
 
+  /**
+   * The role's members in the current company, for `GET roles/:roleId/users`.
+   * A caller read: the caller's User read rule applies (spec 5.5), so a caller
+   * whose rule is a path (e.g. only themselves) sees only the members it reaches.
+   */
   async findInRole(params: {
     roleId: string;
     term?: string;
@@ -471,7 +517,8 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
 
     query.query += `
       MATCH (user:User {isDeleted: false})-[:BELONGS_TO]->(company)
-      ${params.term ? "WHERE toLower(user.name) CONTAINS toLower($term)" : ""}
+      WHERE ${this.securityService.recordAccess({ label: userMeta.labelName, alias: userMeta.nodeName, action: "read" })}
+      ${params.term ? "AND toLower(user.name) CONTAINS toLower($term)" : ""}
       ${membershipRoleMatchRequired({ userAlias: "user", roleAlias: "role" })}
 
       WITH DISTINCT user
@@ -490,6 +537,11 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     return this.neo4j.readMany(query);
   }
 
+  /**
+   * The current company's users who do not hold the role, for
+   * `GET roles/:roleId/users?notInRole`. A caller read: the caller's User read
+   * rule applies (spec 5.5), as in `findInRole`.
+   */
   async findNotInRole(params: {
     roleId: string;
     term?: string;
@@ -513,6 +565,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
         WHERE (nr_ms)-[:IN_COMPANY]->(:Company {id: $companyId})
            OR NOT (nr_ms)-[:IN_COMPANY]->(:Company)
       }
+      AND ${this.securityService.recordAccess({ label: userMeta.labelName, alias: userMeta.nodeName, action: "read" })}
       ${params.term ? "AND toLower(user.name) CONTAINS toLower($term)" : ""}
 
       WITH DISTINCT user
@@ -618,7 +671,9 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
       SET user.code=$code, user.codeExpiration=datetime($codeExpiration)
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "update", afterCheck: true }, (tx) =>
+      this.runWrite(query, tx),
+    );
 
     return this.findByUserId({ userId: params.userId });
   }
@@ -731,7 +786,15 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
       }
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess(
+      {
+        ids: [params.userId],
+        action: "update",
+        afterCheck: true,
+        ...(params.roles?.length ? { relatedIds: [{ label: roleMeta.labelName, ids: params.roles }] } : {}),
+      },
+      (tx) => this.runWrite(query, tx),
+    );
   }
 
   async updateAvatar(params: { userId: string; avatar?: string }): Promise<void> {
@@ -794,7 +857,9 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
       SET user.isDeleted = false
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "update", afterCheck: true }, (tx) =>
+      this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -816,7 +881,9 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
           user.updatedAt = datetime()
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "update", afterCheck: true }, (tx) =>
+      this.runWrite(query, tx),
+    );
   }
 
   async patchLanguage(params: { userId: string; language: string }): Promise<void> {
@@ -837,7 +904,9 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
           user.updatedAt = datetime()
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "update", afterCheck: true }, (tx) =>
+      this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -856,10 +925,12 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     // in or on the company context (same as findByEmail).
     query.query = params.userId
       ? `
+      ${rbacExempt("language lookup")}
       MATCH (user:User {id: $userId})
       RETURN user
     `
       : `
+      ${rbacExempt("language lookup")}
       MATCH (user:User)
       WHERE toLower(user.email) = $email
       RETURN user
@@ -889,7 +960,9 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
           user.updatedAt = datetime()
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "update", afterCheck: true }, (tx) =>
+      this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -917,7 +990,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
       ${this.revokeOAuthTokensClause("user")}
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.userId], action: "delete" }, (tx) => this.runWrite(query, tx));
   }
 
   async addUserToRole(params: { userId: string; roleId: string }): Promise<void> {
@@ -946,6 +1019,8 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     }
 
     await this.neo4j.writeOne(query);
+    // The user's cached responses were filtered by the old roles.
+    await this.cacheService?.deleteUserCache(params.userId);
   }
 
   async removeUserFromRole(params: { roleId: string; userId: string }): Promise<void> {
@@ -970,6 +1045,8 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     `;
 
     await this.neo4j.writeOne(query);
+    // The user's cached responses were filtered by the old roles.
+    await this.cacheService?.deleteUserCache(params.userId);
   }
 
   /**
@@ -984,6 +1061,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("admins to notify")}
       MATCH (user:User {isDeleted: false})-[:HAS_MEMBERSHIP]->(pa_ms:Membership)
       WHERE NOT (pa_ms)-[:IN_COMPANY]->(:Company)
       MATCH (pa_ms)-[:HAS_ROLE]->(:Role {id: $administratorRoleId})
@@ -1006,6 +1084,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("admins to notify")}
       MATCH (stripeCustomer:StripeCustomer {stripeCustomerId: $stripeCustomerId})
       MATCH (company:Company)<-[:BELONGS_TO]-(stripeCustomer)
       MATCH (user:User {isDeleted: false})-[:BELONGS_TO]->(company)
@@ -1036,6 +1115,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
     };
 
     query.query = `
+      ${rbacExempt("admins to notify")}
       MATCH (company:Company {id: $companyId})
       MATCH (user:User {isDeleted: false})-[:BELONGS_TO]->(company)
       MATCH (user)-[:HAS_MEMBERSHIP]->(ca_ms:Membership)-[:IN_COMPANY]->(company)

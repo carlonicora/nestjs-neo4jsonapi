@@ -46,6 +46,8 @@ describe("HowToRepository", () => {
     };
 
     const mockSecurityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
       userHasAccess: vi.fn().mockImplementation(({ validator }) => validator?.() ?? ""),
     };
 

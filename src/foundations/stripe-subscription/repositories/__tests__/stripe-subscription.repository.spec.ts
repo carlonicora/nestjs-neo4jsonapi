@@ -47,7 +47,14 @@ describe("StripeSubscriptionRepository", () => {
     } as unknown as MockedObject<Neo4jService>;
     cls = { get: vi.fn(() => undefined), has: vi.fn(() => false) } as unknown as MockedObject<ClsService>;
 
-    repository = new StripeSubscriptionRepository(neo4j, {} as unknown as SecurityService, cls);
+    repository = new StripeSubscriptionRepository(
+      neo4j,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as unknown as SecurityService,
+      cls,
+    );
   });
 
   const expectScopedRead = (issued: IssuedQuery) => {
@@ -107,7 +114,11 @@ describe("StripeSubscriptionRepository", () => {
   describe("findById", () => {
     it("is inherited and starts from the default match", async () => {
       neo4j.readOne.mockResolvedValueOnce({ id: "s1" } as never);
-      (repository as any).securityService = { userHasAccess: () => "WITH stripeSubscription" };
+      (repository as any).securityService = {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+        userHasAccess: () => "WITH stripeSubscription",
+      };
 
       await repository.findById({ id: "s1" });
 
@@ -140,7 +151,7 @@ describe("StripeSubscriptionRepository", () => {
       // company joined through the customer, so customer-only subscriptions are included.
       const q = flat(issued.query);
       const defaultMatch = q.indexOf(
-        "MATCH (stripeSubscription:StripeSubscription) WHERE $companyId IS NULL OR EXISTS { MATCH (stripeSubscription)-[:BELONGS_TO]-(company) }",
+        "MATCH (stripeSubscription:StripeSubscription) WHERE ($companyId IS NULL OR EXISTS { MATCH (stripeSubscription)-[:BELONGS_TO]-(company) })",
       );
       const urlCompany = q.indexOf(
         "MATCH (stripeSubscription)-[:BELONGS_TO]->(stripeSubscription_stripeCustomer:StripeCustomer)-[:BELONGS_TO]->(:Company {id: $adminCompanyId})",

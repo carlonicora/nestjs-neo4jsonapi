@@ -9,6 +9,7 @@ import { EmailService } from "../../../core/email/services/email.service";
 import { JsonApiSingleDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
 import { AbstractService } from "../../../core/neo4j/abstracts/abstract.service";
+import { SecurityService } from "../../../core/security/services/security.service";
 import { StripeCustomerRepository } from "../../stripe-customer/repositories/stripe-customer.repository";
 import { StripeSubscriptionRepository } from "../../stripe-subscription/repositories/stripe-subscription.repository";
 import { StripeSubscriptionApiService } from "../../stripe-subscription/services/stripe-subscription-api.service";
@@ -76,6 +77,7 @@ export class AccountDeletionService
     private readonly moduleRef: ModuleRef,
     @Inject(ACCOUNT_DELETION_CONFIG)
     private readonly config: AccountDeletionModuleConfig,
+    private readonly securityService: SecurityService,
   ) {
     super(jsonApiService, accountDeletionRepository, clsService, UserDescriptor.model);
   }
@@ -223,13 +225,14 @@ export class AccountDeletionService
   /**
    * Runs the callback as the TARGET user (OD-4): a fresh CLS context with the
    * target's userId and companyId, so an admin acting on another user reads the
-   * target's company, never the admin's.
+   * target's company, never the admin's. The callback is system work on the
+   * target's records, so it runs in `runAsSystem`.
    */
   private _asTarget<T>(target: TargetContext, callback: () => Promise<T>): Promise<T> {
     return this.clsService.run({ ifNested: "override" }, async () => {
       this.clsService.set("userId", target.user.id);
       if (target.clsCompanyId) this.clsService.set("companyId", target.clsCompanyId);
-      return callback();
+      return this.securityService.runAsSystem(callback);
     });
   }
 

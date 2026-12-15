@@ -72,7 +72,11 @@ describe("AssistantModule.onApplicationBootstrap (BOUND_TO content candidates)",
       readMany: vi.fn(async () => []),
       read: vi.fn(async () => ({ records: [] })),
     } as any;
-    const securityService = { userHasAccess: (p: { validator: () => string }) => p.validator() } as any;
+    const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: (p: { validator: () => string }) => p.validator(),
+    } as any;
     const clsService = { get: (k: string) => (k === "userId" ? "u-1" : "c-1"), has: () => true } as any;
     const repo = new AssistantRepository(neo4j, securityService, clsService);
 

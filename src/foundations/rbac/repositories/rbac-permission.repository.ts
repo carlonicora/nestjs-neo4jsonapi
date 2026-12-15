@@ -157,6 +157,31 @@ export class RbacPermissionRepository {
     return map;
   }
 
+  /**
+   * Role ids of the user's memberships in `companyId` plus the user's platform
+   * memberships (no `IN_COMPANY`): the membership part of `featureModuleQuery`.
+   * With `companyId` null only platform memberships count. Loaded once per
+   * request by `RbacRoleLoader` into CLS `rbacRoles`.
+   *
+   * Intentional exception to "use buildDefaultMatch": this is the library's
+   * own permission resolution (the same membership binding `featureModuleQuery`
+   * uses), not an entity read. The company predicate is written here by hand
+   * (owner decision O-5).
+   */
+  async findRoleIdsForUser(params: { userId: string; companyId: string | null }): Promise<string[]> {
+    return this.neo4j.readScalars({
+      query: `
+        /*rbac:exempt role loading*/
+        MATCH (user:User {id: $userId})-[:HAS_MEMBERSHIP]->(ms:Membership)
+        WHERE ($companyId IS NOT NULL AND (ms)-[:IN_COMPANY]->(:Company {id: $companyId})) OR NOT (ms)-[:IN_COMPANY]->(:Company)
+        MATCH (ms)-[:HAS_ROLE]->(role:Role)
+        RETURN DISTINCT role.id AS id
+      `,
+      queryParams: { userId: params.userId, companyId: params.companyId },
+      map: (row) => String(row.id),
+    });
+  }
+
   /** The subset of `ids` that exist as `(:Module)` nodes. */
   async findExistingModuleIds(ids: string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mocked } from "vitest";
 import { ConflictException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -114,6 +114,60 @@ describe("Neo4jService.runInWriteTransaction", () => {
     expect(tx.rollback).toHaveBeenCalledTimes(1);
     expect(tx.commit).not.toHaveBeenCalled();
     expect(session.close).toHaveBeenCalledTimes(1);
+  });
+
+  describe("retry", () => {
+    const transient = () =>
+      Object.assign(new Error("Neo.TransientError.Transaction.DeadlockDetected"), { retryable: true });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("with retry: true re-runs the work in a new session after a retryable driver error", async () => {
+      const { service, tx, session } = await makeService([transient(), { records: [] }]);
+      const work = vi.fn(async (t: Neo4jWriteTransaction) => {
+        await t.run("MATCH (n:X) SET n.a = 1");
+        return "done";
+      });
+
+      const assertion = expect(service.runInWriteTransaction(work, { retry: true })).resolves.toBe("done");
+      await vi.runAllTimersAsync();
+      await assertion;
+
+      expect(work).toHaveBeenCalledTimes(2);
+      expect(driverSession.open).toHaveBeenCalledTimes(2);
+      expect(session.beginTransaction).toHaveBeenCalledTimes(2);
+      expect(tx.rollback).toHaveBeenCalledTimes(1);
+      expect(tx.commit).toHaveBeenCalledTimes(1);
+      expect(session.close).toHaveBeenCalledTimes(2);
+    });
+
+    it("with retry: true does not re-run the work after an HttpException", async () => {
+      const { service, tx } = await makeService([{ records: [] }]);
+      const conflict = new ConflictException({ code: "FORBIDDEN_AFTER_CHECK" });
+      const work = vi.fn(async () => {
+        throw conflict;
+      });
+
+      await expect(service.runInWriteTransaction(work, { retry: true })).rejects.toBe(conflict);
+      expect(work).toHaveBeenCalledTimes(1);
+      expect(tx.rollback).toHaveBeenCalledTimes(1);
+    });
+
+    it("without the option does not re-run the work after a retryable driver error", async () => {
+      const error = transient();
+      const { service } = await makeService([error, { records: [] }]);
+      const work = vi.fn((t: Neo4jWriteTransaction) => t.run("MATCH (n:X) SET n.a = 1"));
+
+      await expect(service.runInWriteTransaction(work)).rejects.toBe(error);
+      expect(work).toHaveBeenCalledTimes(1);
+      expect(driverSession.open).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("rolls back when a statement fails, and rethrows the driver error unchanged", async () => {

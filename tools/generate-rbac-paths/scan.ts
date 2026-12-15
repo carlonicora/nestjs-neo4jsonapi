@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { mergeLabelEdges } from "../../foundations/rbac/access/label-relationships.js";
 
 export interface RelationshipInfo {
   targetEntity: string;
@@ -11,6 +12,11 @@ export interface RelationshipInfo {
    * is the segment a route uses.
    */
   fieldName: string;
+  /**
+   * Polymorphic relationships only: the distinct labels of `polymorphic.candidates`, the targets the
+   * API compiles a path against. More than one makes the name a clash (see `mergeLabelEdges`).
+   */
+  targetLabels?: string[];
 }
 
 export interface EntityInfo {
@@ -46,10 +52,6 @@ function edgeKey(rel: RelationshipInfo): string {
   return `${rel.relationship} ${rel.direction} ${rel.targetEntity}`;
 }
 
-function describeEdge(rel: RelationshipInfo): string {
-  return `${rel.targetEntity} via ${rel.relationship} (${rel.direction})`;
-}
-
 function sourceOf(entity: EntityInfo): string {
   return entity.sources?.join(", ") ?? entity.name;
 }
@@ -66,10 +68,11 @@ function sourceOf(entity: EntityInfo): string {
  * - an owning descriptor beats a projection (`isProjection: true`) whatever folder either is in: a record
  *   of the module is served through the owner, and a projection may send one name to another entity
  *   (a portal `owner` to PortalUser). The projections left out are listed in `ignoredProjections`;
- * - when owners of a label come from several folders, the earliest folder's owners replace the others;
+ * - every owner of a label counts, from every folder: the same rule the API applies when it compiles
+ *   a path, so CI fails on the paths the API cannot compile;
  * - a label with projections only merges them and stays a projection.
  *
- * Merging, for every label, a single descriptor included:
+ * Merging, for every label, a single descriptor included (`mergeLabelEdges`, shared with the API):
  * - one name that stands for different edges (relationship type, direction or target differ) is a clash:
  *   it is reported in `clashes` and left out, nothing is thrown;
  * - one edge under different names: owners keep every name (each owner's serialiser emits its own);
@@ -89,42 +92,33 @@ export function mergeEntitiesByLabel(entities: EntityInfo[]): { entities: Entity
   const notes: string[] = [];
   for (const [labelName, all] of byLabel) {
     const owners = all.filter((entity) => !entity.isProjection);
-    const firstFolder = Math.min(...(owners.length ? owners : all).map((entity) => entity.folderIndex ?? 0));
-    const group = owners.length ? owners.filter((entity) => (entity.folderIndex ?? 0) === firstFolder) : all;
+    const group = owners.length ? owners : all;
     const projectionsOnly = owners.length === 0;
     const ignored = all
       .filter((entity) => entity.isProjection && !group.includes(entity))
       .flatMap((e) => e.sources ?? [e.name]);
     const ignoredProjections = ignored.length ? { ignoredProjections: ignored.sort(compareStrings) } : {};
 
-    // fieldName -> edge key -> the relationship and the sources that declare it
-    const byName = new Map<string, Map<string, { rel: RelationshipInfo; sources: string[] }>>();
-    const nameOrder: string[] = [];
-    for (const entity of group) {
-      const source = sourceOf(entity);
-      for (const rel of entity.relationships) {
-        if (!byName.has(rel.fieldName)) {
-          byName.set(rel.fieldName, new Map());
-          nameOrder.push(rel.fieldName);
-        }
-        const edges = byName.get(rel.fieldName)!;
-        const entry = edges.get(edgeKey(rel)) ?? { rel, sources: [] };
-        if (!entry.sources.includes(source)) entry.sources.push(source);
-        edges.set(edgeKey(rel), entry);
-      }
-    }
+    const result = mergeLabelEdges(
+      labelName,
+      group.map((entity) => ({
+        source: sourceOf(entity),
+        edges: entity.relationships.map((rel) => ({
+          fieldName: rel.fieldName,
+          relationship: rel.relationship,
+          direction: rel.direction,
+          targetLabels: rel.targetLabels ?? [rel.targetEntity],
+        })),
+      })),
+    );
+    clashes.push(...result.clashes);
 
     const kept = new Map<string, { rel: RelationshipInfo; sources: string[] }>();
-    for (const fieldName of nameOrder) {
-      const edges = byName.get(fieldName)!;
-      if (edges.size > 1) {
-        const described = [...edges.values()]
-          .map(({ rel, sources }) => `${describeEdge(rel)} (${[...sources].sort(compareStrings).join(", ")})`)
-          .sort(compareStrings);
-        clashes.push(`  ${labelName}.${fieldName} -> ${described.join(" vs ")}`);
-        continue;
-      }
-      kept.set(fieldName, [...edges.values()][0]);
+    for (const [fieldName, edge] of result.edges) {
+      kept.set(fieldName, {
+        rel: { targetEntity: edge.targetLabels[0], direction: edge.direction, relationship: edge.relationship, fieldName },
+        sources: edge.sources,
+      });
     }
 
     if (projectionsOnly && group.length > 1) {
@@ -176,9 +170,8 @@ export function mergeEntitiesByLabel(entities: EntityInfo[]): { entities: Entity
 
 /**
  * Scans several folders of compiled descriptors as one set: every folder is scanned first, each
- * descriptor tagged with its folder's position, and all are merged after (see mergeEntitiesByLabel,
- * where an earlier folder's owner of a label replaces a later one, the folder order given on the
- * command line decides). A file that throws when loaded is reported in `loadFailures` and the scan
+ * descriptor tagged with its folder's position, and all are merged after (see mergeEntitiesByLabel:
+ * every owner of a label counts, whatever its folder, and a name they disagree on is a clash). A file that throws when loaded is reported in `loadFailures` and the scan
  * goes on. A folder that does not exist throws.
  */
 export function scanDescriptorFolders(dirs: string[], skipEntities: string[]): ScanResult {
@@ -224,13 +217,20 @@ function scanDescriptors(
         const relationships: RelationshipInfo[] = [];
         for (const [key, rel] of Object.entries(exported.relationships)) {
           const r = rel as any;
-          if (r?.model?.labelName) {
-            relationships.push({
-              targetEntity: r.model.labelName,
-              direction: r.direction ?? "out",
-              relationship: r.relationship ?? key.toUpperCase(),
-              fieldName: typeof r.dtoKey === "string" && r.dtoKey ? r.dtoKey : key,
-            });
+          const fields = {
+            direction: r?.direction ?? "out",
+            relationship: r?.relationship ?? key.toUpperCase(),
+            fieldName: typeof r?.dtoKey === "string" && r.dtoKey ? r.dtoKey : key,
+          };
+          if (Array.isArray(r?.polymorphic?.candidates)) {
+            // The API compiles a polymorphic relationship against its candidates' labels, not `model`
+            // (compile-path.ts): read the same labels so CI reports the clash the API cannot compile.
+            const targetLabels = [
+              ...new Set<string>(r.polymorphic.candidates.map((candidate: any) => candidate?.labelName).filter(Boolean)),
+            ];
+            if (targetLabels.length) relationships.push({ targetEntity: targetLabels[0], ...fields, targetLabels });
+          } else if (r?.model?.labelName) {
+            relationships.push({ targetEntity: r.model.labelName, ...fields });
           }
         }
 

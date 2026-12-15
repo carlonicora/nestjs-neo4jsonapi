@@ -3,6 +3,7 @@ import { Job } from "bullmq";
 import { ClsService } from "nestjs-cls";
 import { QueueId } from "../../../config/enums/queue.id";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
+import { SecurityService } from "../../../core/security/services/security.service";
 import { TrialJobData } from "../interfaces/trial-job.interface";
 import { TrialService } from "../services/trial.service";
 
@@ -12,6 +13,7 @@ export class TrialProcessor extends WorkerHost {
     private readonly logger: AppLoggingService,
     private readonly trialService: TrialService,
     private readonly cls: ClsService,
+    private readonly securityService: SecurityService,
   ) {
     super();
   }
@@ -38,7 +40,9 @@ export class TrialProcessor extends WorkerHost {
       this.cls.set("companyId", companyId);
       this.cls.set("userId", userId);
 
-      await this.trialService.startTrial({ companyId, userId });
+      await this.securityService.runAsSystem(async () => {
+        await this.trialService.startTrial({ companyId, userId });
+      });
     });
   }
 }

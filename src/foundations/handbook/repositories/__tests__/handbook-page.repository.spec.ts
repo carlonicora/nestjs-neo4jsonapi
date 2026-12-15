@@ -30,7 +30,11 @@ describe("HandbookPageRepository", () => {
     const clsService = { get: vi.fn(() => undefined), set: vi.fn() };
     // The inherited `find` asks SecurityService for the access snippet; a
     // global entity needs none, so the double returns an empty fragment.
-    const securityService = { userHasAccess: vi.fn(() => "") };
+    const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: vi.fn(() => ""),
+    };
     repository = new HandbookPageRepository(neo4j as any, securityService as any, clsService as any);
   });
 

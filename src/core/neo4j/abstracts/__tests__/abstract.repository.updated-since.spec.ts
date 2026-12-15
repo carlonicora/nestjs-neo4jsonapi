@@ -18,7 +18,11 @@ const buildSut = () => {
       return [];
     }),
   };
-  const securityService = { userHasAccess: () => "" };
+  const securityService = {
+    recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+    recordAccessApplies: () => false,
+    userHasAccess: () => "",
+  };
   const descriptor = {
     model: { nodeName: "npc", type: "npcs", labelName: "Npc" },
     relationships: {

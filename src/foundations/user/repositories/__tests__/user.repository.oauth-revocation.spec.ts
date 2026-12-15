@@ -40,7 +40,14 @@ describe("UserRepository OAuth token revocation", () => {
       providers: [
         UserRepository,
         { provide: Neo4jService, useValue: neo4j },
-        { provide: SecurityService, useValue: { userHasAccess: vi.fn().mockResolvedValue(true) } },
+        {
+          provide: SecurityService,
+          // No User path for this caller: withRecordAccess runs the write as today.
+          useValue: {
+            userHasAccess: vi.fn().mockResolvedValue(true),
+            recordAccessApplies: vi.fn().mockReturnValue(false),
+          },
+        },
         { provide: ClsService, useValue: { get: vi.fn(), set: vi.fn(), has: vi.fn().mockReturnValue(false) } },
         { provide: UserCypherService, useValue: { default: vi.fn().mockReturnValue("") } },
       ],

@@ -42,3 +42,40 @@ describe("RbacPermissionRepository.findModuleNames", () => {
     expect(neo4j.readMany).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RbacPermissionRepository.findRoleIdsForUser", () => {
+  let neo4j: { readScalars: ReturnType<typeof vi.fn> };
+  let repository: RbacPermissionRepository;
+
+  beforeEach(() => {
+    neo4j = {
+      readScalars: vi.fn(async (params: { map: (row: any) => unknown }) =>
+        [{ id: "r1" }, { id: "r2" }].map((row) => params.map(row)),
+      ),
+    };
+    repository = new RbacPermissionRepository(neo4j as unknown as Neo4jService);
+  });
+
+  it("reads the memberships in the company plus platform memberships", async () => {
+    await expect(repository.findRoleIdsForUser({ userId: "u1", companyId: "c1" })).resolves.toEqual(["r1", "r2"]);
+    const { query, queryParams } = neo4j.readScalars.mock.calls[0][0];
+    expect(query).toContain("HAS_MEMBERSHIP");
+    expect(query).toContain("IN_COMPANY");
+    expect(query).toContain("NOT (ms)-[:IN_COMPANY]->(:Company)");
+    expect(queryParams).toEqual({ userId: "u1", companyId: "c1" });
+  });
+
+  it("reads platform memberships only without a company", async () => {
+    await repository.findRoleIdsForUser({ userId: "u1", companyId: null });
+    await repository.findRoleIdsForUser({ userId: "u1", companyId: "c1" });
+    const [withoutCompany, withCompany] = neo4j.readScalars.mock.calls.map((call) => call[0]);
+    expect(withoutCompany.queryParams).toEqual({ userId: "u1", companyId: null });
+    expect(withoutCompany.query).toBe(withCompany.query);
+    expect(withoutCompany.query).toContain("$companyId IS NOT NULL AND");
+  });
+
+  it("carries the exempt marker", async () => {
+    await repository.findRoleIdsForUser({ userId: "u1", companyId: "c1" });
+    expect(neo4j.readScalars.mock.calls[0][0].query).toContain("/*rbac:exempt role loading*/");
+  });
+});

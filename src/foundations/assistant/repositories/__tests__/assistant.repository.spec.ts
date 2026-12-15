@@ -51,7 +51,11 @@ describe("AssistantRepository (owner-scoped RBAC)", () => {
       }),
       read: vi.fn(async () => ({ records: [] })),
     };
-    const securityService = { userHasAccess: (p: { validator: () => string }) => p.validator() };
+    const securityService = {
+      recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+      recordAccessApplies: () => false,
+      userHasAccess: (p: { validator: () => string }) => p.validator(),
+    };
     const clsService = { get: (k: string) => (k === "userId" ? "u-1" : "c-1"), has: () => true };
 
     const descriptor = {

@@ -87,7 +87,13 @@ describe("StripeInvoiceRepository", () => {
           provide: Neo4jService,
           useValue: mockNeo4jService,
         },
-        { provide: SecurityService, useValue: {} },
+        {
+          provide: SecurityService,
+          useValue: {
+            recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+            recordAccessApplies: () => false,
+          },
+        },
         { provide: ClsService, useValue: { get: vi.fn(() => undefined), has: vi.fn(() => false) } },
       ],
     }).compile();
@@ -156,7 +162,7 @@ describe("StripeInvoiceRepository", () => {
       });
       expect(mockQuery.queryParams.stripeCustomerId).toBe(TEST_IDS.stripeCustomerId);
       expect(mockQuery.query).toContain(`MATCH (${stripeInvoiceMeta.nodeName}:${stripeInvoiceMeta.labelName})`);
-      expect(mockQuery.query).toContain(`WHERE $companyId IS NULL`);
+      expect(mockQuery.query).toContain(`WHERE ($companyId IS NULL`);
       expect(mockQuery.query).toContain(
         `MATCH (${stripeInvoiceMeta.nodeName})-[:BELONGS_TO]->(:${stripeCustomerMeta.labelName} {id: $stripeCustomerId})`,
       );
@@ -1454,7 +1460,7 @@ describe("StripeInvoiceRepository", () => {
         "MATCH (stripeInvoice)-[:BELONGS_TO]->(:StripeCustomer)-[:BELONGS_TO]->(:Company {id: $adminCompanyId})",
       );
       expect(defaultMatch).toBeGreaterThan(-1);
-      expect(mockQuery.query).toContain("WHERE $companyId IS NULL");
+      expect(mockQuery.query).toContain("WHERE ($companyId IS NULL");
       expect(urlCompany).toBeGreaterThan(defaultMatch);
       expect(mockQuery.query).toContain("stripeInvoice.status <> 'draft'");
       expect(mockQuery.query).toContain(

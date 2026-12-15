@@ -17,9 +17,16 @@ import { ClsService } from "nestjs-cls";
 import { DataModelInterface } from "../../../common/interfaces/datamodel.interface";
 import { RelatedNodeRule, relatedNodeRuleForLabel } from "../../../common/registries/entity-tenancy.registry";
 import { baseConfig } from "../../../config/base.config";
+import {
+  RBAC_ROLES_CLS_KEY,
+  RBAC_SYSTEM_CLS_KEY,
+  rbacExempt,
+} from "../../../foundations/rbac/access/rbac-access.constants";
+import { RbacAccessRegistry } from "../../../foundations/rbac/access/rbac-access.registry";
 import { JsonApiCursorInterface } from "../../jsonapi/interfaces/jsonapi.cursor.interface";
 import { AppLoggingService } from "../../logging/services/logging.service";
 import { EntityFactory } from "../factories/entity.factory";
+import { assertRbacMarked } from "./rbac-read-guard";
 
 const CYPHER_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -482,6 +489,8 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   }
 
   async read(query: string, params?: any): Promise<any> {
+    this.assertRbacReadMarked(query);
+
     let session;
     if (this._database) session = this.driver.session({ database: this._database });
     else session = this.driver.session();
@@ -502,6 +511,27 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     } finally {
       await session.close();
     }
+  }
+
+  /**
+   * Dev/test guard (spec §5.8): a request read of a label the user reads through a path must carry
+   * the rule's marker. Runs only when CLS has a user and loaded `rbacRoles`, and neither
+   * `isAutomatedJob` nor `rbacSystem`. Off in production.
+   */
+  private assertRbacReadMarked(query: string): void {
+    const nodeEnv = process.env.NODE_ENV;
+    if (nodeEnv !== "development" && nodeEnv !== "test") return;
+    if (!RbacAccessRegistry.hasAnyPath()) return;
+    if (!this.cls.isActive()) return;
+
+    const roleIds = this.cls.get<string[] | undefined>(RBAC_ROLES_CLS_KEY);
+    if (!this.cls.get("userId") || !Array.isArray(roleIds)) return;
+    if (this.cls.get("isAutomatedJob") || this.cls.get(RBAC_SYSTEM_CLS_KEY)) return;
+
+    const labelsWithReadPath = RbacAccessRegistry.pathLabels().filter((label) =>
+      Array.isArray(RbacAccessRegistry.rule({ label, action: "read", roleIds })),
+    );
+    assertRbacMarked({ query, labelsWithReadPath, nodeEnv });
   }
 
   /**
@@ -531,6 +561,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
 
     const validationResult = await this.read(
       `
+        ${rbacExempt("existing-node validation")}
         ${matchClauses}
         RETURN ${countClauses}
       `,
@@ -598,7 +629,10 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       counts.push(`found${index}`);
     });
 
-    const result = await this.read(`${subqueries.join("\n")}\nRETURN ${counts.join(" + ")} AS found`, queryParams);
+    const result = await this.read(
+      `${rbacExempt("related-node validation")}\n${subqueries.join("\n")}\nRETURN ${counts.join(" + ")} AS found`,
+      queryParams,
+    );
 
     const raw = result?.records?.[0]?.get("found");
     const found = typeof raw === "number" ? raw : (raw?.toNumber?.() ?? 0);
@@ -702,9 +736,20 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
    * rolls back when it throws, and rethrows the original error unwrapped, so a thrown
    * HttpException keeps its status and payload (unlike executeInTransaction, which wraps it).
    * The caller writes its lock properties first, then reads and writes through `tx`.
-   * The work is not retried: a retry would re-run the caller's application logic.
+   * By default the work is not retried: a retry would re-run the caller's application logic.
+   * With `retry: true` the whole session and transaction are run again after a retryable driver
+   * error (as `write()` does), never after any other error; the work must then hold only
+   * database work, so running it again is safe.
    */
-  async runInWriteTransaction<T>(work: (tx: Neo4jWriteTransaction) => Promise<T>): Promise<T> {
+  async runInWriteTransaction<T>(
+    work: (tx: Neo4jWriteTransaction) => Promise<T>,
+    options?: { retry?: boolean },
+  ): Promise<T> {
+    if (options?.retry) return this.withRetry(() => this.runWriteTransactionOnce(work));
+    return this.runWriteTransactionOnce(work);
+  }
+
+  private async runWriteTransactionOnce<T>(work: (tx: Neo4jWriteTransaction) => Promise<T>): Promise<T> {
     const session = this._database ? this.driver.session({ database: this._database }) : this.driver.session();
     const tx = session.beginTransaction();
     try {

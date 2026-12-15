@@ -19,7 +19,11 @@ class HostRepository extends AbstractRepository<any, any> {
   constructor(descriptor: AnyDescriptor) {
     super(
       { initQuery: vi.fn(), readOne: vi.fn(), readMany: vi.fn(), writeOne: vi.fn() } as unknown as Neo4jService,
-      { userHasAccess: vi.fn() } as unknown as SecurityService,
+      {
+        recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+        recordAccessApplies: () => false,
+        userHasAccess: vi.fn(),
+      } as unknown as SecurityService,
       { has: vi.fn(), get: vi.fn() } as unknown as ClsService,
     );
     this.descriptor = descriptor;
@@ -75,7 +79,9 @@ describe("AbstractRepository.buildReturnStatement — externalSource", () => {
     it("returns the related node itself for a relationship without edge fields", () => {
       const cypher = new HostRepository(descriptorWith({ law: lawRel() })).buildReturn();
       expect(cypher).toContain("OPTIONAL MATCH (host)-[:REFERENCES_LAW]->(host_law:Law)");
-      expect(cypher).toBe("OPTIONAL MATCH (host)-[:REFERENCES_LAW]->(host_law:Law)\nRETURN host, host_law");
+      expect(cypher).toBe(
+        "/*rbac:linked*/\nOPTIONAL MATCH (host)-[:REFERENCES_LAW]->(host_law:Law)\nRETURN host, host_law",
+      );
       expect(cypher).not.toContain("properties: { id:");
     });
 

@@ -52,7 +52,14 @@ describe("AbstractRepository.projectNodeOmitting", () => {
           provide: Neo4jService,
           useValue: { initQuery: vi.fn(), readOne: vi.fn(), readMany: vi.fn(), writeOne: vi.fn() },
         },
-        { provide: SecurityService, useValue: { userHasAccess: vi.fn() } },
+        {
+          provide: SecurityService,
+          useValue: {
+            recordAccess: (p: { label: string }) => `/*rbac:${p.label}*/ true`,
+            recordAccessApplies: () => false,
+            userHasAccess: vi.fn(),
+          },
+        },
         { provide: ClsService, useValue: { has: vi.fn(), get: vi.fn() } },
       ],
     }).compile();

@@ -1,7 +1,8 @@
-import { ExecutionContext, HttpException, Injectable } from "@nestjs/common";
+import { ExecutionContext, HttpException, Inject, Injectable, Optional } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { AuthGuard } from "@nestjs/passport";
 import { ClsService } from "nestjs-cls";
+import { RbacRoleLoader } from "../../foundations/rbac/access/rbac-role.loader";
 import { TOKEN_SCOPES_KEY } from "../decorators/token-scopes.decorator";
 import { isAcceptedScopedPayload } from "./session.token";
 
@@ -21,6 +22,11 @@ import { isAcceptedScopedPayload } from "./session.token";
  */
 @Injectable()
 export class AnyScopeAuthGuard extends AuthGuard("jwt") {
+  // Loads CLS `rbacRoles` for the record rule (no-op while the matrix has no path).
+  @Optional()
+  @Inject(RbacRoleLoader)
+  private readonly rbacRoleLoader?: RbacRoleLoader;
+
   constructor(
     private readonly cls: ClsService,
     private readonly reflector: Reflector,
@@ -35,7 +41,10 @@ export class AnyScopeAuthGuard extends AuthGuard("jwt") {
     // missing header and a malformed one must not get different statuses.
     if (!request.headers.authorization) throw new HttpException("Unauthorised", 401);
 
-    return (await super.canActivate(context)) as boolean;
+    const ok = (await super.canActivate(context)) as boolean;
+    // No company here: the loader reads platform memberships only.
+    if (ok) await this.rbacRoleLoader?.load();
+    return ok;
   }
 
   handleRequest(err, user, info, context) {

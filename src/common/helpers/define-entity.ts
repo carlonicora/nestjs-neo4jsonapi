@@ -524,6 +524,8 @@ export function defineEntity<T>() {
       // JSON:API type → descriptor (see entity-descriptor.registry.ts).
       entityDescriptorRegistry.register(descriptor);
     }
+    // Label → every descriptor of the label, projections included (the RBAC path compiler picks the owners).
+    entityDescriptorRegistry.registerLabel(descriptor);
 
     return descriptor;
   };

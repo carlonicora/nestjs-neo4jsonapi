@@ -9,12 +9,13 @@ describe("CacheInterceptor", () => {
   let reflector: any;
   let logger: any;
 
-  const buildContext = (headers: Record<string, string>): ExecutionContext =>
+  const buildContext = (headers: Record<string, string>, route = "/api/compendium-entries"): ExecutionContext =>
     ({
       switchToHttp: () => ({
         getRequest: () => ({
           method: "GET",
           url: "/api/compendium-entries",
+          routeOptions: { url: route },
           headers,
           query: { page: 1 },
           body: undefined,
@@ -50,5 +51,22 @@ describe("CacheInterceptor", () => {
     await interceptor.intercept(buildContext({}), handler);
 
     expect(cacheService.generateCacheKey.mock.calls[0][5]).toBe("en");
+  });
+
+  const lastSet = async (context: ExecutionContext, data: unknown) => {
+    const observable = await interceptor.intercept(context, { handle: () => of(data) });
+    await new Promise<void>((resolve) => observable.subscribe({ complete: () => resolve() }));
+    await Promise.resolve();
+    return cacheService.set.mock.calls.at(-1);
+  };
+
+  it("passes the route's last static segment as the list type of a list response", async () => {
+    expect((await lastSet(buildContext({}, "/students/:studentId/exams"), { data: [] }))?.[3]).toBe("exams");
+  });
+
+  it("passes no list type for a single-resource response", async () => {
+    expect(
+      (await lastSet(buildContext({}, "/exams/:examId"), { data: { type: "exams", id: "1" } }))?.[3],
+    ).toBeUndefined();
   });
 });

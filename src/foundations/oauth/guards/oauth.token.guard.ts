@@ -1,7 +1,8 @@
-import { Injectable, CanActivate, ExecutionContext, HttpException } from "@nestjs/common";
+import { Injectable, CanActivate, ExecutionContext, HttpException, Inject, Optional } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { ClsService } from "nestjs-cls";
 import { OAuthTokenService } from "../services/oauth.token.service";
+import { RbacRoleLoader } from "../../rbac/access/rbac-role.loader";
 import { OAUTH_SCOPES_KEY } from "../../../common/decorators/oauth.scopes.decorator";
 
 /**
@@ -17,6 +18,11 @@ import { OAUTH_SCOPES_KEY } from "../../../common/decorators/oauth.scopes.decora
  */
 @Injectable()
 export class OAuthTokenGuard implements CanActivate {
+  // Loads CLS `rbacRoles` for the record rule (no-op while the matrix has no path).
+  @Optional()
+  @Inject(RbacRoleLoader)
+  private readonly rbacRoleLoader?: RbacRoleLoader;
+
   constructor(
     private readonly tokenService: OAuthTokenService,
     private readonly reflector: Reflector,
@@ -56,6 +62,8 @@ export class OAuthTokenGuard implements CanActivate {
     this.cls.set("oauthClientId", tokenData.clientId);
     this.cls.set("oauthScopes", tokenData.scope);
     this.cls.set("authType", "oauth");
+
+    await this.rbacRoleLoader?.load();
 
     // Attach to request for controllers
     request.user = {

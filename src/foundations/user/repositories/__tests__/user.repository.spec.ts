@@ -48,6 +48,9 @@ describe("UserRepository", () => {
 
     mockSecurityService = {
       userHasAccess: vi.fn().mockResolvedValue(true),
+      recordAccess: vi.fn().mockReturnValue("/*rbac:User*/ true"),
+      // No User path for this caller: withRecordAccess runs the write as today.
+      recordAccessApplies: vi.fn().mockReturnValue(false),
     } as any;
 
     mockClsService = {

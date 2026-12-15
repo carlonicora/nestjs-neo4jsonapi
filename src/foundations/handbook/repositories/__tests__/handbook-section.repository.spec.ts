@@ -22,7 +22,14 @@ describe("HandbookSectionRepository", () => {
   beforeEach(() => {
     neo4j = makeNeo4j();
     const clsService = { get: vi.fn(() => undefined), set: vi.fn() };
-    repository = new HandbookSectionRepository(neo4j as any, {} as any, clsService as any);
+    repository = new HandbookSectionRepository(
+      neo4j as any,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as any,
+      clsService as any,
+    );
   });
 
   it("declares a uniqueness constraint on key and delegates to super.onModuleInit", async () => {

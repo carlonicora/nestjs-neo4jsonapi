@@ -16,6 +16,7 @@ export { buildFilterClauses, type BuildFilterClausesResult } from "./helpers/bui
 export { mergeQueryParams } from "./helpers/merge-query-params";
 export { buildListOrderByClause, buildOrderByClause, codeOrderBy, type CodeOrderBy } from "./helpers/build-order-by";
 export { parseJsonApiSort } from "./helpers/parse-jsonapi-sort";
+export { buildDescriptorMatch } from "./helpers/build-default-match";
 export { updateRelationshipQuery } from "./queries/update.relationship";
 
 // Abstracts

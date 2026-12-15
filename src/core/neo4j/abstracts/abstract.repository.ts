@@ -1,4 +1,12 @@
-import { BadRequestException, HttpException, HttpStatus, OnModuleInit } from "@nestjs/common";
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  NotFoundException,
+  OnModuleInit,
+  Optional,
+} from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
 import {
   CypherType,
@@ -6,10 +14,15 @@ import {
   FieldDef,
   RelationshipDef,
 } from "../../../common/interfaces/entity.schema.interface";
+import { entityDescriptorRegistry } from "../../../common/registries/entity-descriptor.registry";
 import { relatedNodeRule, RelatedNodeRule } from "../../../common/registries/entity-tenancy.registry";
 import { modelRegistry } from "../../../common/registries/registry";
 import { JsonApiCursorInterface } from "../../jsonapi/interfaces/jsonapi.cursor.interface";
+import type { RbacRecordAction } from "../../../foundations/rbac/access/rbac-access.constants";
+import { RBAC_LINKED_MARKER } from "../../../foundations/rbac/access/rbac-access.constants";
+import { RbacCacheInvalidator } from "../../../foundations/rbac/access/rbac-cache.invalidator";
 import { SecurityService } from "../../security/services/security.service";
+import { buildDescriptorMatch } from "../helpers/build-default-match";
 import { buildFilterClauses } from "../helpers/build-filter-clauses";
 import { buildFulltextTerm } from "../helpers/build-fulltext-term";
 import { mergeQueryParams } from "../helpers/merge-query-params";
@@ -21,7 +34,7 @@ import {
   CodeOrderBy,
 } from "../helpers/build-order-by";
 import { updateRelationshipQuery } from "../queries/update.relationship";
-import { Neo4jService } from "../services/neo4j.service";
+import { Neo4jService, Neo4jWriteTransaction, QueryType } from "../services/neo4j.service";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
 
 /** Keys every include item map writes beside its segments (`node`, `hasParent`, `discTarget`); EntityFactory reads them. */
@@ -69,6 +82,14 @@ export abstract class AbstractRepository<
   R extends Record<string, RelationshipDef> = Record<string, RelationshipDef>,
 > implements OnModuleInit {
   protected abstract readonly descriptor: EntityDescriptor<T, R>;
+
+  /**
+   * Clears the cached lists of the path labels a committed write can move records into or out of
+   * (spec §5.10). Property-injected so subclasses keep their constructors; absent outside Nest.
+   */
+  @Optional()
+  @Inject(RbacCacheInvalidator)
+  protected readonly rbacCacheInvalidator?: RbacCacheInvalidator;
 
   constructor(
     protected readonly neo4j: Neo4jService,
@@ -136,7 +157,7 @@ export abstract class AbstractRepository<
    * and `currentUser` when CLS holds them, none when the Neo4jService does not bind request
    * context (`bindRequestContext: false`). A Neo4jService without the flag counts as binding.
    */
-  private boundRequestAliases(): string[] {
+  protected boundRequestAliases(): string[] {
     if (this.neo4j.bindsRequestContext === false) return [];
     return [
       ...(this.clsService.get("companyId") ? ["company"] : []),
@@ -160,65 +181,59 @@ export abstract class AbstractRepository<
   }
 
   /**
-   * Builds the default MATCH query for the entity
+   * Builds the default MATCH query for the entity: the company / tenancy predicate and the record
+   * path rule for `action` (default "read", spec §5.5). `blockCompanyAndUser` carries no request
+   * alias in the `WITH` and keeps the rule.
    */
-  protected buildDefaultMatch(options?: { searchField?: string; blockCompanyAndUser?: boolean }): string {
-    const { nodeName, labelName } = this.descriptor.model;
-    const { isCompanyScoped, tenancy } = this.descriptor;
+  protected buildDefaultMatch(options?: {
+    searchField?: string;
+    blockCompanyAndUser?: boolean;
+    action?: RbacRecordAction;
+  }): string {
+    return this.buildDefaultMatchInternal({ ...options, existenceCheck: this.existenceCheckActive });
+  }
 
+  /**
+   * True only while `buildExistenceMatch` runs. `buildDefaultMatch` reads it, so an existence probe
+   * still goes through a subclass override of `buildDefaultMatch` (e.g. a filter that hides some
+   * records from every read) while `existenceCheck` stays out of the signature apps can call.
+   */
+  private existenceCheckActive = false;
+
+  /**
+   * The match of an existence probe (`_validateForbidden`, the write checks): no request aliases,
+   * the path rule skipped and the existence marker emitted, built through `buildDefaultMatch` so a
+   * subclass override still applies.
+   */
+  private buildExistenceMatch(params: { searchField: string }): string {
+    this.existenceCheckActive = true;
+    try {
+      return this.buildDefaultMatch({ searchField: params.searchField, blockCompanyAndUser: true });
+    } finally {
+      this.existenceCheckActive = false;
+    }
+  }
+
+  /**
+   * `buildDefaultMatch` plus `existenceCheck`, set only through `buildExistenceMatch`: the rule is
+   * skipped and the existence marker emitted.
+   */
+  private buildDefaultMatchInternal(options?: {
+    searchField?: string;
+    blockCompanyAndUser?: boolean;
+    action?: RbacRecordAction;
+    existenceCheck?: boolean;
+  }): string {
     this.assertCompanyBindable();
-    const aliases = options?.blockCompanyAndUser ? [] : this.boundRequestAliases();
-
-    // Unscoped entities whose rows still belong to one company: the company predicate is
-    // derived from the descriptor's `tenancy` rule. `$companyId IS NULL` keeps automated jobs
-    // (no CLS company) working exactly like the company-scoped branch below.
-    if (!isCompanyScoped && (tenancy === "self" || (tenancy && typeof tenancy === "object"))) {
-      let predicate: string;
-      if (tenancy === "self") {
-        predicate = `${nodeName}.id = $companyId`;
-      } else {
-        const rel = this.descriptor.relationships[tenancy.via];
-        if (!rel) {
-          throw new Error(
-            `${this.descriptor.model.type}: tenancy.via "${tenancy.via}" is not a relationship on this descriptor.`,
-          );
-        }
-        // A hop that ends at the Company node itself (the `tenancy: "self"` type) is matched
-        // directly against the `company` alias bound by initQuery: a Company has no BELONGS_TO.
-        const targetsCompany = rel.model.labelName === "Company";
-        const target = targetsCompany ? "(company)" : `(:${rel.model.labelName})`;
-        const hop =
-          rel.direction === "out" ? `-[:${rel.relationship}]->${target}` : `<-[:${rel.relationship}]-${target}`;
-        predicate = `EXISTS {
-          MATCH (${nodeName})${hop}${targetsCompany ? "" : "-[:BELONGS_TO]->(company)"}
-        }`;
-      }
-      const carried = [nodeName, ...aliases];
-      return `
-        MATCH (${nodeName}:${labelName}${options?.searchField ? ` {${options.searchField}: $searchValue}` : ``})
-        WHERE $companyId IS NULL
-        OR ${predicate}
-        WITH ${Array.from(new Set(carried)).join(", ")}
-      `;
-    }
-
-    // Generic entities - no company filtering
-    if (!isCompanyScoped) {
-      return `
-        MATCH (${nodeName}:${labelName}${options?.searchField ? ` {${options.searchField}: $searchValue}` : ``})
-        WITH ${nodeName}
-      `;
-    }
-
-    // Company-scoped entities - standard filtering
-    return `
-      MATCH (${nodeName}:${labelName}${options?.searchField ? ` {${options.searchField}: $searchValue}` : ``})
-      WHERE $companyId IS NULL
-      OR EXISTS {
-        MATCH (${nodeName})-[:BELONGS_TO]-(company)
-      }
-      WITH ${[nodeName, ...aliases].join(", ")}
-    `;
+    return buildDescriptorMatch({
+      descriptor: this.descriptor,
+      alias: this.descriptor.model.nodeName,
+      searchField: options?.searchField,
+      action: options?.action,
+      existenceCheck: options?.existenceCheck,
+      aliases: options?.blockCompanyAndUser ? [] : this.boundRequestAliases(),
+      securityService: this.securityService,
+    });
   }
 
   /**
@@ -246,7 +261,8 @@ export abstract class AbstractRepository<
     const { nodeName, labelName } = this.descriptor.model;
     const { relationships, isCompanyScoped } = this.descriptor;
 
-    let query = "";
+    // Linked records are not filtered (spec §3): the dev/test guard ignores every pattern after this marker.
+    let query = `${RBAC_LINKED_MARKER}\n`;
     const returnParts = [nodeName];
     const emittedIncludeAliases = new Set<string>();
     const collectParts: string[] = []; // For MANY relationships with edge fields
@@ -714,7 +730,7 @@ export abstract class AbstractRepository<
       ...this.getPolyLabelParams(),
     };
     existsQuery.query = `
-      ${this.buildDefaultMatch({ searchField: params.searchField, blockCompanyAndUser: true })}
+      ${this.buildExistenceMatch({ searchField: params.searchField })}
       ${this.buildReturnStatement()}
     `;
     const exists = await this.neo4j.readOne(existsQuery);
@@ -1054,14 +1070,23 @@ export abstract class AbstractRepository<
             fallback: this.descriptor.defaultOrderBy,
           });
 
+    // The related record must pass its own read rule: listing by another user's record finds nothing,
+    // and listing by a record of a module the user may not read (rule `false`) finds nothing.
+    const relatedRule = this.securityService.recordAccess({
+      label: rel.model.labelName,
+      alias: "related",
+      action: "read",
+      ...(rel.model.labelName !== this.descriptor.model.labelName ? { related: true } : {}),
+    });
+
     if (params.term && this.descriptor.fulltextIndexName) {
       // Fulltext search with relationship filter. Use EXISTS subquery — pattern
       // expressions inside WHERE cannot introduce new variables, so we cannot
       // inline `WHERE related.id IN $relatedIds` on the related node directly.
       const relatedFilter =
         rel.direction === "in"
-          ? `EXISTS { MATCH (node)<-[:${rel.relationship}]-(related:${rel.model.labelName}) WHERE related.id IN $relatedIds }`
-          : `EXISTS { MATCH (node)-[:${rel.relationship}]->(related:${rel.model.labelName}) WHERE related.id IN $relatedIds }`;
+          ? `EXISTS { MATCH (node)<-[:${rel.relationship}]-(related:${rel.model.labelName}) WHERE related.id IN $relatedIds AND ${relatedRule} }`
+          : `EXISTS { MATCH (node)-[:${rel.relationship}]->(related:${rel.model.labelName}) WHERE related.id IN $relatedIds AND ${relatedRule} }`;
 
       query.query += this.buildFulltextAccessCheckedMatch({
         hitFilter: relatedFilter,
@@ -1077,10 +1102,10 @@ export abstract class AbstractRepository<
       // Add relationship match based on direction
       if (rel.direction === "in") {
         query.query += `MATCH (${nodeName})<-[:${rel.relationship}]-(related:${rel.model.labelName})
-        WHERE related.id IN $relatedIds\n`;
+        WHERE related.id IN $relatedIds AND ${relatedRule}\n`;
       } else {
         query.query += `MATCH (${nodeName})-[:${rel.relationship}]->(related:${rel.model.labelName})
-        WHERE related.id IN $relatedIds\n`;
+        WHERE related.id IN $relatedIds AND ${relatedRule}\n`;
       }
 
       query.query += `
@@ -1157,12 +1182,19 @@ export abstract class AbstractRepository<
       ${this.buildDefaultMatch()}
     `;
 
+    const relatedRule = this.securityService.recordAccess({
+      label: params.relatedLabel,
+      alias: "related",
+      action: "read",
+      ...(params.relatedLabel !== this.descriptor.model.labelName ? { related: true } : {}),
+    });
+
     if (params.cypherDirection === "in") {
       query.query += `MATCH (${nodeName})<-[:${params.cypherLabel}]-(related:${params.relatedLabel})
-        WHERE related.id IN $relatedIds\n`;
+        WHERE related.id IN $relatedIds AND ${relatedRule}\n`;
     } else {
       query.query += `MATCH (${nodeName})-[:${params.cypherLabel}]->(related:${params.relatedLabel})
-        WHERE related.id IN $relatedIds\n`;
+        WHERE related.id IN $relatedIds AND ${relatedRule}\n`;
     }
 
     query.query += `
@@ -1249,6 +1281,225 @@ export abstract class AbstractRepository<
   }
 
   /**
+   * The related ids a generic writer links, per relationship it writes from params (the same
+   * relationships `assertRelatedInCompany` walks): one `{ label, ids }` per relationship with
+   * values. Every id is kept. Input to `assertLinkable` / `withRecordAccess`.
+   */
+  protected relatedIdsFor(
+    params: Record<string, any>,
+    mode: "create" | "put" | "patch" | "add",
+    relationship?: string,
+  ): { label: string; ids: string[] }[] {
+    const relationships: [string, RelationshipDef][] =
+      mode === "add"
+        ? [[relationship!, this.descriptor.relationships[relationship!]]]
+        : this.writtenRelationships(mode);
+
+    const out: { label: string; ids: string[] }[] = [];
+    for (const [name, rel] of relationships) {
+      const value = params[name];
+      if (!value) continue;
+      const ids = (Array.isArray(value) ? value : [value]).filter((id) => !!id);
+      if (ids.length > 0) out.push({ label: rel.model.labelName, ids });
+    }
+    return out;
+  }
+
+  /**
+   * The ids, of those given, that this label's `action` rule lets the current user reach.
+   * Seeded with `initQuery()` and started from `buildDefaultMatch({ action })`; read through
+   * `tx` inside a write transaction, `readScalars` outside one.
+   */
+  private async reachableIds(params: {
+    ids: string[];
+    action: RbacRecordAction;
+    tx: Neo4jWriteTransaction | null;
+  }): Promise<Set<string>> {
+    const { nodeName } = this.descriptor.model;
+    const seed = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+    const query = `${seed.query} ${this.buildDefaultMatch({ action: params.action })} WHERE ${nodeName}.id IN $ids RETURN ${nodeName}.id AS id`;
+    const queryParams = { ...seed.queryParams, ids: params.ids };
+    return new Set(await this.scalarIds({ query, queryParams, tx: params.tx }));
+  }
+
+  /** Runs a query returning an `id` column, through `tx` when given, `readScalars` otherwise. */
+  private async scalarIds(params: {
+    query: string;
+    queryParams: Record<string, unknown>;
+    tx: Neo4jWriteTransaction | null;
+  }): Promise<string[]> {
+    if (params.tx) {
+      const rows = await params.tx.run(params.query, params.queryParams);
+      return rows.map((row) => String(row.id));
+    }
+    return this.neo4j.readScalars({
+      query: params.query,
+      queryParams: params.queryParams,
+      map: (row) => String(row.id),
+    });
+  }
+
+  /**
+   * The before-check: every id must pass the `action` rule. An id that does not is 403 when the
+   * record exists anywhere (the existence probe, as `_validateForbidden`) and 404 otherwise.
+   */
+  private async checkRecordAccess(params: {
+    ids: string[];
+    action: "update" | "delete";
+    tx: Neo4jWriteTransaction | null;
+  }): Promise<void> {
+    const { nodeName } = this.descriptor.model;
+    const reachable = await this.reachableIds(params);
+    const missing = params.ids.filter((id) => !reachable.has(id));
+    if (missing.length === 0) return;
+
+    for (const id of missing) {
+      const found = await this.scalarIds({
+        query: `${this.buildExistenceMatch({ searchField: "id" })} RETURN ${nodeName}.id AS id`,
+        queryParams: { companyId: null, currentUserId: null, searchValue: id },
+        tx: params.tx,
+      });
+      if (found.length > 0) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
+    }
+    throw new NotFoundException(`${this.descriptor.model.type} not found`);
+  }
+
+  /**
+   * Refuses (403 / 404, as `findById`) a write on records outside the `action` path of the
+   * current user, before any side effect (spec §5.6). Returns at once when the rule for this
+   * label and action is not a path for this user.
+   */
+  async assertRecordAccess(params: { ids: string[]; action: "update" | "delete" }): Promise<void> {
+    const { labelName } = this.descriptor.model;
+    if (!this.securityService.recordAccessApplies({ label: labelName, action: params.action })) return;
+    await this.checkRecordAccess({ ids: params.ids, action: params.action, tx: null });
+  }
+
+  /**
+   * Refuses (403) linking a record the current user cannot read: one read per label whose read
+   * rule is a path for this user, or, for a label other than this repository's own, `false` (the
+   * read then finds nothing), through the owning descriptor of that label (its company match
+   * included). A label with no registered descriptor has no module and is skipped. On writes it
+   * runs after `assertRelatedInCompany`, so a missing or other-company id stays 400.
+   */
+  async assertLinkable(relatedIds: { label: string; ids: string[] }[]): Promise<void> {
+    await this.checkLinkable(relatedIds, null);
+  }
+
+  private async checkLinkable(
+    relatedIds: { label: string; ids: string[] }[],
+    tx: Neo4jWriteTransaction | null,
+  ): Promise<void> {
+    const byLabel = new Map<string, Set<string>>();
+    for (const entry of relatedIds) {
+      if (entry.ids.length === 0) continue;
+      const ids = byLabel.get(entry.label) ?? new Set<string>();
+      for (const id of entry.ids) ids.add(id);
+      byLabel.set(entry.label, ids);
+    }
+
+    for (const [label, idSet] of byLabel) {
+      // A label other than this repository's own was never seen by the request gate: its read
+      // rule `false` reads nothing below, so linking to one of its records is 403.
+      const related = label !== this.descriptor.model.labelName;
+      if (!this.securityService.recordAccessApplies({ label, action: "read", ...(related ? { related } : {}) }))
+        continue;
+      const candidates = entityDescriptorRegistry.getByLabel(label);
+      const descriptor = candidates.find((candidate) => !candidate.isProjection) ?? candidates[0];
+      if (!descriptor) continue;
+
+      const ids = Array.from(idSet);
+      const seed = this.neo4j.initQuery({ serialiser: descriptor.model });
+      const query = `${seed.query} ${buildDescriptorMatch({
+        descriptor,
+        alias: "n",
+        action: "read",
+        related,
+        aliases: this.boundRequestAliases(),
+        securityService: this.securityService,
+      })} WHERE n.id IN $ids RETURN n.id AS id`;
+      const found = new Set(await this.scalarIds({ query, queryParams: { ...seed.queryParams, ids }, tx }));
+      if (ids.some((id) => !found.has(id))) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
+    }
+  }
+
+  /**
+   * Runs a write on existing records under the record path rule (spec §5.6):
+   * 1. the rule for this label and `action` is not a path for this user: `assertLinkable` (a
+   *    no-op when no related label has a read path), then `write(null)` exactly as today;
+   * 2. otherwise one write transaction, retried on retryable driver errors: before-check, link
+   *    check, `write(tx)`, and with `afterCheck` the ids read again with the same rule (403 when
+   *    any left the path). Any refusal rolls the transaction back; nothing is committed.
+   * `write` must hold only database work, so a retry is safe.
+   * After the write commits, the cached lists that depend on what it changed are cleared (spec
+   * §5.10): `relationshipTypes` names the Neo4j relationship types the write changed; when it is
+   * omitted, a delete counts every relationship of the label and an update none.
+   */
+  async withRecordAccess<X>(
+    params: {
+      ids: string[];
+      action: "update" | "delete";
+      relatedIds?: { label: string; ids: string[] }[];
+      afterCheck?: boolean;
+      relationshipTypes?: string[];
+    },
+    write: (tx: Neo4jWriteTransaction | null) => Promise<X>,
+  ): Promise<X> {
+    const result = await this.runRecordAccessWrite(params, write);
+    await this.afterRecordWrite(
+      params.relationshipTypes ??
+        (params.action === "delete" ? Object.values(this.descriptor.relationships).map((rel) => rel.relationship) : []),
+    );
+    return result;
+  }
+
+  private async runRecordAccessWrite<X>(
+    params: {
+      ids: string[];
+      action: "update" | "delete";
+      relatedIds?: { label: string; ids: string[] }[];
+      afterCheck?: boolean;
+    },
+    write: (tx: Neo4jWriteTransaction | null) => Promise<X>,
+  ): Promise<X> {
+    const { labelName } = this.descriptor.model;
+    const relatedIds = params.relatedIds ?? [];
+
+    if (!this.securityService.recordAccessApplies({ label: labelName, action: params.action })) {
+      await this.checkLinkable(relatedIds, null);
+      return write(null);
+    }
+
+    return this.neo4j.runInWriteTransaction(
+      async (tx) => {
+        await this.checkRecordAccess({ ids: params.ids, action: params.action, tx });
+        await this.checkLinkable(relatedIds, tx);
+        const result = await write(tx);
+        if (params.afterCheck) {
+          const reachable = await this.reachableIds({ ids: params.ids, action: params.action, tx });
+          if (params.ids.some((id) => !reachable.has(id))) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
+        }
+        return result;
+      },
+      { retry: true },
+    );
+  }
+
+  /** Runs a library write through `tx` when `withRecordAccess` opened one, `writeOne` otherwise. */
+  protected async runWrite(query: QueryType<any>, tx: Neo4jWriteTransaction | null): Promise<void> {
+    if (tx) await tx.run(query.query, query.queryParams);
+    else await this.neo4j.writeOne(query);
+  }
+
+  /** Tells the cache invalidator which relationship types a committed write changed (spec §5.10). */
+  private async afterRecordWrite(relationshipTypes: string[]): Promise<void> {
+    await this.rbacCacheInvalidator?.afterWrite({
+      label: this.descriptor.model.labelName,
+      relationshipTypes: Array.from(new Set(relationshipTypes)),
+    });
+  }
+
+  /**
    * Create a new entity with relationships
    * Uses descriptor.fieldNames and descriptor.fieldDefaults for properties
    * Uses descriptor.relationships for creating relationships
@@ -1261,6 +1512,8 @@ export abstract class AbstractRepository<
 
     // Every related id must exist and belong to the caller's company (see assertRelatedInCompany)
     await this.assertRelatedInCompany({ params, mode: "create" });
+    // ...and pass its own read rule when that is a path for this user (spec §5.6).
+    await this.assertLinkable(this.relatedIdsFor(params, "create"));
 
     // Apply defaults for fields not provided in params
     const mergedParams = { ...fieldDefaults, ...params };
@@ -1373,7 +1626,26 @@ export abstract class AbstractRepository<
       });
     }
 
-    await this.neo4j.writeOne(query);
+    if (!this.securityService.recordAccessApplies({ label: labelName, action: "read" })) {
+      await this.neo4j.writeOne(query);
+    } else {
+      // The creator must be able to read the new record back: otherwise 403, rolled back.
+      await this.neo4j.runInWriteTransaction(
+        async (tx) => {
+          await tx.run(query.query, query.queryParams);
+          const back = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+          back.queryParams = { ...back.queryParams, searchValue: params.id };
+          const rows = await tx.run(
+            `${back.query} ${this.buildDefaultMatch({ searchField: "id" })} RETURN ${nodeName}.id AS id`,
+            back.queryParams,
+          );
+          if (rows.length === 0) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
+        },
+        { retry: true },
+      );
+    }
+
+    await this.afterRecordWrite(this.writtenRelationships("create").map(([, rel]) => rel.relationship));
   }
 
   /**
@@ -1483,7 +1755,16 @@ export abstract class AbstractRepository<
       });
     }
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess(
+      {
+        ids: [params.id],
+        action: "update",
+        relatedIds: this.relatedIdsFor(params, "put"),
+        afterCheck: true,
+        relationshipTypes: this.writtenRelationships("put").map(([, rel]) => rel.relationship),
+      },
+      (tx) => this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -1612,7 +1893,16 @@ export abstract class AbstractRepository<
       }
     }
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess(
+      {
+        ids: [params.id],
+        action: "update",
+        relatedIds: this.relatedIdsFor(params, "patch"),
+        afterCheck: true,
+        relationshipTypes: relationshipsToUpdate.map(([, rel]) => rel.relationship),
+      },
+      (tx) => this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -1638,7 +1928,7 @@ export abstract class AbstractRepository<
       DETACH DELETE ${nodeName};
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess({ ids: [params.id], action: "delete" }, (tx) => this.runWrite(query, tx));
   }
 
   /**
@@ -1724,7 +2014,20 @@ export abstract class AbstractRepository<
       ${setClause}
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess(
+      {
+        ids: [params.id],
+        action: "update",
+        relatedIds: this.relatedIdsFor(
+          { [params.relationship]: params.items.map((item) => item.id) },
+          "add",
+          params.relationship,
+        ),
+        afterCheck: true,
+        relationshipTypes: [rel.relationship],
+      },
+      (tx) => this.runWrite(query, tx),
+    );
   }
 
   /**
@@ -1783,6 +2086,9 @@ export abstract class AbstractRepository<
       DELETE r
     `;
 
-    await this.neo4j.writeOne(query);
+    await this.withRecordAccess(
+      { ids: [params.id], action: "update", afterCheck: true, relationshipTypes: [rel.relationship] },
+      (tx) => this.runWrite(query, tx),
+    );
   }
 }

@@ -1,10 +1,42 @@
 import { vi, describe, it, expect, beforeEach, afterEach, type Mocked } from "vitest";
-import { ForbiddenException } from "@nestjs/common";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { ForbiddenException, Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { JwtService } from "@nestjs/jwt";
 import { ClsService } from "nestjs-cls";
 import { SecurityService, hashPassword, checkPassword } from "../security.service";
 import { SystemRoles } from "../../../../common/constants/system.roles";
+import { RbacRoleLoader } from "../../../../foundations/rbac/access/rbac-role.loader";
+
+// Matrix under test:
+//   Exam: student: [perm.read("student"), perm.update("student")], parent: perm.full
+//   User: default: [perm.read, perm.update("id")]
+const registry = vi.hoisted(() => {
+  const pathActions: Record<string, string[]> = { Exam: ["read", "update"], User: ["update"] };
+  const compiled: Record<string, string | null> = {
+    student: "EXISTS { MATCH (ALIAS)-[:TAKEN_BY]->(:User {id: $currentUserId}) }",
+    teacher: "EXISTS { MATCH (ALIAS)-[:GIVEN_BY]->(:User {id: $currentUserId}) }",
+    broken: null,
+  };
+  return {
+    pathActions: vi.fn((label: string) => new Set(pathActions[label] ?? [])),
+    rule: vi.fn((params: { label: string; action: string; roleIds: readonly string[] }): true | false | string[] => {
+      if (params.label !== "Exam") return true;
+      if (params.roleIds.includes("parent")) return true;
+      if (params.roleIds.includes("student") && (params.action === "read" || params.action === "update"))
+        return ["student"];
+      return false;
+    }),
+    compiledAlternatives: vi.fn((params: { label: string; path: string; alias: string }) => {
+      const cypher = compiled[params.path];
+      return cypher ? cypher.replace("ALIAS", params.alias) : null;
+    }),
+  };
+});
+
+vi.mock("../../../../foundations/rbac/access/rbac-access.registry", () => ({
+  RbacAccessRegistry: registry,
+}));
 
 describe("SecurityService", () => {
   let service: SecurityService;
@@ -409,6 +441,256 @@ describe("SecurityService", () => {
       });
 
       expect(() => service.userHasAccess({ validator })).toThrow("Access denied");
+    });
+  });
+  describe("recordAccess", () => {
+    let store: Record<string, unknown>;
+
+    beforeEach(() => {
+      store = { userId: TEST_IDS.userId };
+      mockClsService.get.mockImplementation((key?: any) => store[key as string] as any);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("system: isAutomatedJob skips the rule", () => {
+      store.isAutomatedJob = true;
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe("/*rbac:Exam system*/ true");
+    });
+
+    it("system: rbacSystem skips the rule", () => {
+      store.rbacSystem = true;
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe("/*rbac:Exam system*/ true");
+    });
+
+    it("anonymous: no userId skips the rule", () => {
+      delete store.userId;
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe(
+        "/*rbac:Exam anonymous*/ true",
+      );
+    });
+
+    it("no path for the action: true even with no rbacRoles (step 3 before step 4)", () => {
+      expect(service.recordAccess({ label: "User", alias: "user", action: "read" })).toBe("/*rbac:User*/ true");
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "delete" })).toBe("/*rbac:Exam*/ true");
+    });
+
+    it("fail closed: userId set, rbacRoles unset, Exam read throws ForbiddenException and logs", () => {
+      const errorSpy = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      expect(() => service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toThrow(ForbiddenException);
+      expect(errorSpy).toHaveBeenCalledWith("rbac: roles not loaded for Exam read");
+    });
+
+    it("open rule: parent → true; no roles → true too, refusing is the gate's job", () => {
+      store.rbacRoles = ["parent"];
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe("/*rbac:Exam*/ true");
+      store.rbacRoles = [];
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe("/*rbac:Exam*/ true");
+    });
+
+    it("path: student read compiles the path over the alias", () => {
+      store.rbacRoles = ["student"];
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe(
+        "/*rbac:Exam*/ (EXISTS { MATCH (exam)-[:TAKEN_BY]->(:User {id: $currentUserId}) })",
+      );
+      expect(registry.rule).toHaveBeenCalledWith({ label: "Exam", action: "read", roleIds: ["student"] });
+      expect(registry.compiledAlternatives).toHaveBeenCalledWith({ label: "Exam", path: "student", alias: "exam" });
+    });
+
+    it("path: two alternatives are joined with OR", () => {
+      store.rbacRoles = ["student"];
+      registry.rule.mockReturnValueOnce(["student", "teacher"]);
+      expect(service.recordAccess({ label: "Exam", alias: "e", action: "read" })).toBe(
+        "/*rbac:Exam*/ (EXISTS { MATCH (e)-[:TAKEN_BY]->(:User {id: $currentUserId}) } OR EXISTS { MATCH (e)-[:GIVEN_BY]->(:User {id: $currentUserId}) })",
+      );
+    });
+
+    it("path: an alternative that does not compile becomes false inside the OR", () => {
+      store.rbacRoles = ["student"];
+      registry.rule.mockReturnValueOnce(["student", "broken"]);
+      expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe(
+        "/*rbac:Exam*/ (EXISTS { MATCH (exam)-[:TAKEN_BY]->(:User {id: $currentUserId}) } OR false)",
+      );
+    });
+
+    describe("recordAccessApplies", () => {
+      it("is true only in the path case", () => {
+        store.rbacRoles = ["student"];
+        expect(service.recordAccessApplies({ label: "Exam", action: "read" })).toBe(true);
+        expect(service.recordAccessApplies({ label: "Exam", action: "delete" })).toBe(false);
+        expect(service.recordAccessApplies({ label: "User", action: "read" })).toBe(false);
+
+        store.rbacRoles = ["parent"];
+        expect(service.recordAccessApplies({ label: "Exam", action: "read" })).toBe(false);
+
+        store.rbacRoles = ["student"];
+        store.rbacSystem = true;
+        expect(service.recordAccessApplies({ label: "Exam", action: "read" })).toBe(false);
+
+        delete store.rbacSystem;
+        delete store.userId;
+        expect(service.recordAccessApplies({ label: "Exam", action: "read" })).toBe(false);
+      });
+
+      it("throws like the fail-closed case", () => {
+        const errorSpy = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+        expect(() => service.recordAccessApplies({ label: "Exam", action: "update" })).toThrow(ForbiddenException);
+        expect(errorSpy).toHaveBeenCalledWith("rbac: roles not loaded for Exam update");
+      });
+    });
+
+    describe("related labels (the gate never checked them)", () => {
+      it("rule false: the related read filters to nothing, with the label marker", () => {
+        store.rbacRoles = [];
+        expect(service.recordAccess({ label: "Exam", alias: "related", action: "read", related: true })).toBe(
+          "/*rbac:Exam*/ false",
+        );
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(true);
+        expect(service.recordAccessApplies({ label: "Exam", action: "read" })).toBe(false);
+      });
+
+      it("rule false on an action with no path is refused too when the roles are loaded", () => {
+        store.rbacRoles = [];
+        expect(service.recordAccess({ label: "Exam", alias: "related", action: "delete", related: true })).toBe(
+          "/*rbac:Exam*/ false",
+        );
+      });
+
+      it("own label: rule false stays open, the gate handles it", () => {
+        store.rbacRoles = [];
+        expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read" })).toBe("/*rbac:Exam*/ true");
+        expect(service.recordAccess({ label: "Exam", alias: "exam", action: "read", related: false })).toBe(
+          "/*rbac:Exam*/ true",
+        );
+      });
+
+      it("rule true and paths behave as for the own label", () => {
+        store.rbacRoles = ["parent"];
+        expect(service.recordAccess({ label: "Exam", alias: "related", action: "read", related: true })).toBe(
+          "/*rbac:Exam*/ true",
+        );
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(false);
+        store.rbacRoles = ["student"];
+        expect(service.recordAccess({ label: "Exam", alias: "related", action: "read", related: true })).toBe(
+          "/*rbac:Exam*/ (EXISTS { MATCH (related)-[:TAKEN_BY]->(:User {id: $currentUserId}) })",
+        );
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(true);
+      });
+
+      it("a label with no module is never refused", () => {
+        store.rbacRoles = [];
+        expect(service.recordAccess({ label: "User", alias: "related", action: "read", related: true })).toBe(
+          "/*rbac:User*/ true",
+        );
+        expect(service.recordAccessApplies({ label: "Tag", action: "read", related: true })).toBe(false);
+      });
+
+      it("system work and anonymous requests are never refused", () => {
+        store.rbacRoles = [];
+        store.isAutomatedJob = true;
+        expect(service.recordAccess({ label: "Exam", alias: "related", action: "read", related: true })).toBe(
+          "/*rbac:Exam system*/ true",
+        );
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(false);
+        delete store.isAutomatedJob;
+        store.rbacSystem = true;
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(false);
+        delete store.rbacSystem;
+        delete store.userId;
+        expect(service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toBe(false);
+      });
+
+      it("roles not loaded: open on an action with no path, fail closed on one with a path", () => {
+        expect(service.recordAccessApplies({ label: "Exam", action: "delete", related: true })).toBe(false);
+        const errorSpy = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+        expect(() => service.recordAccessApplies({ label: "Exam", action: "read", related: true })).toThrow(
+          ForbiddenException,
+        );
+        expect(errorSpy).toHaveBeenCalledWith("rbac: roles not loaded for Exam read");
+      });
+    });
+
+    describe("isRbacSystem", () => {
+      it("is true under isAutomatedJob or rbacSystem, false otherwise", () => {
+        expect(service.isRbacSystem()).toBe(false);
+        store.isAutomatedJob = true;
+        expect(service.isRbacSystem()).toBe(true);
+        delete store.isAutomatedJob;
+        store.rbacSystem = true;
+        expect(service.isRbacSystem()).toBe(true);
+      });
+    });
+  });
+
+  describe("runAsSystem", () => {
+    let cls: ClsService;
+    let systemService: SecurityService;
+
+    beforeEach(() => {
+      cls = new ClsService(new AsyncLocalStorage());
+      systemService = new SecurityService(mockJwtService, cls);
+    });
+
+    it("sets rbacSystem only inside fn and keeps the outer CLS values", async () => {
+      await cls.run(async () => {
+        cls.set("userId", TEST_IDS.userId);
+        cls.set("companyId", TEST_IDS.companyId);
+
+        const inside = await systemService.runAsSystem(async () => ({
+          rbacSystem: cls.get("rbacSystem"),
+          userId: cls.get("userId"),
+          companyId: cls.get("companyId"),
+        }));
+
+        expect(inside).toEqual({ rbacSystem: true, userId: TEST_IDS.userId, companyId: TEST_IDS.companyId });
+        expect(cls.get("rbacSystem")).toBeUndefined();
+        expect(cls.get("userId")).toBe(TEST_IDS.userId);
+      });
+    });
+
+    it("makes recordAccess skip the rule inside fn", async () => {
+      await cls.run(async () => {
+        cls.set("userId", TEST_IDS.userId);
+        const text = await systemService.runAsSystem(async () =>
+          systemService.recordAccess({ label: "Exam", alias: "exam", action: "read" }),
+        );
+        expect(text).toBe("/*rbac:Exam system*/ true");
+        expect(systemService.isRbacSystem()).toBe(false);
+      });
+    });
+
+    it("does not change userHasAccess", async () => {
+      await cls.run(async () => {
+        cls.set("userId", TEST_IDS.userId);
+        const result = await systemService.runAsSystem(async () =>
+          systemService.userHasAccess({ validator: () => "X" }),
+        );
+        expect(result).toBe("X");
+      });
+    });
+  });
+
+  describe("loadRoles", () => {
+    it("delegates to RbacRoleLoader.load", async () => {
+      const loader = { load: vi.fn().mockResolvedValue(undefined) } as unknown as Mocked<RbacRoleLoader>;
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          SecurityService,
+          { provide: JwtService, useValue: mockJwtService },
+          { provide: ClsService, useValue: mockClsService },
+          { provide: RbacRoleLoader, useValue: loader },
+        ],
+      }).compile();
+
+      await module.get(SecurityService).loadRoles();
+
+      expect(loader.load).toHaveBeenCalledTimes(1);
+    });
+
+    it("throws when RbacRoleLoader is not available", async () => {
+      await expect(service.loadRoles()).rejects.toThrow("rbac: RbacRoleLoader is not available");
     });
   });
 });

@@ -29,6 +29,8 @@ const createMockNeo4jService = () => ({
 });
 
 const createMockSecurityService = () => ({
+  recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+  recordAccessApplies: () => false,
   userHasAccess: vi.fn().mockReturnValue(""),
 });
 

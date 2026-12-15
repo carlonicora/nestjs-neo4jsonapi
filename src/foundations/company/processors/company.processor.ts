@@ -5,6 +5,7 @@ import { ClsService } from "nestjs-cls";
 import { QueueId } from "../../../config";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
+import { SecurityService } from "../../../core/security/services/security.service";
 import { CompanyRepository } from "../../company/repositories/company.repository";
 
 @Processor(QueueId.COMPANY, { concurrency: 5, lockDuration: 1000 * 60 })
@@ -15,6 +16,7 @@ export class CompanyProcessor extends WorkerHost {
     private readonly cls: ClsService,
     private readonly logger: AppLoggingService,
     private readonly moduleRef: ModuleRef,
+    private readonly securityService: SecurityService,
   ) {
     super();
   }
@@ -41,7 +43,9 @@ export class CompanyProcessor extends WorkerHost {
       this.cls.set("companyId", job.data.companyId);
       this.cls.set("userId", job.data.userId);
 
-      await this.deleteFullCompany({ companyId: job.data.companyId });
+      await this.securityService.runAsSystem(async () => {
+        await this.deleteFullCompany({ companyId: job.data.companyId });
+      });
     });
   }
 

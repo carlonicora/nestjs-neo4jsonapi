@@ -134,6 +134,7 @@ describe("UserController", () => {
       findMany: vi.fn(),
       findByContentIds: vi.fn(),
       findByUserId: vi.fn(),
+      findReadableByUserId: vi.fn(),
       findOneForAdmin: vi.fn(),
       findFullUser: vi.fn(),
       findByEmail: vi.fn(),
@@ -271,22 +272,22 @@ describe("UserController", () => {
     it("should find user by userId", async () => {
       const req = createMockRequest();
       securityService.isUserInRoles.mockReturnValue(false);
-      userService.findByUserId.mockResolvedValue(MOCK_USER_RESPONSE);
+      userService.findReadableByUserId.mockResolvedValue(MOCK_USER_RESPONSE);
 
       const result = await controller.findOneByUserId(req, TEST_IDS.userId);
 
-      expect(userService.findByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
+      expect(userService.findReadableByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
       expect(result).toEqual(MOCK_USER_RESPONSE);
     });
 
     it("should resolve 'me' to current user id", async () => {
       const req = createMockRequest();
       securityService.isUserInRoles.mockReturnValue(false);
-      userService.findByUserId.mockResolvedValue(MOCK_USER_RESPONSE);
+      userService.findReadableByUserId.mockResolvedValue(MOCK_USER_RESPONSE);
 
       await controller.findOneByUserId(req, "me");
 
-      expect(userService.findByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
+      expect(userService.findReadableByUserId).toHaveBeenCalledWith({ userId: TEST_IDS.userId });
     });
 
     it("should use admin method for administrator", async () => {
@@ -821,6 +822,46 @@ describe("UserController", () => {
 
       await expect(controller.delete(req, TEST_IDS.userId)).rejects.toThrow(ForbiddenException);
       expect(userService.deleteUser).not.toHaveBeenCalled();
+    });
+  });
+
+  // Spec 5.6 (C1): the controller's self-or-admin checks stay alongside the
+  // repository's record rule. A non-admin acting on another user is refused
+  // here, before any service call.
+  describe("record-level checks kept alongside RBAC paths", () => {
+    const otherUser = () =>
+      requestAs({ userId: TEST_IDS.adminUserId, roles: [], routeParams: { userId: TEST_IDS.userId } });
+    const body = (attributes: Record<string, unknown>) => ({
+      data: { type: "users", id: TEST_IDS.userId, attributes },
+    });
+    const noServiceCall = () => {
+      for (const fn of Object.values(userService)) expect(fn).not.toHaveBeenCalled();
+    };
+
+    it("PUT refuses a non-admin editing another user before any service call", async () => {
+      await expect(controller.put(otherUser(), TEST_IDS.userId, body({ name: "x" }) as any, mockReply)).rejects.toThrow(
+        ForbiddenException,
+      );
+      noServiceCall();
+    });
+
+    it("PATCH avatar refuses a non-admin on another user before any service call", async () => {
+      await expect(
+        controller.updateUserAvatar(otherUser(), TEST_IDS.userId, body({ avatar: "a.png" }) as any, mockReply),
+      ).rejects.toThrow(ForbiddenException);
+      noServiceCall();
+    });
+
+    it("PATCH language refuses a non-admin on another user before any service call", async () => {
+      await expect(
+        controller.updateUserLanguage(otherUser(), TEST_IDS.userId, body({ language: "it" }) as any, mockReply),
+      ).rejects.toThrow(ForbiddenException);
+      noServiceCall();
+    });
+
+    it("DELETE refuses a non-admin on another user before any service call", async () => {
+      await expect(controller.delete(otherUser(), TEST_IDS.userId)).rejects.toThrow(ForbiddenException);
+      noServiceCall();
     });
   });
 

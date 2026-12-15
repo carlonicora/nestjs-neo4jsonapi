@@ -7,14 +7,33 @@ import { EntityDescriptor } from "../interfaces/entity.schema.interface";
  *
  * NOT @Injectable: populated before NestJS bootstraps, like `modelRegistry`. The first
  * descriptor registered for a type is kept.
+ *
+ * Also keeps label → every descriptor of the label (projections included), in registration
+ * order: the RBAC path compiler reads a label's relationships from them.
  */
 export class EntityDescriptorRegistry {
   private readonly entries = new Map<string, EntityDescriptor<any, any>>();
+  private readonly byLabel = new Map<string, EntityDescriptor<any, any>[]>();
 
   register(descriptor: EntityDescriptor<any, any>): void {
     const type = descriptor.model?.type;
     if (!type || this.entries.has(type)) return;
     this.entries.set(type, descriptor);
+  }
+
+  /** Adds a descriptor, projections included, to its label's list (registration order). */
+  registerLabel(descriptor: EntityDescriptor<any, any>): void {
+    const label = descriptor.model?.labelName;
+    if (!label) return;
+    const descriptors = this.byLabel.get(label) ?? [];
+    if (descriptors.includes(descriptor)) return;
+    descriptors.push(descriptor);
+    this.byLabel.set(label, descriptors);
+  }
+
+  /** Every descriptor registered for `label` (projections included), in registration order; `[]` when none. */
+  getByLabel(label: string): EntityDescriptor<any, any>[] {
+    return this.byLabel.get(label) ?? [];
   }
 
   get(type: string): EntityDescriptor<any, any> | undefined {
@@ -36,10 +55,19 @@ export class EntityDescriptorRegistry {
       .map(([name]) => name);
   }
 
-  /** Test helper: removes one type (or every type) from the registry. */
+  /** Test helper: removes one type (or every type) from the registry, label lists included. */
   unregister(type?: string): void {
-    if (type === undefined) this.entries.clear();
-    else this.entries.delete(type);
+    if (type === undefined) {
+      this.entries.clear();
+      this.byLabel.clear();
+      return;
+    }
+    this.entries.delete(type);
+    for (const [label, descriptors] of this.byLabel) {
+      const kept = descriptors.filter((descriptor) => descriptor.model?.type !== type);
+      if (kept.length) this.byLabel.set(label, kept);
+      else this.byLabel.delete(label);
+    }
   }
 }
 

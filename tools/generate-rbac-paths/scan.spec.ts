@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildModuleUserPaths, DEFAULT_MAX_DEPTH, renderModuleUserPathsFile } from "./paths";
 import { EntityInfo, mergeEntitiesByLabel, RelationshipInfo, scanDescriptorFolders } from "./scan";
 
 const createdFolders: string[] = [];
@@ -59,15 +60,26 @@ describe("scanDescriptorFolders", () => {
     expect(entities.map((e) => e.labelName).sort()).toEqual(["Course", "Document"]);
   });
 
-  it("keeps the first folder's entity when a label is in two folders", () => {
+  it("two owners in different folders that agree are merged; one that disagrees on a name makes it a clash", () => {
     const a = makeFolder({ "document.entity.js": descriptorFile("DocumentDescriptor", "Document", { x: "User" }) });
     const b = makeFolder({ "document.entity.js": descriptorFile("DocumentDescriptor", "Document", { y: "User" }) });
 
-    const entities = scanDescriptorFolders([a, b], []).entities;
+    const agreeing = scanDescriptorFolders([a, b], []);
 
-    const documents = entities.filter((e) => e.labelName === "Document");
+    const documents = agreeing.entities.filter((e) => e.labelName === "Document");
     expect(documents).toHaveLength(1);
-    expect(documents[0].relationships.map((r) => r.fieldName)).toEqual(["x"]);
+    expect(documents[0].relationships.map((r) => r.fieldName)).toEqual(["x", "y"]);
+    expect(agreeing.clashes).toEqual([]);
+
+    const c = makeFolder({ "document.entity.js": descriptorFile("DocumentDescriptor", "Document", { x: "Person" }) });
+
+    const disagreeing = scanDescriptorFolders([a, b, c], []);
+
+    const [document] = disagreeing.entities.filter((e) => e.labelName === "Document");
+    expect(document.relationships.map((r) => r.fieldName)).toEqual(["y"]);
+    expect(disagreeing.clashes).toEqual([
+      "  Document.x -> Person via X (out) (document.entity.js#DocumentDescriptor) vs User via X (out) (document.entity.js#DocumentDescriptor)",
+    ]);
   });
 
   it("records forward relationships only: a declared reverse name is not a field of any record", () => {
@@ -190,6 +202,31 @@ describe("scanDescriptorFolders", () => {
     expect(proceeding.relationships.map((r) => r.relationship)).toEqual(["USER", "ACCESSUSER", "OWNER"]);
   });
 
+  /**
+   * The API compiles a polymorphic relationship against its candidates' labels (compile-path.ts) and
+   * returns null when there is more than one: the scan reads the same labels, so the name is a clash.
+   * Shape from wyrdli's GraphEdge: `model` is the descriptor's own meta, the targets are the candidates.
+   */
+  it("a polymorphic relationship whose candidates have several labels is a clash; one label is a target", () => {
+    const dir = makeFolder({
+      "graph-edge.js":
+        `exports.GraphEdgeDescriptor = { model: { labelName: "GraphEdge" }, relationships: { ` +
+        `source: { model: { labelName: "GraphEdge" }, direction: "in", relationship: "EDGE_FROM", ` +
+        `polymorphic: { candidates: [{ labelName: "Person" }, { labelName: "Place" }] } }, ` +
+        `author: { model: { labelName: "GraphEdge" }, relationship: "AUTHORED_BY", ` +
+        `polymorphic: { candidates: [{ labelName: "User" }, { labelName: "User" }] } } } };\n`,
+    });
+
+    const result = scanDescriptorFolders([dir], []);
+
+    expect(result.clashes).toEqual([
+      "  GraphEdge.source -> Person|Place via EDGE_FROM (in) (graph-edge.js#GraphEdgeDescriptor)",
+    ]);
+    expect(result.entities[0].relationships).toEqual([
+      { targetEntity: "User", direction: "out", relationship: "AUTHORED_BY", fieldName: "author" },
+    ]);
+  });
+
   it("throws when a folder does not exist", () => {
     expect(() => scanDescriptorFolders(["/nope"], [])).toThrow("Folder not found: /nope");
   });
@@ -266,13 +303,18 @@ describe("mergeEntitiesByLabel", () => {
     expect(result.entities[0].ignoredProjections).toEqual(["p.js#P"]);
   });
 
-  it("an earlier folder's owner replaces a later owner", () => {
+  it("owners in different folders are merged; a name they disagree on is a clash and is left out", () => {
     for (const order of [0, 1]) {
-      const first = described("first.js#F", [edge("x", "User", "X")], { folderIndex: 0 });
-      const second = described("second.js#S", [edge("y", "User", "Y")], { folderIndex: 1 });
+      const first = described("first.js#F", [edge("x", "User", "X"), edge("z", "User", "Z")], { folderIndex: 0 });
+      const second = described("second.js#S", [edge("y", "User", "Y"), edge("z", "Person", "Z")], { folderIndex: 1 });
       const result = mergeEntitiesByLabel(order === 0 ? [first, second] : [second, first]);
 
-      expect(result.entities[0].relationships.map((r) => r.fieldName)).toEqual(["x"]);
+      expect(result.entities[0].relationships.map((r) => r.fieldName)).toEqual(["x", "y"]);
+      expect(result.entities[0].sources).toEqual(["first.js#F", "second.js#S"]);
+      expect(result.entities[0].folderIndex).toBe(0);
+      expect(result.clashes).toEqual([
+        "  Label.z -> Person via Z (out) (second.js#S) vs User via Z (out) (first.js#F)",
+      ]);
     }
   });
 
@@ -316,6 +358,34 @@ describe("mergeEntitiesByLabel", () => {
 
     expect(result.entities[0].relationships.map((r) => r.fieldName)).toEqual(["user", "users"]);
     expect(result.notes).toEqual([]);
+  });
+});
+
+describe("generate output", () => {
+  /** The `paths.ts` text the generator wrote for this fixture before the clash rule replaced "earliest folder's owners win". */
+  const BEFORE_THE_CLASH_RULE =
+    '// Auto-generated by generate-rbac-paths CLI tool\n// Do not edit manually - regenerate with: pnpm generate:rbac-paths\n\nexport const MODULE_USER_PATHS = {\n  "m-exam": [\n    "student",\n    "subject.student"\n  ],\n  "m-subject": [\n    "student"\n  ],\n  "m-topic": [\n    "subject.student"\n  ]\n} as const;\n\nexport type ModuleUserPathsType = typeof MODULE_USER_PATHS;\n';
+
+  it("merged output for labels with no clash is identical to the old merge", () => {
+    const app = makeFolder({
+      "exam.js": descriptorFile("ExamDescriptor", "Exam", { student: "User", subject: "Subject" }),
+      "subject.js": descriptorFile("SubjectDescriptor", "Subject", { student: "User" }),
+    });
+    const library = makeFolder({
+      "exam.js": descriptorFile("ExamDescriptor", "Exam", { student: "User" }),
+      "topic.js": descriptorFile("TopicDescriptor", "Topic", { subject: "Subject" }),
+      "portal-exam.js":
+        `exports.PortalExamDescriptor = { isProjection: true, model: { labelName: "Exam" }, relationships: { ` +
+        `student: { model: { labelName: "PortalUser" } } } };\n`,
+    });
+
+    const { entities, clashes } = scanDescriptorFolders([app, library], []);
+    const output = renderModuleUserPathsFile(
+      buildModuleUserPaths(entities, { Exam: "m-exam", Subject: "m-subject", Topic: "m-topic" }, DEFAULT_MAX_DEPTH),
+    );
+
+    expect(clashes).toEqual([]);
+    expect(output).toBe(BEFORE_THE_CLASH_RULE);
   });
 });
 

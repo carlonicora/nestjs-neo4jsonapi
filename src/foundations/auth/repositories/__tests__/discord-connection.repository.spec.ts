@@ -22,7 +22,14 @@ describe("DiscordConnectionRepository", () => {
     };
     cls = { userId: "u-1", companyId: "c-1" };
     const clsService = { get: vi.fn((key: string) => cls[key]), has: vi.fn(() => true) } as unknown as ClsService;
-    repository = new DiscordConnectionRepository(neo4j as unknown as Neo4jService, {} as SecurityService, clsService);
+    repository = new DiscordConnectionRepository(
+      neo4j as unknown as Neo4jService,
+      {
+        recordAccess: ({ label }: { label: string }) => `/*rbac:${label}*/ true`,
+        recordAccessApplies: () => false,
+      } as unknown as SecurityService,
+      clsService,
+    );
   });
 
   it("buildReturnStatement computes connected and the Discord name", () => {

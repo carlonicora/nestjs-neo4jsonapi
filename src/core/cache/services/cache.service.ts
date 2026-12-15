@@ -26,6 +26,12 @@ export class CacheService implements OnModuleDestroy {
    */
   private readonly CACHE_KEY_PREFIX: string;
   private readonly ELEMENT_KEY_PREFIX: string;
+  /**
+   * `<namespace>list_type:<type>`: the cached LIST responses whose primary type is `<type>`, empty
+   * ones included. The element keys index a response only by the records it contains, so an empty
+   * list (or one that does not yet hold a record) was never reached by `invalidateByType`.
+   */
+  private readonly LIST_TYPE_KEY_PREFIX: string;
 
   constructor(
     private readonly logger: AppLoggingService,
@@ -36,6 +42,7 @@ export class CacheService implements OnModuleDestroy {
     const namespace = redisConfig?.queue ? `${redisConfig.queue}:` : "";
     this.CACHE_KEY_PREFIX = `${namespace}api_cache:`;
     this.ELEMENT_KEY_PREFIX = `${namespace}element:`;
+    this.LIST_TYPE_KEY_PREFIX = `${namespace}list_type:`;
 
     this.redis = new Redis({
       host: redisConfig.host,
@@ -76,11 +83,17 @@ export class CacheService implements OnModuleDestroy {
     }
   }
 
-  async set(cacheKey: string, data: any, ttl: number = this.cacheConfig.defaultTtl): Promise<void> {
+  /**
+   * `listType`: the primary type of a cached list response (the endpoint the list is served from).
+   * When given and `data` is a JSON:API list, the entry is also indexed under that type, so
+   * `invalidateByType(listType)` clears it even when the list is empty.
+   */
+  async set(cacheKey: string, data: any, ttl: number = this.cacheConfig.defaultTtl, listType?: string): Promise<void> {
     try {
       await this.redis.setex(cacheKey, ttl, JSON.stringify(data));
 
       await this.trackJsonApiElements(cacheKey, data, ttl);
+      await this.trackListType(cacheKey, data, ttl, listType);
     } catch (error) {
       this.logger.error(`Error setting cache for key ${cacheKey}:`, error);
     }
@@ -103,6 +116,17 @@ export class CacheService implements OnModuleDestroy {
     }
 
     await pipeline.exec();
+  }
+
+  private async trackListType(cacheKey: string, data: any, ttl: number, listType?: string): Promise<void> {
+    if (!listType || !this.isJsonApiResponse(data) || !Array.isArray(data.data)) return;
+
+    const listTypeKey = `${this.LIST_TYPE_KEY_PREFIX}${listType}`;
+    await this.redis
+      .pipeline()
+      .sadd(listTypeKey, cacheKey)
+      .expire(listTypeKey, ttl + 300)
+      .exec();
   }
 
   private isJsonApiResponse(data: any): boolean {
@@ -195,12 +219,9 @@ export class CacheService implements OnModuleDestroy {
   async invalidateByType(type: string): Promise<void> {
     try {
       const elementKeys = await this.redis.keys(`${this.ELEMENT_KEY_PREFIX}${type}:*`);
+      const listTypeKey = `${this.LIST_TYPE_KEY_PREFIX}${type}`;
 
-      if (elementKeys.length === 0) {
-        return;
-      }
-
-      const allCacheKeys = new Set<string>();
+      const allCacheKeys = new Set<string>(await this.redis.smembers(listTypeKey));
 
       for (const elementKey of elementKeys) {
         const cacheKeys = await this.redis.smembers(elementKey);
@@ -220,6 +241,8 @@ export class CacheService implements OnModuleDestroy {
       for (const elementKey of elementKeys) {
         pipeline.del(elementKey);
       }
+
+      pipeline.del(listTypeKey);
 
       await pipeline.exec();
     } catch (error) {
@@ -268,7 +291,9 @@ export class CacheService implements OnModuleDestroy {
 
       const elementKeys = await this.redis.keys(`${this.ELEMENT_KEY_PREFIX}*`);
 
-      const allKeys = [...cacheKeys, ...elementKeys];
+      const listTypeKeys = await this.redis.keys(`${this.LIST_TYPE_KEY_PREFIX}*`);
+
+      const allKeys = [...cacheKeys, ...elementKeys, ...listTypeKeys];
 
       if (allKeys.length > 0) {
         await this.redis.del(...allKeys);

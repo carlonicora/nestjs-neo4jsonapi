@@ -111,7 +111,7 @@ export class UserController {
     if (this.security.isUserInRoles({ user: req.user, roles: [RoleId.Administrator] }))
       return await this.users.findOneForAdmin({ userId: userId });
 
-    return await this.users.findByUserId({
+    return await this.users.findReadableByUserId({
       userId: userId,
     });
   }

@@ -52,20 +52,38 @@ A few non-obvious choices, briefly:
 
 A grant can carry a path instead of `true`:
 `perm.update("assignedTo")` means "update the records whose `assignedTo` is
-this user". The path is a front-end rule. It decides what the web shows and
-which actions it offers on a record.
+this user". The web and the API both enforce it.
 
-The API does not filter records by it. A user with
-`perm.update("assignedTo")` who calls the API directly can update any record of
-the module. The request-level gate (`permissions: { enforce: true }`) lets a
-path through at section level. Protecting records on the server is each app's
-own code. Linear ERP-6 tracks API enforcement.
+On the web, the path decides what the page shows and which actions it offers
+on a record (see "How the web checks a path" below).
+
+On the API, the path decides which records a user reads and changes:
+
+- Reads built with `buildDefaultMatch()` or `UserCypherService.default()`
+  return only the records the read path reaches from the user. List totals
+  count only those records.
+- `put`, `patch`, `delete`, `addToRelationship` and `removeFromRelationship`
+  answer 403 for a record outside the update or delete path. An update that
+  would take the record out of the update path is refused too. Nothing is
+  committed.
+- `create` answers 403 when it links a record the user cannot read, and when
+  the creator could not read the new record back. The create is rolled back.
+
+This holds for HTTP and OAuth clients alike, because the repository applies
+it. See "What the API enforces" for the details.
 
 A path is a dotted list of JSON:API relationship names, one per hop, ending at
 a `User`. A segment is the name the API sends the relationship under: its
 `dtoKey` when the descriptor declares one, otherwise its key. A `user`
 relationship with `dtoKey: "users"` is written `users`. The path `id` means
 the record itself is the user.
+
+A grant can list alternatives separated by `|`, as in
+`"assignedTo|createdBy"`. The record passes when any alternative reaches the
+user. A user with several roles gets the union of their paths for each action.
+If any of the roles holds `true`, the user gets `true`.
+
+### How the web checks a path
 
 The web check (`checkPermissions` in nextjs-jsonapi) tests a path on a record
 in two walks:
@@ -79,10 +97,198 @@ in two walks:
 The record passes when either walk reaches the user. Without a record (a list
 page, a "new" button) any path counts as allowed.
 
-A grant can list alternatives separated by `|`, as in
-`"assignedTo|createdBy"`. The record passes when any alternative reaches the
-user. A user with several roles gets the union of their paths for each action.
-If any of the roles holds `true`, the user gets `true`.
+---
+
+## What the API enforces
+
+### Reads and writes
+
+A path filters reads and refuses writes in the repository:
+
+- `buildDefaultMatch({ action })` adds the rule for the action to its `WHERE`.
+  `action` is `"read"`, `"update"` or `"delete"`, default `"read"`. The
+  library's own reads (`find`, `findById`, `findByIds`, `findByRelated`,
+  `findByRelatedEdge`) go through it.
+- The library writes (`create`, `put`, `patch`, `delete`, `addToRelationship`,
+  `removeFromRelationship`) check the path before and after the write, in one
+  transaction.
+- `blockCompanyAndUser: true` does not skip the rule.
+- Linked records inside a response are not filtered. A user can still see a
+  record where it appears as a linked record of another one.
+
+Only a string path filters. `false` filters nothing on the repository's own
+label: removing a section is the request gate's job (`permissions: { enforce:
+true }`). An action with no path for the user (`true` or `false`) gets no rule.
+
+The gate never looks at a related label, so there `false` refuses. When the read
+rule on a label other than the repository's own is `false`:
+
+- `findByRelated` and `findByRelatedEdge` filtered by one of its records find
+  nothing;
+- `assertLinkable`, `withRecordAccess` `relatedIds` and `create` answer 403 for
+  any record of it.
+
+System work, a label with no module, and a request without loaded roles (a
+matrix with no path at all) are not refused.
+
+A path that does not compile (an unknown segment, a clash, a last hop that is
+not `User`) counts as `false` for that alternative and logs an error once.
+`generate:rbac-paths:check` fails on the same paths in CI.
+
+Create paths (`perm.create("x")`) are web-only. The API never evaluates them.
+At boot the library logs one warning for each create path in the matrix.
+
+### Roles
+
+The rule needs the user's role ids for the current company. The guards load
+them from the database once per request and store them in CLS `rbacRoles`:
+`JwtAuthGuard`, `AdminJwtAuthGuard`, `OptionalJwtAuthGuard` (when a user
+authenticated), `AnyScopeAuthGuard`, `OAuthTokenGuard` and `JwtOrOAuthGuard`.
+When the matrix has no path at all, they skip the query. CLS `roles` (from the
+token) is unchanged, and `@Roles` still reads it.
+
+Code that sets a user in CLS outside a guard (a processor, a hook, a callback
+after the response) has no `rbacRoles`. A read or write on a label and action
+with a path then answers 403 and logs `rbac: roles not loaded for <label>
+<action>`. Such code does one of two things:
+
+- calls `await securityService.loadRoles()` after setting `userId` and
+  `companyId`, when it acts as that user;
+- wraps the work in `securityService.runAsSystem(async () => { ... })`, when
+  it is system work or a consequence of the user's action.
+
+`runAsSystem` runs the callback in a nested CLS context with `rbacSystem:
+true`. It skips the path rule only. `buildUserHasAccess`, the company match and
+everything else still apply. CLS `isAutomatedJob` has the same effect.
+
+### Helpers for custom writes
+
+A custom write on a path label uses the repository's public helpers. Services
+call them; controllers keep calling services only.
+
+`assertRecordAccess({ ids, action })` checks the records alone, outside a
+transaction. Use it before a side effect that a later 403 cannot undo. A
+record hidden by the rule gives 403, a missing record 404. only35 checks the
+photograph before it spends a credit on a critique:
+
+```ts
+async critique(params: { id: string }) {
+  await this.photographRepository.assertRecordAccess({ ids: [params.id], action: "update" });
+  const photograph = await this.photographRepository.findById({ id: params.id });
+  const critique = await this.critiquerAgent.critique({ photograph });
+  await this.companyService.useCredits({ credits: 1 });
+  // ...
+}
+```
+
+`assertLinkable(relatedIds)` checks that the user can read every record the
+write links. It takes `{ label, ids }[]`. Any id outside the read path gives
+403:
+
+```ts
+await this.repository.assertLinkable([{ label: "Subject", ids: [params.subjectId] }]);
+```
+
+`withRecordAccess({ ids, action, relatedIds?, afterCheck? }, write)` runs the
+before-check, `assertLinkable` for `relatedIds`, the write and, with
+`afterCheck: true`, a check that the records are still in the update path, all
+in one transaction. Any failure rolls the write back. Pass `afterCheck: true`
+for updates. The callback receives the transaction (`null` when no check
+applies and the write runs as before) and must hold only database work,
+because it can be retried. Run the query with `this.runWrite(query, tx)`.
+only35's roll visibility:
+
+```ts
+async setPublicVisibility(params: { rollId: string; isPublic: boolean }): Promise<void> {
+  await this.withRecordAccess({ ids: [params.rollId], action: "update", afterCheck: true }, async (tx) => {
+    const query = this.neo4j.initQuery();
+    query.queryParams = { ...query.queryParams, searchValue: params.rollId, isPublic: params.isPublic };
+    query.query += `
+      ${this.buildDefaultMatch({ searchField: "id" })}
+      SET ${rollMeta.nodeName}.isPublic = $isPublic,
+          ${rollMeta.nodeName}.updatedAt = datetime()
+    `;
+    await this.runWrite(query, tx);
+  });
+}
+```
+
+A write that changes records the user did not target, as a consequence of
+their action, checks the targeted record and runs the consequence inside
+`runAsSystem`.
+
+### System reads
+
+A read the library or the app makes for itself (authentication, finding the
+admins to notify) may need every record. Mark its Cypher with
+`/*rbac:exempt <reason>*/`, or build the marker with `rbacExempt(reason)`. The
+marker tells the dev/test guard the read is deliberate. It adds no rule and
+removes none. The reason cannot contain `*/`.
+
+### Overriding a library method
+
+A repository of a path label must not override `buildDefaultMatch`, `find`,
+`findById`, `findByIds`, `findByRelated`, `findByRelatedEdge`, `create`,
+`put`, `patch`, `delete`, `addToRelationship` or `removeFromRelationship`
+without keeping the rule. An override that calls the library's method, or uses
+the helpers above, carries `@RbacSafeOverride()`:
+
+```ts
+@RbacSafeOverride()
+async delete(params: { id: string }): Promise<void> {
+  // ...
+  await super.delete(params);
+}
+```
+
+The decorator does nothing at runtime. The boot check reads it.
+
+### The boot check
+
+After the app boots, `RbacOverrideAuditService` lists the path labels and every
+`AbstractRepository` instance whose descriptor label is one of them. If such a
+repository overrides one of the methods listed above without
+`@RbacSafeOverride()`, boot fails with the label, the class and the method. The
+library's `UserRepository` is checked the same way.
+
+### The dev/test guard
+
+When `NODE_ENV` is `development` or `test`, `Neo4jService.read()` checks each
+query before running it. `readOne`, `readMany`, `readManyWithoutCount`,
+`readCount` and `readScalars` all go through it. Writes are not checked here:
+the write helpers cover them. Production never runs it.
+
+It runs only when CLS has a user, no `isAutomatedJob`, no `rbacSystem`, and
+`rbacRoles` is loaded. For each label whose read rule is a path for the current
+user, it looks for a node pattern that binds a variable in a top-level
+`MATCH`, such as `(exam:Exam`. If one exists and the query has neither a
+marker for that exact label (`/*rbac:Exam*/` or `/*rbac:Exam <kind>*/`; a
+marker for `ExamResult` does not count) nor `/*rbac:exempt <reason>*/`, it
+throws and names the label. `buildDefaultMatch()` writes the marker for you.
+
+It ignores:
+
+- the `currentUser` and `company` variables;
+- `OPTIONAL MATCH`;
+- patterns inside `EXISTS { ... }`;
+- linked records: everything after `/*rbac:linked*/`, which
+  `buildReturnStatement()` writes at its start.
+
+The guard catches a new custom read only when a test or dev session runs it as
+a user who holds the path. A custom write that skips the helpers, or a read no
+such user runs, is caught only by review and the e2e suites.
+
+### Registering the module
+
+`RbacModule.register` needs the label to module id map whenever it gets a
+matrix. Without it, boot fails with `RbacModule.register: moduleIds is
+required when rbac is passed`.
+
+```ts
+import moduleIds from "../rbac/module-id.map.json";
+
+RbacModule.register({ moduleUserPaths: MODULE_USER_PATHS, rbac, moduleIds });
+```
 
 ---
 
@@ -190,12 +396,10 @@ The vocabulary:
   permission for that action.
 - `perm.full` — shorthand for all four.
 - `perm.update("some.path")` — permission *only* for records reachable
-  via that relationship path. The API gate allows a scoped value at the
-  section level and never traverses it. The record decision is made on the
-  web by nextjs-jsonapi `checkPermissions`: it walks the record's JSON:API
-  relationship names first, then its getters, one segment at a time, and
-  allows when the last one is the current user (see "What a scoped path
-  does").
+  via that relationship path. The request gate allows a scoped value at the
+  section level. The repository applies the path to each record on the API,
+  and nextjs-jsonapi `checkPermissions` applies it on the web (see "What a
+  scoped path does" and "What the API enforces"). A create path is web-only.
 - `default: [...]` is the floor — every role gets these. Per-role entries
   are *additions on top* of defaults, not replacements.
 

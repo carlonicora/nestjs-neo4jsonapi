@@ -34,6 +34,9 @@ describe("AccountDeletionService", () => {
   let emailService: { sendEmail: ReturnType<typeof vi.fn> };
   let responseLanguage: { resolveForEmail: ReturnType<typeof vi.fn> };
   let handler: { describeImpact: ReturnType<typeof vi.fn> } | undefined;
+  let securityService: { runAsSystem: ReturnType<typeof vi.fn> };
+  /** Above 0 while a `runAsSystem` callback runs. */
+  let systemDepth: number;
   let service: AccountDeletionService;
 
   const build = () => {
@@ -60,6 +63,7 @@ describe("AccountDeletionService", () => {
       configService as any,
       moduleRef as any,
       { graceDays: 7 },
+      securityService as any,
     );
   };
 
@@ -100,6 +104,17 @@ describe("AccountDeletionService", () => {
     emailService = { sendEmail: vi.fn().mockResolvedValue(undefined) };
     responseLanguage = { resolveForEmail: vi.fn().mockResolvedValue("en") };
     handler = { describeImpact: vi.fn().mockResolvedValue({ ownedCount: 3, otherTables: ["The Long Road"] }) };
+    systemDepth = 0;
+    securityService = {
+      runAsSystem: vi.fn(async (fn: () => Promise<unknown>) => {
+        systemDepth++;
+        try {
+          return await fn();
+        } finally {
+          systemDepth--;
+        }
+      }),
+    };
     build();
   });
 
@@ -168,6 +183,33 @@ describe("AccountDeletionService", () => {
         expect.objectContaining({ id: "local-sub-2", status: "canceled" }),
       );
       expect(repository.setRequest).toHaveBeenCalled();
+    });
+
+    it("runs the target user's subscription reads and writes and describeImpact as system", async () => {
+      const inside: Record<string, boolean[]> = { findByCompanyId: [], update: [], describeImpact: [] };
+      stripeCustomerRepository.findByCompanyId.mockImplementation(async () => {
+        inside.findByCompanyId.push(systemDepth > 0);
+        return { id: "customer-node-1", stripeCustomerId: "cus_1" };
+      });
+      stripeSubscriptionRepository.update.mockImplementation(async () => {
+        inside.update.push(systemDepth > 0);
+        return {};
+      });
+      handler!.describeImpact.mockImplementation(async () => {
+        inside.describeImpact.push(systemDepth > 0);
+        return { ownedCount: 0, otherTables: [] };
+      });
+
+      await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+      );
+
+      expect(securityService.runAsSystem).toHaveBeenCalled();
+      expect(inside.findByCompanyId).toEqual([true]);
+      expect(inside.update).toEqual([true, true]);
+      expect(inside.describeImpact.length).toBeGreaterThan(0);
+      expect(inside.describeImpact.every(Boolean)).toBe(true);
+      expect(systemDepth).toBe(0);
     });
 
     it("a Stripe failure stores no request, so a retry cancels again", async () => {
