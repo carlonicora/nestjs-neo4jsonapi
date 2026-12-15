@@ -139,6 +139,9 @@ describe("AuthService", () => {
     findUserCompanies: vi.fn(),
     createSession: vi.fn(),
     findByToken: vi.fn(),
+    findBySessionId: vi.fn(),
+    findLiveSessionStart: vi.fn(),
+    expireSession: vi.fn(),
     findByRefreshToken: vi.fn(),
     findAuthById: vi.fn(),
     findByCode: vi.fn(),
@@ -181,7 +184,6 @@ describe("AuthService", () => {
     signCompanySelectionJwt: vi.fn().mockReturnValue("selection-token"),
     signPendingJwt: vi.fn().mockReturnValue("pending-jwt-token"),
     decodeJwt: vi.fn().mockReturnValue({ userId: TEST_IDS.userId, companyId: TEST_IDS.companyId }),
-    refreshTokenExpiration: new Date(Date.now() + 3600000),
   });
 
   const createMockClsService = () => ({
@@ -298,10 +300,26 @@ describe("AuthService", () => {
   });
 
   describe("findCurrentAuth", () => {
-    it("should find auth by token from CLS service", async () => {
+    it("finds the session by the token's sid, scoped to the token's user", async () => {
+      // Arrange
+      clsService.get.mockReturnValue("current-jwt-token");
+      securityService.decodeJwt.mockReturnValue({ userId: "u", sid: "auth-1" });
+      authRepository.findBySessionId.mockResolvedValue(MOCK_AUTH);
+      jsonApiService.buildSingle.mockResolvedValue({ data: { type: "auths", id: TEST_IDS.authId } });
+
+      // Act
+      await service.findCurrentAuth();
+
+      // Assert
+      expect(authRepository.findBySessionId).toHaveBeenCalledWith({ sessionId: "auth-1", userId: "u" });
+      expect(authRepository.findByToken).not.toHaveBeenCalled();
+    });
+
+    it("should find auth by token from CLS service when the token has no sid", async () => {
       // Arrange
       const token = "current-jwt-token";
       clsService.get.mockReturnValue(token);
+      securityService.decodeJwt.mockReturnValue({ userId: "u" });
       authRepository.findByToken.mockResolvedValue(MOCK_AUTH);
       jsonApiService.buildSingle.mockResolvedValue({ data: { type: "auths", id: TEST_IDS.authId } });
 
@@ -317,6 +335,7 @@ describe("AuthService", () => {
     it("should throw NOT_FOUND when auth not found", async () => {
       // Arrange
       clsService.get.mockReturnValue("invalid-token");
+      securityService.decodeJwt.mockReturnValue(null);
       authRepository.findByToken.mockResolvedValue(null);
 
       // Act & Assert
@@ -327,6 +346,47 @@ describe("AuthService", () => {
   });
 
   describe("createAuth", () => {
+    describe("session start", () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("signs with the new Auth id and starts the session now", async () => {
+        // Arrange
+        authRepository.createSession.mockResolvedValue({ ...MOCK_AUTH });
+        const now = new Date("2026-06-01T12:00:00.000Z");
+
+        // Act
+        await service.createAuth({ user: MOCK_USER });
+
+        // Assert
+        const sessionArgs = authRepository.createSession.mock.calls[0][0] as any;
+        const signArgs = securityService.signJwt.mock.calls[0][0] as any;
+        expect(signArgs.sessionId).toBe(sessionArgs.authId);
+        expect(sessionArgs.startedAt).toEqual(now);
+        // The database computes the expiry (see auth.repository createSession).
+        expect(sessionArgs).not.toHaveProperty("expiration");
+      });
+
+      it("uses the given startedAt for the session start", async () => {
+        // Arrange
+        authRepository.createSession.mockResolvedValue({ ...MOCK_AUTH });
+        const startedAt = new Date("2026-01-01T00:00:00.000Z");
+
+        // Act
+        await service.createAuth({ user: MOCK_USER, startedAt });
+
+        // Assert
+        const sessionArgs = authRepository.createSession.mock.calls[0][0] as any;
+        expect(sessionArgs.startedAt).toEqual(startedAt);
+      });
+    });
+
     it("should create auth with user and set refreshToken", async () => {
       // Arrange
       authRepository.createSession.mockResolvedValue(MOCK_AUTH);
@@ -342,8 +402,11 @@ describe("AuthService", () => {
         companyId: TEST_IDS.companyId,
         features: [TEST_IDS.featureId],
         userName: MOCK_USER.name,
+        sessionId: "mock-random-uuid",
       });
-      expect(authRepository.createSession).toHaveBeenCalled();
+      expect(authRepository.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ authId: "mock-random-uuid" }),
+      );
       expect(authRepository.setLastLogin).toHaveBeenCalledWith({ userId: MOCK_USER.id });
       expect((result as any).refreshToken).toBe(MOCK_AUTH.id);
     });
@@ -501,6 +564,7 @@ describe("AuthService", () => {
         userId: MOCK_USER.id,
         companyId: TEST_IDS.companyId,
       });
+      expect(securityService.signJwt).toHaveBeenCalledWith(expect.objectContaining({ sessionId: MOCK_AUTH.id }));
       expect(authRepository.refreshToken).toHaveBeenCalled();
       expect(authRepository.deleteExpiredAuths).toHaveBeenCalledWith({ userId: MOCK_USER.id });
       expect(result).toEqual({ data: { type: "auths" } });
@@ -508,7 +572,7 @@ describe("AuthService", () => {
 
     it("should re-derive roles without a company when the expiring token carried none", async () => {
       // Arrange
-      (securityService.decodeJwt as any).mockReturnValue({ userId: MOCK_USER.id });
+      securityService.decodeJwt.mockReturnValue({ userId: MOCK_USER.id });
       authRepository.findByRefreshToken.mockResolvedValue(MOCK_AUTH);
       authRepository.findUserById.mockResolvedValue(MOCK_USER);
       authRepository.refreshToken.mockResolvedValue(MOCK_AUTH);
@@ -561,13 +625,32 @@ describe("AuthService", () => {
       expect(jsonApiService.buildSingle).not.toHaveBeenCalled();
     });
 
-    it("should throw error when user not found", async () => {
+    it("should throw UNAUTHORIZED when user not found", async () => {
       // Arrange
       authRepository.findByRefreshToken.mockResolvedValue(MOCK_AUTH);
       authRepository.findUserById.mockResolvedValue(null);
 
       // Act & Assert
-      await expect(service.refreshToken({ refreshToken: TEST_IDS.authId })).rejects.toThrow("User not found");
+      await expect(service.refreshToken({ refreshToken: TEST_IDS.authId })).rejects.toThrow(
+        new HttpException("Invalid refresh token", HttpStatus.UNAUTHORIZED),
+      );
+      expect(authRepository.refreshToken).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["inactive", { isActive: false }],
+      ["deleted", { isDeleted: true }],
+    ])("refuses to refresh the session of an %s user", async (_label, override) => {
+      // Arrange
+      authRepository.findByRefreshToken.mockResolvedValue(MOCK_AUTH);
+      authRepository.findUserById.mockResolvedValue({ ...MOCK_USER, ...override } as User);
+
+      // Act & Assert
+      await expect(service.refreshToken({ refreshToken: TEST_IDS.authId })).rejects.toThrow(
+        new HttpException("Invalid refresh token", HttpStatus.UNAUTHORIZED),
+      );
+      expect(authRepository.refreshToken).not.toHaveBeenCalled();
+      expect(securityService.signJwt).not.toHaveBeenCalled();
     });
   });
 
@@ -683,11 +766,26 @@ describe("AuthService", () => {
   });
 
   describe("selectCompany", () => {
-    it("should mint a company-scoped session for a company the user belongs to", async () => {
+    const NOW = new Date("2026-06-01T12:00:00.000Z");
+
+    const withCls = (values: Record<string, unknown>) =>
+      clsService.get.mockImplementation(((key: string) => values[key]) as any);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("with a company-selection token, mints the first session starting now", async () => {
       // Arrange
-      clsService.get.mockReturnValue(TEST_IDS.userId);
+      withCls({ userId: TEST_IDS.userId, token: "selection-token" });
+      securityService.decodeJwt.mockReturnValue({ userId: TEST_IDS.userId, scope: "company-selection" });
       authRepository.findUserById.mockResolvedValue(MOCK_USER);
-      authRepository.createSession.mockResolvedValue(MOCK_AUTH);
+      authRepository.createSession.mockResolvedValue({ ...MOCK_AUTH });
       const mockResponse = { data: { type: "auths" } };
       jsonApiService.buildSingle.mockResolvedValue(mockResponse);
 
@@ -700,14 +798,106 @@ describe("AuthService", () => {
         companyId: TEST_IDS.companyId,
       });
       expect(authRepository.createSession).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: TEST_IDS.userId, companyId: TEST_IDS.companyId }),
+        expect.objectContaining({ userId: TEST_IDS.userId, companyId: TEST_IDS.companyId, startedAt: NOW }),
       );
+      expect(authRepository.findLiveSessionStart).not.toHaveBeenCalled();
+      expect(authRepository.expireSession).not.toHaveBeenCalled();
       expect(result).toEqual(mockResponse);
+    });
+
+    it("from a live session, keeps the source's session start and gives the source 60 seconds", async () => {
+      // Arrange
+      withCls({ userId: TEST_IDS.userId, token: "full-token" });
+      securityService.decodeJwt.mockReturnValue({ userId: TEST_IDS.userId, roles: [], sid: "auth-old" });
+      authRepository.findLiveSessionStart.mockResolvedValue({
+        id: "auth-old",
+        startedAt: "2026-01-01T00:00:00.000Z",
+      });
+      authRepository.findUserById.mockResolvedValue(MOCK_USER);
+      authRepository.createSession.mockResolvedValue({ ...MOCK_AUTH });
+      jsonApiService.buildSingle.mockResolvedValue({ data: { type: "auths" } });
+
+      // Act
+      await service.selectCompany({ companyId: TEST_IDS.companyId });
+
+      // Assert
+      expect(authRepository.findLiveSessionStart).toHaveBeenCalledWith({
+        sessionId: "auth-old",
+        token: "full-token",
+        userId: TEST_IDS.userId,
+      });
+      expect(authRepository.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ startedAt: new Date("2026-01-01T00:00:00.000Z") }),
+      );
+      expect(authRepository.expireSession).toHaveBeenCalledWith({
+        authId: "auth-old",
+        userId: TEST_IDS.userId,
+        seconds: 60,
+      });
+      expect(authRepository.createSession.mock.invocationCallOrder[0]).toBeLessThan(
+        authRepository.expireSession.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("refuses with 401 when the source session is not live", async () => {
+      // Arrange: logged out, idle-expired, past its ceiling, or an old token without sid that no longer matches
+      withCls({ userId: TEST_IDS.userId, token: "full-token" });
+      securityService.decodeJwt.mockReturnValue({ userId: TEST_IDS.userId, roles: [], sid: "auth-old" });
+      authRepository.findLiveSessionStart.mockResolvedValue(null);
+      authRepository.findUserById.mockResolvedValue(MOCK_USER);
+
+      // Act & Assert
+      await expect(service.selectCompany({ companyId: TEST_IDS.companyId })).rejects.toThrow(
+        new HttpException("Invalid session", HttpStatus.UNAUTHORIZED),
+      );
+      expect(authRepository.createSession).not.toHaveBeenCalled();
+      expect(authRepository.expireSession).not.toHaveBeenCalled();
+    });
+
+    it("with an old token without sid that no longer matches, looks it up by token and refuses with 401", async () => {
+      // Arrange
+      withCls({ userId: TEST_IDS.userId, token: "old-token" });
+      securityService.decodeJwt.mockReturnValue({ userId: TEST_IDS.userId, roles: [] });
+      authRepository.findLiveSessionStart.mockResolvedValue(null);
+      authRepository.findUserById.mockResolvedValue(MOCK_USER);
+
+      // Act & Assert
+      await expect(service.selectCompany({ companyId: TEST_IDS.companyId })).rejects.toThrow(
+        new HttpException("Invalid session", HttpStatus.UNAUTHORIZED),
+      );
+      expect(authRepository.findLiveSessionStart).toHaveBeenCalledWith({
+        sessionId: undefined,
+        token: "old-token",
+        userId: TEST_IDS.userId,
+      });
+      expect(authRepository.createSession).not.toHaveBeenCalled();
+      expect(authRepository.expireSession).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["inactive", { isActive: false }],
+      ["deleted", { isDeleted: true }],
+    ])("refuses with 401 and writes nothing for an %s user", async (_label, override) => {
+      // Arrange
+      withCls({ userId: TEST_IDS.userId, token: "full-token" });
+      securityService.decodeJwt.mockReturnValue({ userId: TEST_IDS.userId, roles: [], sid: "auth-old" });
+      authRepository.findLiveSessionStart.mockResolvedValue({
+        id: "auth-old",
+        startedAt: "2026-01-01T00:00:00.000Z",
+      });
+      authRepository.findUserById.mockResolvedValue({ ...MOCK_USER, ...override } as User);
+
+      // Act & Assert
+      await expect(service.selectCompany({ companyId: TEST_IDS.companyId })).rejects.toThrow(
+        new HttpException("Invalid session", HttpStatus.UNAUTHORIZED),
+      );
+      expect(authRepository.createSession).not.toHaveBeenCalled();
+      expect(authRepository.expireSession).not.toHaveBeenCalled();
     });
 
     it("should throw 403 when the user does not belong to the company", async () => {
       // Arrange
-      clsService.get.mockReturnValue(TEST_IDS.userId);
+      withCls({ userId: TEST_IDS.userId, token: "full-token" });
       authRepository.findUserById.mockResolvedValue({ ...MOCK_USER, company: undefined } as User);
 
       // Act & Assert
@@ -763,8 +953,24 @@ describe("AuthService", () => {
   });
 
   describe("deleteByToken", () => {
-    it("should delete auth by token", async () => {
+    it("deletes the token's session by sid, scoped to the token's user", async () => {
       // Arrange
+      securityService.decodeJwt.mockReturnValue({ userId: "u", sid: "auth-1" });
+
+      // Act
+      await service.deleteByToken({ token: "jwt-token" });
+
+      // Assert
+      expect(authRepository.deleteByToken).toHaveBeenCalledWith({
+        token: "jwt-token",
+        sessionId: "auth-1",
+        userId: "u",
+      });
+    });
+
+    it("should delete auth by token when the token has no sid", async () => {
+      // Arrange
+      securityService.decodeJwt.mockReturnValue({ userId: "u" });
       authRepository.deleteByToken.mockResolvedValue(undefined);
 
       // Act
@@ -2133,6 +2339,7 @@ describe("Auth descriptors — serialiser parity", () => {
       "refreshToken",
       "requiresCompanySelection",
       "selectionToken",
+      "startedAt",
       "token",
     ]);
   });

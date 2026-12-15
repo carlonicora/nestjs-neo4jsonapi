@@ -28,10 +28,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * of those checks.
    */
   async validate(req: Request, payload: any) {
-    const now = new Date();
-    const expiration = new Date(payload.expiration);
-
-    if (expiration < now) throw new HttpException("Token expired", 401);
+    // Tokens issued before the move to `exp` carry `expiration`; they keep their old, shorter life.
+    if (payload.expiration !== undefined && new Date(payload.expiration) < new Date())
+      throw new HttpException("Token expired", 401);
 
     this.cls.set("userId", payload.userId);
 

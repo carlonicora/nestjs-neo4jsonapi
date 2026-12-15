@@ -5,10 +5,13 @@ import { SystemRoles } from "../constants/system.roles";
  * Every token the library issues is signed with the same `jwt.secret`, so a valid
  * signature alone does not make a session. `JwtStrategy` accepts all of them:
  *
- * - full session (`SecurityService.signJwt`): `{ userId, roles, companyId?, features, userName, expiration }`
- * - pending 2FA (`signPendingJwt`): `{ userId, pendingId, pending: true, type: "pending_2fa", expiration }`
- * - company selection (`signCompanySelectionJwt`): `{ userId, scope: "company-selection", expiration }`
- * - invitation selection (`signInvitationSelectionJwt`): `{ userId, scope: "invitation-selection", expiration }`
+ * - full session (`SecurityService.signJwt`): `{ userId, roles, companyId?, features, userName, sid }`
+ * - pending 2FA (`signPendingJwt`): `{ userId, pendingId, pending: true, type: "pending_2fa" }`
+ * - company selection (`signCompanySelectionJwt`): `{ userId, scope: "company-selection" }`
+ * - invitation selection (`signInvitationSelectionJwt`): `{ userId, scope: "invitation-selection" }`
+ *
+ * Each lifetime is the standard JWT `exp`. Tokens issued before that change also carry
+ * `expiration`, which `JwtStrategy` still enforces when present.
  *
  * Apps may also sign portal tokens (`personEmail`) with the same secret. The helpers
  * below tell these classes apart, so each guard admits only the class it is meant for.
@@ -19,6 +22,7 @@ export interface SessionPayload {
   companyId?: string | null;
   features?: string[];
   userName?: string;
+  sid?: string;
   expiration?: string | Date;
 }
 

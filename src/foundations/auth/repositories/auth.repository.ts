@@ -11,7 +11,12 @@ import { Company, CompanyDescriptor, companyMeta } from "../../company";
 import { featureMeta } from "../../feature/entities/feature.meta";
 import { membershipRoleMatch } from "../../membership/queries/membership.query";
 import { ModuleModel } from "../../module/entities/module.model";
-import { effectivePermissionCypher, featureModuleQuery } from "../../module/queries/feature.module.query";
+import type { Module } from "../../module/entities/module.entity";
+import {
+  adminModuleQuery,
+  effectivePermissionCypher,
+  featureModuleQuery,
+} from "../../module/queries/feature.module.query";
 import { Role } from "../../role/entities/role";
 import { userMeta } from "../../user";
 import { User } from "../../user/entities/user";
@@ -148,8 +153,8 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     return result?.records?.[0]?.get("authId") ?? null;
   }
 
-  async findAuthById(params: { authId: string }): Promise<Auth> {
-    let query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
+  async findAuthById(params: { authId: string }): Promise<Auth | null> {
+    const query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
 
     query.queryParams = {
       ...query.queryParams,
@@ -180,26 +185,10 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
       RETURN auth, auth_user, auth_user_role, auth_user_company, auth_user_company_configuration, auth_user_company_feature
     `;
 
-    const auth = await this.neo4j.readOne(query);
+    const auth: Auth | null = await this.neo4j.readOne(query);
     if (!auth) return null;
 
-    query = this.neo4j.initQuery({ serialiser: ModuleModel });
-    // Spread first: initQuery() keeps the prefix MATCH on `$currentUserId` whenever CLS
-    // carries a userId, so that parameter must survive — the company-selection flow is
-    // the first caller that reaches here with a userId but no companyId in CLS.
-    query.queryParams = {
-      ...query.queryParams,
-      companyId: auth.user.company.id,
-      userId: auth.user.id,
-    };
-
-    query.query = `
-      MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company {id: $companyId})
-      ${featureModuleQuery}
-    `;
-
-    const modules = await this.neo4j.readMany(query);
-    auth.user.module = modules;
+    auth.user.module = await this.findSessionModules(auth.user);
 
     return auth;
   }
@@ -219,17 +208,36 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     await this.neo4j.writeOne(query);
   }
 
-  async deleteByToken(params: { token: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
+  /**
+   * Logout. A token that carries its session id (`sid`) deletes that session, scoped to its
+   * user; an older token without one is matched by the token text itself.
+   */
+  async deleteByToken(params: { token: string; sessionId?: string; userId?: string }): Promise<void> {
+    const query = this.neo4j.initQuery({ serialiser: AuthDescriptor.model });
 
-    query.queryParams = {
-      token: params.token,
-    };
+    if (params.sessionId && params.userId) {
+      query.queryParams = {
+        ...query.queryParams,
+        searchValue: params.sessionId,
+        userId: params.userId,
+      };
 
-    query.query = `
-      MATCH (auth:Auth {token: $token})
-      DETACH DELETE auth
-    `;
+      // Assigned, not appended (see findSession): a user removed from the CLS company can still log out.
+      query.query = `
+        ${this.buildDefaultMatch({ searchField: "id", action: "delete" })}
+        MATCH (:User {id: $userId})-[:HAS_AUTH]->(auth)
+        DETACH DELETE auth
+      `;
+    } else {
+      query.queryParams = {
+        token: params.token,
+      };
+
+      query.query = `
+        MATCH (auth:Auth {token: $token})
+        DETACH DELETE auth
+      `;
+    }
 
     await this.neo4j.writeOne(query);
   }
@@ -264,16 +272,20 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     query.queryParams = {
       authId: params.authId,
       token: params.token,
-      expiration: this.securityService.refreshTokenExpiration.toISOString(),
+      idleSeconds: this.securityService.refreshIdleSeconds,
+      maxSeconds: this.securityService.refreshMaxSeconds,
     };
 
-    // The expiry guard is repeated here (not only in findByRefreshToken) so an
-    // Auth that expires between the read and this write is never extended.
+    // The expiry and ceiling guards are repeated here (not only in findByRefreshToken)
+    // so an Auth that expires between the read and this write is never extended. The
+    // new expiration slides to now + idle, but never past the session's ceiling
+    // (session start + max).
     query.query = `
       MATCH (auth:Auth {id: $authId})
-      WHERE auth.expiration > datetime()
+      WHERE auth.expiration > datetime() AND coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds}) > datetime()
+      WITH auth, coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds}) AS ceiling
       SET auth.token = $token,
-      auth.expiration = datetime($expiration)
+      auth.expiration = CASE WHEN datetime() + duration({seconds: $idleSeconds}) < ceiling THEN datetime() + duration({seconds: $idleSeconds}) ELSE ceiling END
       RETURN auth
     `;
 
@@ -285,14 +297,15 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
 
     query.queryParams = {
       authId: params.authId,
+      maxSeconds: this.securityService.refreshMaxSeconds,
     };
 
     // The refresh endpoint is unauthenticated and the Auth id IS the credential:
-    // an expired Auth must never match, or a refresh token would be valid forever
-    // (each refresh pushes the expiration out again).
+    // an expired Auth, or one past its ceiling, must never match, or a refresh
+    // token would be valid forever (each refresh pushes the expiration out again).
     query.query = `
       MATCH (auth:Auth {id: $authId})<-[:HAS_AUTH]-(auth_user:User)
-      WHERE auth.expiration > datetime()
+      WHERE auth.expiration > datetime() AND coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds}) > datetime()
       RETURN auth, auth_user
     `;
 
@@ -404,7 +417,8 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     authId: string;
     userId: string;
     token: string;
-    expiration: Date;
+    /** Session start; a company switch passes the source session's start. Defaults to now. */
+    startedAt?: Date;
     companyId?: string;
     /** True when this login cleared a pending account deletion; stored so findAuthByCode returns it too. */
     deletionCancelled?: boolean;
@@ -413,14 +427,32 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     // Fixed literal, no request input: only written when a login hook cancelled a deletion.
     const deletionCancelledSet = params.deletionCancelled === true ? "SET auth.deletionCancelled = true" : "";
 
-    let query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
+    const query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
     query.queryParams = {
       ...query.queryParams,
       authId: params.authId,
       userId: params.userId,
       token: params.token,
-      expiration: params.expiration.toISOString(),
+      startedAt: (params.startedAt ?? new Date()).toISOString(),
+      idleSeconds: this.securityService.refreshIdleSeconds,
+      maxSeconds: this.securityService.refreshMaxSeconds,
     };
+
+    // The refresh token's expiry is computed by the database, on the same clock as
+    // refreshToken: the earlier of now + idle and the session's ceiling (start + max).
+    const createAuth = `
+      MATCH (auth_user:User {id: $userId})
+      WITH auth_user, datetime($startedAt) + duration({seconds: $maxSeconds}) AS ceiling
+      CREATE (auth:Auth {
+        id: $authId,
+        token: $token,
+        expiration: CASE WHEN datetime() + duration({seconds: $idleSeconds}) < ceiling THEN datetime() + duration({seconds: $idleSeconds}) ELSE ceiling END,
+        startedAt: datetime($startedAt),
+        createdAt: datetime(),
+        updatedAt: datetime()
+      })
+      CREATE (auth_user)-[:HAS_AUTH]->(auth)
+    `;
 
     // Login runs before CLS carries a companyId, so bind the membership role read to
     // the company `findUserById` resolved for this user (sanctioned explicit-company
@@ -433,9 +465,7 @@ export class AuthRepository extends AbstractRepository<Auth, typeof AuthDescript
     // model an administrator may legitimately hold several platform roles.
     if (user.role?.some((role: Role) => role.id === RoleId.Administrator) && !user.company) {
       query.query = `
-        MATCH (auth_user:User {id: $userId})
-        CREATE (auth:Auth {id: $authId, token: $token, expiration: datetime($expiration), createdAt: datetime(), updatedAt: datetime()})
-        CREATE (auth_user)-[:HAS_AUTH]->(auth)
+        ${createAuth}
       ${deletionCancelledSet}
 
         WITH auth, auth_user
@@ -501,9 +531,7 @@ WITH auth, auth_user, auth_user_roles, module,
     }
 
     query.query = `
-      MATCH (auth_user:User {id: $userId})
-      CREATE (auth:Auth {id: $authId, token: $token, expiration: datetime($expiration), createdAt: datetime(), updatedAt: datetime()})
-      CREATE (auth_user)-[:HAS_AUTH]->(auth)
+      ${createAuth}
       ${deletionCancelledSet}
 
       WITH auth, auth_user
@@ -518,34 +546,49 @@ WITH auth, auth_user, auth_user_roles, module,
       RETURN auth, auth_user, auth_user_role, auth_user_company, auth_user_company_feature, auth_user_company_configuration
     `;
 
-    const auth = await this.neo4j.writeOne(query);
+    const auth: Auth = await this.neo4j.writeOne(query);
 
-    query = this.neo4j.initQuery({ serialiser: ModuleModel });
-    query.queryParams = {
-      companyId: auth.user.company.id,
-      userId: params.userId,
-    };
-
-    query.query = `
-      MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company {id: $companyId})
-      ${featureModuleQuery}
-    `;
-
-    const modules = await this.neo4j.readMany(query);
-    auth.user.module = modules;
+    auth.user.module = await this.findSessionModules(auth.user);
 
     return auth;
   }
 
-  async findByToken(params: { token: string }): Promise<Auth> {
-    let query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
+  async findByToken(params: { token: string }): Promise<Auth | null> {
+    return this.findSession({ searchField: "token", searchValue: params.token });
+  }
+
+  /**
+   * The session a token's `sid` names, scoped to its user.
+   */
+  async findBySessionId(params: { sessionId: string; userId: string }): Promise<Auth | null> {
+    return this.findSession({ searchField: "id", searchValue: params.sessionId, userId: params.userId });
+  }
+
+  /**
+   * The one loader behind `findByToken` and `findBySessionId`: the session with its
+   * user, roles, company, features, configuration and modules. Null when no session
+   * matches. `userId`, when given, scopes the session to that user.
+   *
+   * Assigned, not appended to the initQuery() preamble: the preamble requires the
+   * caller to belong to the CLS company, and Auth is tenancy "internal", so
+   * buildDefaultMatch() adds no company predicate. The session is scoped by its user.
+   */
+  private async findSession(params: {
+    searchField: "id" | "token";
+    searchValue: string;
+    userId?: string;
+  }): Promise<Auth | null> {
+    const query = this.neo4j.initQuery({ serialiser: this.getAuthModel() });
     query.queryParams = {
       ...query.queryParams,
-      token: params.token,
+      searchValue: params.searchValue,
+      userId: params.userId ?? null,
     };
 
     query.query = `
-      MATCH (auth:Auth {token: $token})<-[:HAS_AUTH]-(auth_user:User)
+      ${this.buildDefaultMatch({ searchField: params.searchField })}
+      MATCH (auth)<-[:HAS_AUTH]-(auth_user:User)
+      WHERE $userId IS NULL OR auth_user.id = $userId
       WITH auth, auth_user
       ${membershipRoleMatch({ userAlias: "auth_user", roleAlias: "auth_user_role" })}
       OPTIONAL MATCH (auth_user)-[:BELONGS_TO]->(auth_user_company:Company)
@@ -554,24 +597,98 @@ WITH auth, auth_user, auth_user_roles, module,
       RETURN auth, auth_user, auth_user_role, auth_user_company, auth_user_company_feature, auth_user_company_configuration
     `;
 
-    const auth = await this.neo4j.writeOne(query);
+    const auth: Auth | null = await this.neo4j.readOne(query);
+    if (!auth) return null;
 
-    query = this.neo4j.initQuery({ serialiser: ModuleModel });
-    query.queryParams = {
-      companyId: auth.user.company.id,
-      userId: auth.user.id,
-      currentUserId: auth.user.id,
-    };
-
-    query.query += `
-      MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company)
-      ${featureModuleQuery}
-    `;
-
-    const modules = await this.neo4j.readMany(query);
-    auth.user.module = modules;
+    auth.user.module = await this.findSessionModules(auth.user);
 
     return auth;
+  }
+
+  /**
+   * The modules a session's user may use, with their effective permissions: through
+   * the company's features when the user has a company; through the platform
+   * membership for an administrator without one; none otherwise.
+   */
+  private async findSessionModules(user: User): Promise<Module[]> {
+    const query = this.neo4j.initQuery({ serialiser: ModuleModel });
+
+    if (user.company?.id) {
+      query.queryParams = {
+        companyId: user.company.id,
+        userId: user.id,
+      };
+      query.query = `
+        MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company {id: $companyId})
+        ${featureModuleQuery}
+      `;
+    } else if (user.role?.some((role: Role) => role.id === RoleId.Administrator)) {
+      query.queryParams = { searchValue: user.id };
+      query.query = adminModuleQuery;
+    } else {
+      return [];
+    }
+
+    return this.neo4j.readMany(query);
+  }
+
+  /**
+   * The id and start of a live session of the user: found by `sid` when the token
+   * carries one, else by the token text. Live means within its expiration and its
+   * ceiling. Null when no such session exists (logged out, idle-expired, at ceiling).
+   */
+  async findLiveSessionStart(params: {
+    sessionId?: string;
+    token: string;
+    userId: string;
+  }): Promise<{ id: string; startedAt: string } | null> {
+    const query = this.neo4j.initQuery({ serialiser: AuthDescriptor.model });
+    query.queryParams = {
+      ...query.queryParams,
+      searchValue: params.sessionId ?? params.token,
+      userId: params.userId,
+      maxSeconds: this.securityService.refreshMaxSeconds,
+    };
+
+    // Auth is tenancy "internal": buildDefaultMatch emits no company predicate, so the read is scoped by the user.
+    query.query = `
+      ${this.buildDefaultMatch({ searchField: params.sessionId ? "id" : "token" })}
+      MATCH (auth)<-[:HAS_AUTH]-(:User {id: $userId})
+      WHERE auth.expiration > datetime() AND coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds}) > datetime()
+      RETURN auth.id AS id, coalesce(auth.startedAt, auth.createdAt) AS startedAt
+    `;
+
+    const [row] = await this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({ id: String(row.id), startedAt: String(row.startedAt) }),
+    });
+
+    return row ?? null;
+  }
+
+  /**
+   * Ends a session a fixed number of seconds from now instead of deleting it, so
+   * requests in flight with its token still resolve (company switch source).
+   */
+  async expireSession(params: { authId: string; userId: string; seconds: number }): Promise<void> {
+    const query = this.neo4j.initQuery({ serialiser: AuthDescriptor.model });
+
+    query.queryParams = {
+      ...query.queryParams,
+      searchValue: params.authId,
+      userId: params.userId,
+      seconds: params.seconds,
+    };
+
+    // Assigned, not appended (see findSession): the session is scoped by its user.
+    query.query = `
+      ${this.buildDefaultMatch({ searchField: "id", action: "update" })}
+      MATCH (:User {id: $userId})-[:HAS_AUTH]->(auth)
+      SET auth.expiration = datetime() + duration({seconds: $seconds})
+    `;
+
+    await this.neo4j.writeOne(query);
   }
 
   async deleteById(params: { authId: string }): Promise<void> {
@@ -615,8 +732,8 @@ WITH auth, auth_user, auth_user_roles, module,
       password: params.password,
     };
 
-    // A reset password ends every OAuth grant of the user (MCP clients), in the
-    // same query: the revocation runs only when the password write matched.
+    // A reset password ends every OAuth grant of the user (MCP clients) and every
+    // sign-in session, in the same query: both run only when the password write matched.
     query.query = `
       MATCH (user:User {id: $userId})
       SET user.password = $password,
@@ -624,6 +741,7 @@ WITH auth, auth_user, auth_user_roles, module,
         user.codeExpiration = null
       WITH user
       ${revokeUserOAuthTokensClause("user")}
+      CALL { WITH user OPTIONAL MATCH (user)-[:HAS_AUTH]->(reset_auth:Auth) DETACH DELETE reset_auth }
       RETURN user
     `;
 
@@ -672,12 +790,13 @@ WITH auth, auth_user, auth_user_roles, module,
 
     query.queryParams = {
       userId: params.userId,
+      maxSeconds: this.securityService.refreshMaxSeconds,
     };
 
     query.query = `
       MATCH (user:User {id: $userId})
       MATCH (user)-[:HAS_AUTH]->(auth:Auth)
-      WHERE auth.expiration < datetime()
+      WHERE auth.expiration < datetime() OR coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds}) < datetime()
       DETACH DELETE auth
     `;
 

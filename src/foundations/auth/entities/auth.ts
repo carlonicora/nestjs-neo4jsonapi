@@ -14,6 +14,7 @@ import { authMeta } from "./auth.meta";
 export type Auth = Entity & {
   token: string;
   expiration: Date;
+  startedAt?: Date;
 
   requiresCompanySelection?: boolean;
   selectionToken?: string;
@@ -61,6 +62,11 @@ export const AuthDescriptor = defineEntity<Auth>()({
       required: true,
       description:
         "The instant this session's refresh token expires and can no longer be exchanged for a new access token.",
+    },
+    startedAt: {
+      type: "datetime",
+      description:
+        "When the sign-in session began; a company switch carries it over. The session ends at startedAt + JWT_REFRESH_MAX.",
     },
     requiresCompanySelection: {
       type: "boolean",

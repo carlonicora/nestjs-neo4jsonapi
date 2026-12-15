@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { ForbiddenException, Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { JwtService } from "@nestjs/jwt";
+import { ConfigService } from "@nestjs/config";
 import { ClsService } from "nestjs-cls";
 import { SecurityService, hashPassword, checkPassword } from "../security.service";
 import { SystemRoles } from "../../../../common/constants/system.roles";
@@ -42,6 +43,8 @@ describe("SecurityService", () => {
   let service: SecurityService;
   let mockJwtService: Mocked<JwtService>;
   let mockClsService: Mocked<ClsService>;
+  let mockConfigService: Mocked<ConfigService>;
+  let twoFactorConfig: { pendingTtl: number } | undefined;
 
   const TEST_IDS = {
     userId: "user-123",
@@ -62,11 +65,21 @@ describe("SecurityService", () => {
       get: vi.fn(),
     } as any;
 
+    twoFactorConfig = { pendingTtl: 300 };
+    mockConfigService = {
+      get: vi.fn((key: string) => {
+        if (key === "jwt") return { secret: "s", expiresIn: "15m", refreshIdle: "30d", refreshMax: "365d" };
+        if (key === "twoFactor") return twoFactorConfig;
+        return undefined;
+      }),
+    } as any;
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SecurityService,
         { provide: JwtService, useValue: mockJwtService },
         { provide: ClsService, useValue: mockClsService },
+        { provide: ConfigService, useValue: mockConfigService },
       ],
     }).compile();
 
@@ -119,142 +132,78 @@ describe("SecurityService", () => {
     });
   });
 
-  describe("refreshTokenExpiration", () => {
-    it("should return a date 7 days from now", () => {
-      const now = Date.now();
-      vi.setSystemTime(now);
+  describe("token lifetimes", () => {
+    let realService: SecurityService;
 
-      const expiration = service.refreshTokenExpiration;
+    const decode = (token: string) => new JwtService({ secret: "s" }).decode(token) as Record<string, any>;
 
-      const expectedTime = now + 7 * 24 * 60 * 60 * 1000;
-      expect(expiration.getTime()).toBe(expectedTime);
-
-      vi.useRealTimers();
-    });
-  });
-
-  describe("tokenExpiration", () => {
-    it("should return a date 24 hours from now", () => {
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      const expiration = service.tokenExpiration;
-
-      const expectedTime = now + 24 * 60 * 60 * 1000;
-      expect(expiration.getTime()).toBe(expectedTime);
-
-      vi.useRealTimers();
-    });
-  });
-
-  describe("signJwt", () => {
-    it("should sign a JWT with user information", () => {
-      const params = {
-        userId: TEST_IDS.userId,
-        roles: [SystemRoles.Administrator],
-        companyId: TEST_IDS.companyId,
-        features: ["feature1", "feature2"],
-        userName: "Test User",
-      };
-
-      const result = service.signJwt(params);
-
-      expect(result).toBe(TEST_JWT_TOKEN);
-      expect(mockJwtService.sign).toHaveBeenCalledWith({
-        userId: TEST_IDS.userId,
-        roles: [SystemRoles.Administrator],
-        companyId: TEST_IDS.companyId,
-        features: ["feature1", "feature2"],
-        userName: "Test User",
-        expiration: expect.any(Date),
-      });
-    });
-
-    it("should sign a JWT without userName when not provided", () => {
-      const params = {
-        userId: TEST_IDS.userId,
-        roles: [],
-        companyId: TEST_IDS.companyId,
-        features: [],
-      };
-
-      service.signJwt(params);
-
-      expect(mockJwtService.sign).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: TEST_IDS.userId,
-          userName: undefined,
-        }),
-      );
-    });
-  });
-
-  describe("invitationSelectionTokenExpiration", () => {
-    it("should return a date 10 minutes from now", () => {
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      const expiration = service.invitationSelectionTokenExpiration;
-
-      const expectedTime = now + 10 * 60 * 1000;
-      expect(expiration.getTime()).toBe(expectedTime);
-
-      vi.useRealTimers();
-    });
-  });
-
-  describe("signInvitationSelectionJwt", () => {
-    it("should sign a JWT with userId and invitation-selection scope", () => {
-      const result = service.signInvitationSelectionJwt({ userId: TEST_IDS.userId });
-
-      expect(result).toBe(TEST_JWT_TOKEN);
-      expect(mockJwtService.sign).toHaveBeenCalledWith({
-        userId: TEST_IDS.userId,
-        scope: "invitation-selection",
-        expiration: expect.any(Date),
-      });
-    });
-  });
-
-  describe("companySelectionTokenExpiration", () => {
-    it("should return a date 10 minutes from now", () => {
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      const expiration = service.companySelectionTokenExpiration;
-
-      const expectedTime = now + 10 * 60 * 1000;
-      expect(expiration.getTime()).toBe(expectedTime);
-
-      vi.useRealTimers();
-    });
-  });
-
-  describe("signCompanySelectionJwt", () => {
-    it("signs a company-selection token with the selection scope", () => {
-      service.signCompanySelectionJwt({ userId: "user-1" });
-
-      expect(mockJwtService.sign).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: "user-1", scope: "company-selection" }),
+    beforeEach(() => {
+      realService = new SecurityService(
+        new JwtService({ secret: "s", signOptions: { expiresIn: 900 } }),
+        mockClsService,
+        mockConfigService,
       );
     });
 
-    it("should sign a JWT with a ~10 minute expiration and return the token", () => {
-      const now = Date.now();
-      vi.setSystemTime(now);
-
-      const result = service.signCompanySelectionJwt({ userId: TEST_IDS.userId });
-
-      expect(result).toBe(TEST_JWT_TOKEN);
-      expect(mockJwtService.sign).toHaveBeenCalledWith({
+    it("signJwt writes sid, no expiration, and uses the module default lifetime", () => {
+      const token = realService.signJwt({
         userId: TEST_IDS.userId,
-        scope: "company-selection",
-        expiration: expect.any(Date),
+        roles: [SystemRoles.Administrator],
+        companyId: TEST_IDS.companyId,
+        features: ["feature1"],
+        userName: "Test User",
+        sessionId: "auth-1",
       });
-      const payload = mockJwtService.sign.mock.calls[0][0] as { expiration: Date };
-      expect(payload.expiration.getTime()).toBe(now + 10 * 60 * 1000);
 
-      vi.useRealTimers();
+      const payload = decode(token);
+      expect(payload.sid).toBe("auth-1");
+      expect(payload.userId).toBe(TEST_IDS.userId);
+      expect(payload.roles).toEqual([SystemRoles.Administrator]);
+      expect(payload.companyId).toBe(TEST_IDS.companyId);
+      expect(payload.features).toEqual(["feature1"]);
+      expect(payload.userName).toBe("Test User");
+      expect(payload.expiration).toBeUndefined();
+      expect(payload.exp - payload.iat).toBe(900);
+    });
+
+    it("signPendingJwt lives twoFactor.pendingTtl seconds", () => {
+      const payload = decode(realService.signPendingJwt({ userId: TEST_IDS.userId, pendingId: "p-1" }));
+
+      expect(payload).toMatchObject({ userId: TEST_IDS.userId, pendingId: "p-1", pending: true, type: "pending_2fa" });
+      expect(payload.expiration).toBeUndefined();
+      expect(payload.exp - payload.iat).toBe(300);
+    });
+
+    it("signPendingJwt falls back to 300 seconds without twoFactor config", () => {
+      twoFactorConfig = undefined;
+
+      const payload = decode(realService.signPendingJwt({ userId: TEST_IDS.userId, pendingId: "p-1" }));
+
+      expect(payload.expiration).toBeUndefined();
+      expect(payload.exp - payload.iat).toBe(300);
+    });
+
+    it("signCompanySelectionJwt lives 600 seconds", () => {
+      const payload = decode(realService.signCompanySelectionJwt({ userId: TEST_IDS.userId }));
+
+      expect(payload).toMatchObject({ userId: TEST_IDS.userId, scope: "company-selection" });
+      expect(payload.expiration).toBeUndefined();
+      expect(payload.exp - payload.iat).toBe(600);
+    });
+
+    it("signInvitationSelectionJwt lives 600 seconds", () => {
+      const payload = decode(realService.signInvitationSelectionJwt({ userId: TEST_IDS.userId }));
+
+      expect(payload).toMatchObject({ userId: TEST_IDS.userId, scope: "invitation-selection" });
+      expect(payload.expiration).toBeUndefined();
+      expect(payload.exp - payload.iat).toBe(600);
+    });
+  });
+
+  describe("refresh durations", () => {
+    it("reads refreshIdle and refreshMax in seconds", () => {
+      expect(service.refreshIdleSeconds).toBe(2592000);
+      expect(service.refreshMaxSeconds).toBe(31536000);
     });
   });
 
@@ -630,7 +579,7 @@ describe("SecurityService", () => {
 
     beforeEach(() => {
       cls = new ClsService(new AsyncLocalStorage());
-      systemService = new SecurityService(mockJwtService, cls);
+      systemService = new SecurityService(mockJwtService, cls, mockConfigService);
     });
 
     it("sets rbacSystem only inside fn and keeps the outer CLS values", async () => {
@@ -680,6 +629,7 @@ describe("SecurityService", () => {
           SecurityService,
           { provide: JwtService, useValue: mockJwtService },
           { provide: ClsService, useValue: mockClsService },
+          { provide: ConfigService, useValue: mockConfigService },
           { provide: RbacRoleLoader, useValue: loader },
         ],
       }).compile();

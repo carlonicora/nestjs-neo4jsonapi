@@ -12,6 +12,7 @@ import {
   INNER_AI_SOURCE_QUERY,
 } from "../common/repositories/handbook.ai-source-query.provider";
 import { BaseConfigInterface, ConfigJwtInterface } from "../config/interfaces";
+import { validateJwtDurations } from "../config/jwt-durations";
 
 // Import all core modules
 import { BlockNoteModule } from "./blocknote/blocknote.module";
@@ -59,9 +60,10 @@ function getCoreModules(queueIds: string[] = [], securityService?: Type<Security
       inject: [ConfigService],
       useFactory: (configService: ConfigService<BaseConfigInterface>) => {
         const jwt = configService.get<ConfigJwtInterface>("jwt");
+        const durations = validateJwtDurations(jwt);
         return {
-          secret: jwt?.secret,
-          signOptions: { expiresIn: jwt?.expiresIn as any },
+          secret: jwt.secret,
+          signOptions: { expiresIn: durations.expiresInSeconds },
         };
       },
     }),

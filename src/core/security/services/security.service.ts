@@ -1,8 +1,11 @@
 import { ForbiddenException, Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import * as bcrypt from "bcryptjs";
 import { ClsService } from "nestjs-cls";
 import { SystemRoles } from "../../../common/constants/system.roles";
+import { BaseConfigInterface } from "../../../config/interfaces";
+import { validateJwtDurations } from "../../../config/jwt-durations";
 import {
   RBAC_ROLES_CLS_KEY,
   RBAC_SYSTEM_CLS_KEY,
@@ -13,6 +16,12 @@ import { RbacAccessRegistry } from "../../../foundations/rbac/access/rbac-access
 import { RbacRoleLoader } from "../../../foundations/rbac/access/rbac-role.loader";
 
 type CompanyConfigurationsLike = { hasRole(role: string): boolean };
+
+/** Lifetime of the company- and invitation-selection tokens. */
+const SELECTION_TOKEN_SECONDS = 600;
+
+/** Pending 2FA token lifetime when `twoFactor.pendingTtl` is not configured. */
+const DEFAULT_PENDING_TOKEN_SECONDS = 300;
 
 export const hashPassword = async (password: string): Promise<string> => {
   const salt = await bcrypt.genSalt(10);
@@ -39,22 +48,31 @@ export class SecurityService {
   constructor(
     protected readonly jwtService: JwtService,
     protected readonly clsService: ClsService,
+    protected readonly configService: ConfigService<BaseConfigInterface>,
   ) {}
 
-  get refreshTokenExpiration(): Date {
-    return new Date(new Date().getTime() + 7 * 24 * 60 * 60 * 1000);
+  private get durations() {
+    return validateJwtDurations(this.configService.get("jwt"));
   }
 
-  get tokenExpiration(): Date {
-    return new Date(new Date().getTime() + 24 * 60 * 60 * 1000);
+  /** `jwt.refreshIdle` in seconds: the refresh token dies after this long unused. */
+  get refreshIdleSeconds(): number {
+    return this.durations.refreshIdleSeconds;
   }
 
+  /** `jwt.refreshMax` in seconds: the refresh token dies this long after the session started. */
+  get refreshMaxSeconds(): number {
+    return this.durations.refreshMaxSeconds;
+  }
+
+  /** Signs the sign-in token; its lifetime is the JwtModule default (`jwt.expiresIn`). */
   signJwt(params: {
     userId: string;
     roles: string[];
     companyId: string;
     features: string[];
     userName?: string;
+    sessionId: string;
   }): string {
     return this.jwtService.sign({
       userId: params.userId,
@@ -62,32 +80,28 @@ export class SecurityService {
       companyId: params.companyId,
       features: params.features,
       userName: params.userName,
-      expiration: this.tokenExpiration,
+      sid: params.sessionId,
     });
-  }
-
-  get invitationSelectionTokenExpiration(): Date {
-    return new Date(new Date().getTime() + 10 * 60 * 1000);
   }
 
   signInvitationSelectionJwt(params: { userId: string }): string {
-    return this.jwtService.sign({
-      userId: params.userId,
-      scope: "invitation-selection",
-      expiration: this.invitationSelectionTokenExpiration,
-    });
-  }
-
-  get companySelectionTokenExpiration(): Date {
-    return new Date(new Date().getTime() + 10 * 60 * 1000);
+    return this.jwtService.sign(
+      {
+        userId: params.userId,
+        scope: "invitation-selection",
+      },
+      { expiresIn: SELECTION_TOKEN_SECONDS },
+    );
   }
 
   signCompanySelectionJwt(params: { userId: string }): string {
-    return this.jwtService.sign({
-      userId: params.userId,
-      scope: "company-selection",
-      expiration: this.companySelectionTokenExpiration,
-    });
+    return this.jwtService.sign(
+      {
+        userId: params.userId,
+        scope: "company-selection",
+      },
+      { expiresIn: SELECTION_TOKEN_SECONDS },
+    );
   }
 
   decodeJwt(token: string): any {
@@ -210,7 +224,7 @@ export class SecurityService {
 
   /**
    * Generate a pending JWT for 2FA flows.
-   * This token has limited access and a short TTL (5 minutes).
+   * This token has limited access and lives `twoFactor.pendingTtl` seconds (default 300).
    * It includes the userId and indicates that 2FA verification is required.
    *
    * @param params - The parameters for the pending JWT
@@ -219,15 +233,17 @@ export class SecurityService {
    * @returns The signed pending JWT
    */
   signPendingJwt(params: { userId: string; pendingId: string }): string {
-    const expiration = new Date(new Date().getTime() + 5 * 60 * 1000); // 5 minutes
+    const expiresIn = this.configService.get("twoFactor")?.pendingTtl ?? DEFAULT_PENDING_TOKEN_SECONDS;
 
-    return this.jwtService.sign({
-      userId: params.userId,
-      pendingId: params.pendingId,
-      pending: true,
-      type: "pending_2fa",
-      expiration: expiration,
-    });
+    return this.jwtService.sign(
+      {
+        userId: params.userId,
+        pendingId: params.pendingId,
+        pending: true,
+        type: "pending_2fa",
+      },
+      { expiresIn },
+    );
   }
 
   /**
@@ -240,12 +256,5 @@ export class SecurityService {
    */
   isPendingToken(payload: any): boolean {
     return payload?.pending === true && payload?.type === "pending_2fa";
-  }
-
-  /**
-   * Get the expiration time for pending 2FA tokens (5 minutes).
-   */
-  get pendingTokenExpiration(): Date {
-    return new Date(new Date().getTime() + 5 * 60 * 1000);
   }
 }

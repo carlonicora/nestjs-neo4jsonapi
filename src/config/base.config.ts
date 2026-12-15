@@ -367,7 +367,9 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
     },
     jwt: {
       secret: process.env.JWT_SECRET || "",
-      expiresIn: process.env.JWT_EXPIRES_IN || "1h",
+      expiresIn: process.env.JWT_EXPIRES_IN || "15m",
+      refreshIdle: process.env.JWT_REFRESH_IDLE || "30d",
+      refreshMax: process.env.JWT_REFRESH_MAX || "365d",
     },
     vapid: {
       publicKey: process.env.VAPID_PUBLIC_KEY || "",

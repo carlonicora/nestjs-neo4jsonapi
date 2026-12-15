@@ -46,6 +46,18 @@ describe("AuthRepository.resetPassword OAuth revocation", () => {
     expect(query).toMatch(/WITH user\s+CALL/);
   });
 
+  it("ends every sign-in session of the user after the OAuth revocation", async () => {
+    await repository.resetPassword({ userId: "user-1", password: "new-hash" });
+
+    const { query } = neo4j.writeOne.mock.calls[0][0];
+    const sessionDelete =
+      "CALL { WITH user OPTIONAL MATCH (user)-[:HAS_AUTH]->(reset_auth:Auth) DETACH DELETE reset_auth }";
+    const revoke = query.indexOf("OAuthRefreshToken");
+    const deleteAt = query.indexOf(sessionDelete);
+    expect(deleteAt).toBeGreaterThan(revoke);
+    expect(deleteAt).toBeLessThan(query.indexOf("RETURN user"));
+  });
+
   it("revokes tokens of every company (no company filter on the tokens)", async () => {
     await repository.resetPassword({ userId: "user-1", password: "new-hash" });
 

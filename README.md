@@ -217,7 +217,9 @@ CACHE_SKIP_PATTERNS=/access,/auth,/notifications,/websocket,/version
 
 # JWT Authentication
 JWT_SECRET=your-jwt-secret
-JWT_EXPIRES_IN=1h
+JWT_EXPIRES_IN=15m
+JWT_REFRESH_IDLE=30d
+JWT_REFRESH_MAX=365d
 
 # Auth
 ALLOW_REGISTRATION=true

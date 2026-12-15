@@ -153,10 +153,14 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
 
   async findCurrentAuth(): Promise<JsonApiSingleDocument> {
     const token = this.clsService.get("token");
+    const payload = this.security.decodeJwt(token);
 
-    const auth: Auth = await this.authRepository.findByToken({
-      token: token,
-    });
+    // A token carrying `sid` names its session directly; an older token without it
+    // falls back to matching the stored token.
+    const auth: Auth =
+      payload?.sid && payload?.userId
+        ? await this.authRepository.findBySessionId({ sessionId: payload.sid, userId: payload.userId })
+        : await this.authRepository.findByToken({ token: token });
 
     if (!auth) throw new HttpException("Auth not found", HttpStatus.NOT_FOUND);
 
@@ -165,8 +169,11 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
     return await this.jsonApiService.buildSingle(this.descriptor.model, auth);
   }
 
-  async createAuth(params: { user: User; refreshToken?: string }): Promise<Auth> {
+  async createAuth(params: { user: User; refreshToken?: string; startedAt?: Date }): Promise<Auth> {
     const userId = params.user.id;
+    // The session id is minted before signing so the sign-in token can carry it as `sid`.
+    const authId = randomUUID();
+    const startedAt = params.startedAt ?? new Date();
     const roles = params.user.role?.map((role: Role) => role.id) ?? [];
     const companyId = params.user.company?.id;
     const features = params.user.company?.feature?.map((feature) => feature.id) ?? [];
@@ -177,6 +184,7 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
       companyId: companyId,
       features: features,
       userName: params.user.name,
+      sessionId: authId,
     });
 
     // A fresh login cancels a pending account deletion (refresh never reaches here).
@@ -185,14 +193,14 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
       : undefined;
 
     const auth = await this.authRepository.createSession({
-      authId: randomUUID(),
+      authId: authId,
       userId: params.user.id,
       token: token,
       // Pin the session to the same company whose roles were just signed into the
       // JWT: a user who belongs to more than one company must not get a payload
       // whose company and roles come from different memberships.
       companyId: companyId,
-      expiration: this.security.refreshTokenExpiration,
+      startedAt: startedAt,
       ...(deletionCancelled ? { deletionCancelled: true } : {}),
     });
 
@@ -205,8 +213,12 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
     return auth;
   }
 
-  async createToken(params: { user: User; refreshToken?: string }): Promise<JsonApiSingleDocument> {
-    const auth = await this.createAuth({ user: params.user, refreshToken: params.refreshToken });
+  async createToken(params: { user: User; refreshToken?: string; startedAt?: Date }): Promise<JsonApiSingleDocument> {
+    const auth = await this.createAuth({
+      user: params.user,
+      refreshToken: params.refreshToken,
+      startedAt: params.startedAt,
+    });
 
     // Building the token response acts for the system on the user's account (spec §5.7): the CLS
     // user is set in a nested context, never in the live request context.
@@ -252,7 +264,9 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
       companyId: companyId,
     });
 
-    if (!user) throw new Error("User not found");
+    // A deactivated or deleted account loses its sessions at the next refresh.
+    if (!user || user.isDeleted || !user.isActive)
+      throw new HttpException("Invalid refresh token", HttpStatus.UNAUTHORIZED);
 
     const userId = user.id;
     const roles = user.role?.map((role: Role) => role.id) ?? [];
@@ -264,6 +278,7 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
       companyId: user.company?.id,
       features: features,
       userName: user.name,
+      sessionId: auth.id,
     });
 
     auth = await this.authRepository.refreshToken({
@@ -385,7 +400,31 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
     if (!user?.company?.id || user.company.id !== params.companyId)
       throw new HttpException("User does not belong to this company", HttpStatus.FORBIDDEN);
 
-    return await this.createToken({ user: user });
+    if (user.isDeleted || !user.isActive) throw new HttpException("Invalid session", HttpStatus.UNAUTHORIZED);
+
+    const token: string = this.clsService.get("token");
+    const payload = this.security.decodeJwt(token);
+
+    // At login, with a company-selection token: no session exists yet, this is the first one.
+    if (payload?.scope === "company-selection") return await this.createToken({ user: user });
+
+    // A switch from a live session keeps that session's start, so it never resets the ceiling,
+    // and refuses a session that was logged out, idle-expired or is past its ceiling.
+    const source = await this.authRepository.findLiveSessionStart({
+      sessionId: payload?.sid,
+      token: token,
+      userId: userId,
+    });
+
+    if (!source) throw new HttpException("Invalid session", HttpStatus.UNAUTHORIZED);
+
+    const result = await this.createToken({ user: user, startedAt: new Date(source.startedAt) });
+
+    // The source gets a short grace instead of an immediate delete, so another tab or a page
+    // load still holding its refresh token in that minute refreshes instead of being refused.
+    await this.authRepository.expireSession({ authId: source.id, userId: userId, seconds: 60 });
+
+    return result;
   }
 
   /**
@@ -598,7 +637,20 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
   }
 
   async deleteByToken(params: { token: string }): Promise<void> {
-    await this.authRepository.deleteByToken(params);
+    const payload = this.security.decodeJwt(params.token);
+
+    // A token carrying `sid` ends its own session, scoped to its user; an older token
+    // without it falls back to matching the stored token.
+    if (payload?.sid && payload?.userId) {
+      await this.authRepository.deleteByToken({
+        token: params.token,
+        sessionId: payload.sid,
+        userId: payload.userId,
+      });
+      return;
+    }
+
+    await this.authRepository.deleteByToken({ token: params.token });
   }
 
   async startResetPassword(email: string, lng?: string) {

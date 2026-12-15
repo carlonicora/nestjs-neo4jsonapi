@@ -11,7 +11,7 @@ import { AuthCode, AuthCodeDescriptor } from "../../entities/auth.code";
 import { authMeta } from "../../entities/auth.meta";
 import { authCodeMeta } from "../../entities/auth.code.meta";
 import { RoleId } from "../../../../common/constants/system.roles";
-import { effectivePermissionCypher } from "../../../module/queries/feature.module.query";
+import { adminModuleQuery, effectivePermissionCypher } from "../../../module/queries/feature.module.query";
 
 // Mock crypto.randomUUID
 vi.mock("crypto", () => ({
@@ -33,14 +33,21 @@ const createMockNeo4jService = () => ({
   readOne: vi.fn(),
   readMany: vi.fn(),
   read: vi.fn(),
+  readScalars: vi.fn(),
   initQuery: vi.fn(),
   executeInTransaction: vi.fn(),
 });
 
 const createMockSecurityService = () => ({
-  refreshTokenExpiration: new Date("2025-02-01T00:00:00Z"),
-  tokenExpiration: new Date("2025-01-02T00:00:00Z"),
+  refreshIdleSeconds: 2592000,
+  refreshMaxSeconds: 31536000,
+  recordAccess: vi.fn(() => "true"),
 });
+
+const CEILING = "coalesce(auth.startedAt, auth.createdAt) + duration({seconds: $maxSeconds})";
+const SESSION_CEILING = "datetime($startedAt) + duration({seconds: $maxSeconds}) AS ceiling";
+const SESSION_EXPIRATION =
+  "expiration: CASE WHEN datetime() + duration({seconds: $idleSeconds}) < ceiling THEN datetime() + duration({seconds: $idleSeconds}) ELSE ceiling END";
 
 const createMockClsService = () => ({
   get: vi.fn(),
@@ -317,6 +324,21 @@ describe("AuthRepository", () => {
       expect(mockQuery.query).toContain("DETACH DELETE auth");
       expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
     });
+
+    it("deletes the session by id, scoped to its user, when the token carries a session id", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await repository.deleteByToken({ token: "test-token", sessionId: TEST_IDS.authId, userId: TEST_IDS.userId });
+
+      expect(mockQuery.queryParams).toMatchObject({ searchValue: TEST_IDS.authId, userId: TEST_IDS.userId });
+      expect(mockQuery.query).toContain("MATCH (auth:Auth {id: $searchValue})");
+      expect(mockQuery.query).toContain("MATCH (:User {id: $userId})-[:HAS_AUTH]->(auth)");
+      expect(mockQuery.query).toContain("DETACH DELETE auth");
+      expect(securityService.recordAccess).toHaveBeenCalledWith(expect.objectContaining({ action: "delete" }));
+      expect(mockQuery.query).not.toContain("{token: $token}");
+    });
   });
 
   describe("createCode", () => {
@@ -362,8 +384,21 @@ describe("AuthRepository", () => {
       });
       expect(mockQuery.query).toContain("MATCH (auth:Auth {id: $authId})");
       expect(mockQuery.query).toContain("SET auth.token = $token");
-      expect(mockQuery.query).toContain("auth.expiration = datetime($expiration)");
+      expect(mockQuery.query).toContain(`WITH auth, ${CEILING} AS ceiling`);
+      expect(mockQuery.query).toContain(
+        "auth.expiration = CASE WHEN datetime() + duration({seconds: $idleSeconds}) < ceiling THEN datetime() + duration({seconds: $idleSeconds}) ELSE ceiling END",
+      );
       expect(result).toEqual(MOCK_AUTH);
+    });
+
+    it("refuses a session past its ceiling", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(null);
+
+      await repository.refreshToken({ authId: TEST_IDS.authId, token: "new-token" });
+
+      expect(mockQuery.query).toContain(`WHERE auth.expiration > datetime() AND ${CEILING} > datetime()`);
     });
 
     it("should never extend an Auth that has already expired", async () => {
@@ -405,6 +440,17 @@ describe("AuthRepository", () => {
 
       expect(mockQuery.query).toContain("WHERE auth.expiration > datetime()");
       expect(result).toBeNull();
+    });
+
+    it("never matches a session past its ceiling", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.readOne.mockResolvedValue(null);
+
+      await repository.findByRefreshToken({ authId: TEST_IDS.authId });
+
+      expect(mockQuery.query).toContain(`WHERE auth.expiration > datetime() AND ${CEILING} > datetime()`);
+      expect(mockQuery.queryParams).toMatchObject({ maxSeconds: 31536000 });
     });
   });
 
@@ -467,20 +513,62 @@ describe("AuthRepository", () => {
   });
 
   describe("findByToken", () => {
-    it("should find auth by token with all relationships", async () => {
+    it("finds the session by token through the shared loader, with its company's modules", async () => {
       const firstQuery = createMockQuery();
       const secondQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValueOnce(firstQuery).mockReturnValueOnce(secondQuery);
-      neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
+      neo4jService.readOne.mockResolvedValue(MOCK_AUTH);
       neo4jService.readMany.mockResolvedValue([]);
 
       const result = await repository.findByToken({ token: "test-token" });
 
-      expect(firstQuery.queryParams).toMatchObject({
-        token: "test-token",
-      });
-      expect(firstQuery.query).toContain("MATCH (auth:Auth {token: $token})<-[:HAS_AUTH]-(auth_user:User)");
+      expect(firstQuery.queryParams).toMatchObject({ searchValue: "test-token", userId: null });
+      expect(firstQuery.query).toContain("MATCH (auth:Auth {token: $searchValue})");
+      expect(firstQuery.query).toContain("MATCH (auth)<-[:HAS_AUTH]-(auth_user:User)");
+      expect(firstQuery.query).toContain("WHERE $userId IS NULL OR auth_user.id = $userId");
+      expect(secondQuery.queryParams).toEqual({ companyId: TEST_IDS.companyId, userId: TEST_IDS.userId });
+      expect(secondQuery.query).toContain(
+        "MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company {id: $companyId})",
+      );
+      expect(neo4jService.writeOne).not.toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+
+    it("returns null when no session matches", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.readOne.mockResolvedValue(null);
+
+      await expect(repository.findByToken({ token: "gone" })).resolves.toBeNull();
+      expect(neo4jService.readMany).not.toHaveBeenCalled();
+    });
+
+    it("loads an administrator without a company through the platform membership", async () => {
+      const firstQuery = createMockQuery();
+      const secondQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValueOnce(firstQuery).mockReturnValueOnce(secondQuery);
+      neo4jService.readOne.mockResolvedValue({
+        ...MOCK_AUTH,
+        user: { id: TEST_IDS.userId, role: [{ id: RoleId.Administrator }], company: undefined },
+      });
+      neo4jService.readMany.mockResolvedValue([]);
+
+      await repository.findByToken({ token: "test-token" });
+
+      expect(secondQuery.queryParams).toEqual({ searchValue: TEST_IDS.userId });
+      expect(secondQuery.query).toBe(adminModuleQuery);
+    });
+
+    it("gives a user without a company and without the administrator role no modules", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.readOne.mockResolvedValue({
+        ...MOCK_AUTH,
+        user: { id: TEST_IDS.userId, role: [{ id: TEST_IDS.roleId }], company: undefined },
+      });
+
+      const result = await repository.findByToken({ token: "test-token" });
+
+      expect(neo4jService.readMany).not.toHaveBeenCalled();
+      expect(result.user.module).toEqual([]);
     });
   });
 
@@ -557,7 +645,8 @@ describe("AuthRepository", () => {
       });
       expect(mockQuery.query).toContain("MATCH (user:User {id: $userId})");
       expect(mockQuery.query).toContain("MATCH (user)-[:HAS_AUTH]->(auth:Auth)");
-      expect(mockQuery.query).toContain("WHERE auth.expiration < datetime()");
+      expect(mockQuery.query).toContain(`WHERE auth.expiration < datetime() OR ${CEILING} < datetime()`);
+      expect(mockQuery.queryParams).toMatchObject({ maxSeconds: 31536000 });
       expect(mockQuery.query).toContain("DETACH DELETE auth");
       expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
     });
@@ -573,7 +662,7 @@ describe("AuthRepository", () => {
         company: undefined,
       } as any);
 
-      await repository.createSession({ authId: "a1", userId: TEST_IDS.userId, token: "t", expiration: new Date() });
+      await repository.createSession({ authId: "a1", userId: TEST_IDS.userId, token: "t" });
 
       const query = neo4jService.writeOne.mock.calls[0][0].query as string;
       expect(query).toContain("collect(DISTINCT auth_user_role) AS auth_user_roles");
@@ -583,6 +672,162 @@ describe("AuthRepository", () => {
       );
       expect(query).toContain("RETURN auth, auth_user, auth_user_role, auth_user_module");
       expect(query).not.toContain("OPTIONAL MATCH (auth_user_role)-[perm:HAS_PERMISSIONS]");
+    });
+
+    it("writes the given startedAt on the administrator branch", async () => {
+      neo4jService.initQuery.mockReturnValue({ query: "", queryParams: {} });
+      neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
+      vi.spyOn(repository, "findUserById").mockResolvedValue({
+        id: TEST_IDS.userId,
+        role: [{ id: RoleId.Administrator }],
+        company: undefined,
+      } as any);
+      const startedAt = new Date("2025-01-01T10:00:00Z");
+
+      await repository.createSession({ authId: "a1", userId: TEST_IDS.userId, token: "t", startedAt });
+
+      const { query, queryParams } = neo4jService.writeOne.mock.calls[0][0];
+      expect(query).toContain("startedAt: datetime($startedAt)");
+      expect(query).toContain(SESSION_CEILING);
+      expect(query).toContain(SESSION_EXPIRATION);
+      expect(queryParams).toMatchObject({
+        startedAt: startedAt.toISOString(),
+        idleSeconds: securityService.refreshIdleSeconds,
+        maxSeconds: securityService.refreshMaxSeconds,
+      });
+      expect(queryParams).not.toHaveProperty("expiration");
+    });
+
+    it("writes the given startedAt on the company branch", async () => {
+      neo4jService.initQuery.mockImplementation(() => ({ query: "", queryParams: {} }));
+      neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
+      neo4jService.readMany.mockResolvedValue([]);
+      vi.spyOn(repository, "findUserById").mockResolvedValue(MOCK_USER as any);
+      const startedAt = new Date("2025-01-01T10:00:00Z");
+
+      await repository.createSession({ authId: "a1", userId: TEST_IDS.userId, token: "t", startedAt });
+
+      const { query, queryParams } = neo4jService.writeOne.mock.calls[0][0];
+      expect(query).toContain("startedAt: datetime($startedAt)");
+      expect(query).toContain(SESSION_CEILING);
+      expect(query).toContain(SESSION_EXPIRATION);
+      expect(queryParams).toMatchObject({
+        startedAt: startedAt.toISOString(),
+        idleSeconds: securityService.refreshIdleSeconds,
+        maxSeconds: securityService.refreshMaxSeconds,
+      });
+      expect(queryParams).not.toHaveProperty("expiration");
+    });
+
+    it("starts the session now when no startedAt is given", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2025-03-01T12:00:00Z"));
+      try {
+        neo4jService.initQuery.mockImplementation(() => ({ query: "", queryParams: {} }));
+        neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
+        neo4jService.readMany.mockResolvedValue([]);
+        vi.spyOn(repository, "findUserById").mockResolvedValue(MOCK_USER as any);
+
+        await repository.createSession({
+          authId: "a1",
+          userId: TEST_IDS.userId,
+          token: "t",
+        });
+
+        expect(neo4jService.writeOne.mock.calls[0][0].queryParams.startedAt).toBe("2025-03-01T12:00:00.000Z");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("findBySessionId", () => {
+    it("finds the session by id, scoped to its user, through the shared loader", async () => {
+      const firstQuery = createMockQuery();
+      const secondQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValueOnce(firstQuery).mockReturnValueOnce(secondQuery);
+      neo4jService.readOne.mockResolvedValue(MOCK_AUTH);
+      neo4jService.readMany.mockResolvedValue([]);
+
+      const result = await repository.findBySessionId({ sessionId: TEST_IDS.authId, userId: TEST_IDS.userId });
+
+      expect(neo4jService.initQuery).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ serialiser: expect.anything() }),
+      );
+      expect(firstQuery.queryParams).toMatchObject({ searchValue: TEST_IDS.authId, userId: TEST_IDS.userId });
+      expect(firstQuery.query).toContain("MATCH (auth:Auth {id: $searchValue})");
+      expect(firstQuery.query).toContain("WHERE $userId IS NULL OR auth_user.id = $userId");
+      expect(firstQuery.query).toContain(
+        "RETURN auth, auth_user, auth_user_role, auth_user_company, auth_user_company_feature, auth_user_company_configuration",
+      );
+      expect(secondQuery.query).toContain(
+        "MATCH (user:User {id: $userId})-[:BELONGS_TO]->(company:Company {id: $companyId})",
+      );
+      expect(result).toBeDefined();
+    });
+  });
+
+  describe("findLiveSessionStart", () => {
+    it("reads the live session by id and user, within expiry and ceiling", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.readScalars.mockResolvedValue([{ id: TEST_IDS.authId, startedAt: "2025-01-01T10:00:00.000Z" }]);
+
+      const result = await repository.findLiveSessionStart({
+        sessionId: TEST_IDS.authId,
+        token: "tok",
+        userId: TEST_IDS.userId,
+      });
+
+      const { query, queryParams, map } = neo4jService.readScalars.mock.calls[0][0];
+      expect(query).toContain("MATCH (auth:Auth {id: $searchValue})");
+      expect(query).toContain("MATCH (auth)<-[:HAS_AUTH]-(:User {id: $userId})");
+      expect(query).toContain(`WHERE auth.expiration > datetime() AND ${CEILING} > datetime()`);
+      expect(query).toContain("RETURN auth.id AS id, coalesce(auth.startedAt, auth.createdAt) AS startedAt");
+      expect(queryParams).toMatchObject({
+        searchValue: TEST_IDS.authId,
+        userId: TEST_IDS.userId,
+        maxSeconds: 31536000,
+      });
+      expect(map({ id: "x", startedAt: "2025-01-01T10:00:00.000Z" })).toEqual({
+        id: "x",
+        startedAt: "2025-01-01T10:00:00.000Z",
+      });
+      expect(result).toEqual({ id: TEST_IDS.authId, startedAt: "2025-01-01T10:00:00.000Z" });
+    });
+
+    it("reads the live session by token and user when no session id is given", async () => {
+      neo4jService.initQuery.mockReturnValue(createMockQuery());
+      neo4jService.readScalars.mockResolvedValue([]);
+
+      const result = await repository.findLiveSessionStart({ token: "tok", userId: TEST_IDS.userId });
+
+      const { query, queryParams } = neo4jService.readScalars.mock.calls[0][0];
+      expect(query).toContain("MATCH (auth:Auth {token: $searchValue})");
+      expect(query).toContain("MATCH (auth)<-[:HAS_AUTH]-(:User {id: $userId})");
+      expect(queryParams).toMatchObject({ searchValue: "tok", userId: TEST_IDS.userId });
+      expect(result).toBeNull();
+    });
+  });
+
+  describe("expireSession", () => {
+    it("moves the session's expiration to now plus the given seconds, scoped to its user", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await repository.expireSession({ authId: TEST_IDS.authId, userId: TEST_IDS.userId, seconds: 60 });
+
+      expect(mockQuery.queryParams).toMatchObject({
+        searchValue: TEST_IDS.authId,
+        userId: TEST_IDS.userId,
+        seconds: 60,
+      });
+      expect(mockQuery.query).toContain("MATCH (auth:Auth {id: $searchValue})");
+      expect(mockQuery.query).toContain("MATCH (:User {id: $userId})-[:HAS_AUTH]->(auth)");
+      expect(mockQuery.query).toContain("SET auth.expiration = datetime() + duration({seconds: $seconds})");
+      expect(securityService.recordAccess).toHaveBeenCalledWith(expect.objectContaining({ action: "update" }));
+      expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
     });
   });
 
@@ -656,7 +901,7 @@ describe("AuthRepository", () => {
   });
 
   describe("Service Integration", () => {
-    it("should use SecurityService for token expiration", async () => {
+    it("should use SecurityService for the idle and max windows", async () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.writeOne.mockResolvedValue(MOCK_AUTH);
@@ -666,7 +911,11 @@ describe("AuthRepository", () => {
         token: "new-token",
       });
 
-      expect(mockQuery.queryParams.expiration).toBe(securityService.refreshTokenExpiration.toISOString());
+      expect(mockQuery.queryParams).toMatchObject({
+        idleSeconds: securityService.refreshIdleSeconds,
+        maxSeconds: securityService.refreshMaxSeconds,
+      });
+      expect(mockQuery.queryParams).not.toHaveProperty("expiration");
     });
   });
 });
