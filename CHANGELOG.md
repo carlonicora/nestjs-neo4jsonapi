@@ -1,3 +1,9 @@
+## [8.53.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.52.0...v8.53.0) (2026-12-15)
+
+### 🚀 Features
+
+* **auth:** each token has one expiry, its JWT exp: the sign-in token lasts JWT_EXPIRES_IN (default 15m), and the refresh token slides by JWT_REFRESH_IDLE (default 30d) up to JWT_REFRESH_MAX (default 365d) from login, checked at boot; the token carries its session id (sid), so logout and the current session find the session by id; a company switch keeps the session start and ends the old session 60 seconds later; refresh refuses an inactive or deleted user, and a password reset ends every session of the user; an administrator without a company no longer crashes the session lookup; the SecurityService expiry getters are removed ([358b36a](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/358b36afeb79b3cfd44d44c2d1408c00b7b7f96f))
+
 ## [8.52.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.51.2...v8.52.0) (2026-12-15)
 
 ### 🚀 Features
