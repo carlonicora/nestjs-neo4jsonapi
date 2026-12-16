@@ -1,3 +1,9 @@
+## [8.53.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.53.0...v8.53.1) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* **chunk:** chunk queries keep to the caller's company through buildDescriptorMatch, and reads of related content apply the read rule; chunks are created only for a content type whose descriptor declares aiStatus, and an app that lists a content type without it stops at boot; the stuck-run sweep closes a run as Failed or failed, matching the spelling it found, and skips global types; content waiting for credits is saved as pending_credits when its owner uses lowercase statuses, else PendingCredits; a failed chunk job marks its content failed instead of throwing, and a stalled job does not run twice ([60ea57b](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/60ea57b6afc13ec36b7af2316d00829eae42959f))
+
 ## [8.53.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.52.0...v8.53.0) (2026-12-15)
 
 ### 🚀 Features
