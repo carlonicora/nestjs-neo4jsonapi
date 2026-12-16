@@ -95,6 +95,7 @@ describe("ChunkService", () => {
   const createMockChunkRepository = () => ({
     findChunkById: vi.fn(),
     findChunks: vi.fn(),
+    getChunksInProgress: vi.fn(),
     findChunkByContentIdAndType: vi.fn(),
     findStaleFinalisationRuns: vi.fn().mockResolvedValue([]),
     closeFinalisationRun: vi.fn().mockResolvedValue(true),
@@ -102,6 +103,7 @@ describe("ChunkService", () => {
     createChunk: vi.fn(),
     deleteChunksByNodeType: vi.fn(),
     updateStatus: vi.fn(),
+    markOwnerPendingCredits: vi.fn().mockResolvedValue(true),
     updateDates: vi.fn(),
     enrichContentAndEmbedBatch: vi.fn(),
     clearFinalisationClaim: vi.fn(),
@@ -109,6 +111,7 @@ describe("ChunkService", () => {
     claimFinalisationRun: vi.fn().mockResolvedValue(true),
     releaseFinalisationRun: vi.fn(),
     clearFinalisationRun: vi.fn(),
+    isOwnerCandidate: vi.fn().mockReturnValue(true),
   });
 
   const createMockAtomicFactService = () => ({
@@ -193,6 +196,68 @@ describe("ChunkService", () => {
   describe("constructor", () => {
     it("should create the service", () => {
       expect(service).toBeDefined();
+    });
+  });
+
+  // Config: contentTypes ["Content", "Unfinalised"]; only "Content" has a finalisation job.
+  describe("onApplicationBootstrap", () => {
+    it("starts when every configured content type with a finalisation job can own chunks", () => {
+      expect(() => service.onApplicationBootstrap()).not.toThrow();
+      expect(chunkRepository.isOwnerCandidate).toHaveBeenCalledWith("Content");
+    });
+
+    it("refuses to start, naming the type, when one cannot own chunks", () => {
+      chunkRepository.isOwnerCandidate.mockReturnValue(false);
+
+      expect(() => service.onApplicationBootstrap()).toThrow(
+        "content type(s) Content in contentTypes.types have a finalisation job but cannot own chunks",
+      );
+    });
+
+    // phlow lists DiscussionReply (no aiStatus, never chunked) for content reads: it has no job.
+    it("does not check a listed type the pipeline never finalises", () => {
+      chunkRepository.isOwnerCandidate.mockImplementation((type: string) => type === "Content");
+
+      expect(() => service.onApplicationBootstrap()).not.toThrow();
+      expect(chunkRepository.isOwnerCandidate).not.toHaveBeenCalledWith("Unfinalised");
+    });
+  });
+
+  describe("failChunk", () => {
+    it("marks the chunk failed, so it no longer holds its content's finalisation back", async () => {
+      await service.failChunk({ chunkId: TEST_IDS.chunkId });
+
+      expect(chunkRepository.updateStatus).toHaveBeenCalledExactlyOnceWith({
+        id: TEST_IDS.chunkId,
+        aiStatus: AiStatus.Failed,
+      });
+    });
+  });
+
+  describe("deferChunkForCredits", () => {
+    const params = { chunkId: TEST_IDS.chunkId, contentId: "content-1", contentType: "Document" };
+
+    it("marks the chunk pending_credits, then rolls the deferral up to its owner", async () => {
+      await service.deferChunkForCredits(params);
+
+      expect(chunkRepository.updateStatus).toHaveBeenCalledWith({
+        id: TEST_IDS.chunkId,
+        aiStatus: AiStatus.PendingCredits,
+      });
+      expect(chunkRepository.markOwnerPendingCredits).toHaveBeenCalledWith({ id: "content-1", nodeType: "Document" });
+      expect(chunkRepository.updateStatus.mock.invocationCallOrder[0]).toBeLessThan(
+        chunkRepository.markOwnerPendingCredits.mock.invocationCallOrder[0],
+      );
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("keeps the chunk-level marker and logs when no owner was marked", async () => {
+      chunkRepository.markOwnerPendingCredits.mockResolvedValueOnce(false);
+
+      await service.deferChunkForCredits(params);
+
+      expect(chunkRepository.updateStatus).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('no owner "Document" content-1 marked'));
     });
   });
 
@@ -332,6 +397,18 @@ describe("ChunkService", () => {
       const result = await service.findChunks({ id: TEST_IDS.contentId, nodeType: "Article" });
 
       expect(chunkRepository.findChunks).toHaveBeenCalledWith({ id: TEST_IDS.contentId, nodeType: "Article" });
+      expect(result).toBe(chunks);
+    });
+  });
+
+  describe("getChunksInProgress", () => {
+    it("delegates to the repository", async () => {
+      const chunks = [{ id: "chunk-1" }] as Chunk[];
+      chunkRepository.getChunksInProgress.mockResolvedValue(chunks);
+
+      const result = await service.getChunksInProgress({ id: TEST_IDS.contentId, nodeType: "Article" });
+
+      expect(chunkRepository.getChunksInProgress).toHaveBeenCalledWith({ id: TEST_IDS.contentId, nodeType: "Article" });
       expect(result).toBe(chunks);
     });
   });

@@ -11,8 +11,10 @@ const JOB = "chunk-finalisation-run-sweep";
 /**
  * Every 10 minutes, worker only: closes the content finalisation runs whose job died (a worker
  * killed mid-run with no `failed` event, a job lost from Redis, a job queued before run tokens
- * existed), so content never stays `in_progress` / `summarising` forever. The closed node is set
- * to `failed`; a retry is a new run, started by re-ingesting the content.
+ * existed), so content never stays open forever: `in_progress` / `summarising`, or `Pending` /
+ * `Summarising` for owners that store the capitalised entity vocabulary. The closed node is set to
+ * `failed` or `Failed`, matching the vocabulary its open status used; a retry is a new run, started
+ * by re-ingesting the content.
  *
  * A second run is harmless: a closed node is no longer open, so the next sweep does not select it,
  * and the close itself re-checks the run's state under the node's write lock.

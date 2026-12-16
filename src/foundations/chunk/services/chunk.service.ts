@@ -1,6 +1,6 @@
 import { Document } from "@langchain/core/documents";
 import { getQueueToken } from "@nestjs/bullmq";
-import { Injectable } from "@nestjs/common";
+import { Injectable, OnApplicationBootstrap } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ModuleRef } from "@nestjs/core";
 import { Queue } from "bullmq";
@@ -43,7 +43,7 @@ export const FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 const LIVE_JOB_STATES = new Set(["waiting", "active", "delayed", "prioritized", "waiting-children"]);
 
 @Injectable()
-export class ChunkService {
+export class ChunkService implements OnApplicationBootstrap {
   private readonly jobNames: ConfigJobNamesInterface;
   private readonly contentTypes: string[];
   private readonly embeddingContext: ConfigEmbeddingContextInterface;
@@ -66,6 +66,37 @@ export class ChunkService {
     this.embeddingContext = configService.get("embeddingContext", { infer: true }) ?? {};
     this.contentTypes = configService.get("contentTypes", { infer: true })?.types ?? [];
     this.queueByContentType = configService.get("chunkQueues", { infer: true })?.queueByContentType ?? {};
+  }
+
+  /**
+   * Refuses to start when a configured content type (`contentTypes.types`) that the chunk pipeline
+   * finalises cannot own chunks (`ChunkRepository.isOwnerCandidate`: its descriptor declares no
+   * `aiStatus`). Such a type's chunks would be written and then refused by every by-id chunk read,
+   * with no error anywhere.
+   *
+   * "Finalises" means the type has a `process_<type>` job in `jobNames.process`, the same test
+   * `enqueueContentFinalisation` and `sweepStaleFinalisationRuns` apply. A listed type without one
+   * is never chunked by the pipeline (phlow's DiscussionReply, listed for content reads only) and
+   * is not checked.
+   *
+   * `onApplicationBootstrap`, not `onModuleInit`: feature modules register their models in their
+   * own `onModuleInit`, so the registry is complete only once every `onModuleInit` has run (the
+   * same reason `ModulePermissionAuditService` audits there).
+   */
+  onApplicationBootstrap(): void {
+    const missing = this.contentTypes.filter(
+      (type) => this.hasFinalisationJob(type) && !this.chunkRepository.isOwnerCandidate(type),
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `ChunkService: content type(s) ${missing.join(", ")} in contentTypes.types have a finalisation job but cannot own chunks: their descriptor declares no aiStatus field (or is not registered). Add an aiStatus field to each descriptor. Refusing to start.`,
+      );
+    }
+  }
+
+  /** True when `type` has a `process_<type>` finalisation job (exact key or lower case). */
+  private hasFinalisationJob(type: string): boolean {
+    return !!(this.jobNames.process[type] ?? this.jobNames.process[type.toLowerCase()]);
   }
 
   private isDeadlockError(error: any): boolean {
@@ -205,11 +236,51 @@ export class ChunkService {
   }
 
   /**
+   * Defers a chunk for lack of credits (spec §2): the chunk is marked `pending_credits` and the
+   * deferral is rolled up to its owning content node (`ChunkRepository.markOwnerPendingCredits`,
+   * spec §3.2), so the backlog lists it and approval re-processes it through the owner. `contentType`
+   * is the job's content type (the owner's label). An owner the repository cannot resolve or match
+   * keeps the chunk-level marker only, and is logged.
+   */
+  async deferChunkForCredits(params: { chunkId: string; contentId: string; contentType: string }): Promise<void> {
+    await this.chunkRepository.updateStatus({ id: params.chunkId, aiStatus: AiStatus.PendingCredits });
+    const marked = await this.chunkRepository.markOwnerPendingCredits({
+      id: params.contentId,
+      nodeType: params.contentType,
+    });
+    if (!marked) {
+      this.logger.warn(
+        `deferChunkForCredits: no owner "${params.contentType}" ${params.contentId} marked; the chunk keeps its own marker only`,
+      );
+    }
+  }
+
+  /**
+   * Ends a chunk whose `process_chunk` job failed: aiStatus `failed`. A failed chunk is no longer
+   * pending, so it stops holding its content's finalisation back: a sibling chunk that completes
+   * later claims and finalises the content (the graph of this chunk is missing, as when graph
+   * generation falls back to an empty analysis), and if none does, `sweepStaleFinalisationRuns`
+   * closes the content as failed once it is unwritten for `FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS`.
+   * A chunk that no longer exists matches nothing.
+   */
+  async failChunk(params: { chunkId: string }): Promise<void> {
+    await this.chunkRepository.updateStatus({ id: params.chunkId, aiStatus: AiStatus.Failed });
+  }
+
+  /**
    * The chunks of a content node, in order and without their embedding vectors: what a
    * content type's finalisation worker summarises.
    */
   async findChunks(params: { id: string; nodeType: string }): Promise<Chunk[]> {
     return this.chunkRepository.findChunks({ id: params.id, nodeType: params.nodeType });
+  }
+
+  /**
+   * The chunks of a content node whose AI processing has not finished (status `InProgress`
+   * or `Pending`): what a content type's worker checks before it finalises the content.
+   */
+  async getChunksInProgress(params: { id: string; nodeType: string }): Promise<Chunk[]> {
+    return this.chunkRepository.getChunksInProgress({ id: params.id, nodeType: params.nodeType });
   }
 
   /**
@@ -508,8 +579,9 @@ export class ChunkService {
   }
 
   /**
-   * Closes the finalisation runs of the CLS company whose job died, so content never stays
-   * `in_progress` / `summarising` forever. Called once per company by the
+   * Closes the finalisation runs of the CLS company whose job died, so content never stays open
+   * forever: `in_progress` / `summarising` in the chunk vocabulary, `Pending` / `Summarising` in the
+   * entity vocabulary. Called once per company by the
    * `ChunkFinalisationRunSweepCronService`; works on every label in `contentTypes.types` that has
    * a `process_<type>` job.
    *
@@ -517,7 +589,8 @@ export class ChunkService {
    * (the jobId is the token). A node with no token (a job queued before run tokens, or a claim
    * never taken) is closed once unwritten for `FINALISATION_RUN_UNTOKENED_STALE_AFTER_MS`. Each
    * node is isolated: one failure is logged and the rest go on. Idempotent: a closed node is
-   * `failed`, so the next sweep no longer selects it.
+   * failed (`failed` or `Failed`, in the vocabulary of the open status it held), so the next sweep
+   * no longer selects it.
    */
   async sweepStaleFinalisationRuns(params: { now: Date }): Promise<{ closed: number }> {
     const tokenStaleBefore = new Date(params.now.getTime() - FINALISATION_RUN_TOKEN_STALE_AFTER_MS).toISOString();
@@ -527,7 +600,7 @@ export class ChunkService {
     let closed = 0;
 
     for (const nodeType of this.contentTypes) {
-      if (!(this.jobNames.process[nodeType] ?? this.jobNames.process[nodeType.toLowerCase()])) continue;
+      if (!this.hasFinalisationJob(nodeType)) continue;
 
       const stale = await this.chunkRepository.findStaleFinalisationRuns({
         nodeType,

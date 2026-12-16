@@ -1,20 +1,53 @@
 import { Inject, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
 import { buildEmbedderAttribution } from "../../../agents/common/usage-attribution";
-import { AiStatus } from "../../../common/enums/ai.status";
-import { unwrapNeo4jIntegers } from "../../../common/helpers/unwrap-neo4j-integer";
+import { AiStatus, EntityAiStatus } from "../../../common/enums/ai.status";
+import { entityDescriptorRegistry } from "../../../common/registries/entity-descriptor.registry";
+import { modelRegistry } from "../../../common/registries/registry";
 import { AgentScopeFilterService } from "../../../common/repositories/agent-scope.filter";
 import { AI_SOURCE_QUERY, AiSourceQueryProvider } from "../../../common/repositories/ai-source-query.provider";
 import { DataLimits } from "../../../common/types/data.limits";
+import { EntityDescriptor } from "../../../common/interfaces/entity.schema.interface";
 import { EmbedderAttribution, EmbedderService } from "../../../core";
 import { ModelService } from "../../../core/llm/services/model.service";
 import { VectorIndexSizeCheckService } from "../../../core/llm/services/vector-index-size-check.service";
-import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
+import { buildDescriptorMatch } from "../../../core/neo4j/helpers/build-default-match";
+import type { RbacRecordAction } from "../../rbac/access/rbac-access.constants";
+import { Neo4jScalarRow, Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../core/security/services/security.service";
 import { Chunk, ChunkDescriptor } from "../../chunk/entities/chunk.entity";
 import { chunkMeta } from "../entities/chunk.meta";
 import { CHUNK_VECTOR_OVERFETCH, EXACT_SCAN_MAX_SCOPED_CHUNKS } from "./retrieval.constants";
 import { reciprocalRankFusion } from "../services/reciprocal-rank-fusion";
+
+/**
+ * How `contentMatch` applies the record path rule to the content node it matches.
+ * - `pipeline`: a read or write the chunk pipeline makes for itself (ingestion, finalisation
+ *   claims, the run sweep, job-side hydration). The rule is skipped with the `rbac:exempt` marker;
+ *   the content's own routes apply it.
+ * - `relatedRead`: a read made for a user (the by-id chunk reads behind `GET chunks/:chunkId` and
+ *   the assistant's contextualiser). The owner's read rule applies as a related label: the owner is
+ *   not the route's own record, so a rule `false` admits nothing.
+ */
+type ContentAccess = "pipeline" | "relatedRead";
+const PIPELINE: ContentAccess = "pipeline";
+const RELATED_READ: ContentAccess = "relatedRead";
+const PIPELINE_SKIP_RULE = { reason: "chunk pipeline content read, scoped by its descriptor" };
+const RELATED_READ_RULE: { action: RbacRecordAction; related: boolean } = { action: "read", related: true };
+
+/**
+ * Content statuses the finalisation sweep treats as in flight, per vocabulary (see `ai.status.ts`).
+ * Owners store one or the other, never both:
+ * - chunk vocabulary (`in_progress`, `summarising`): phlow's Article, Discussion and Document, and
+ *   the library's HowTo and HandbookPage;
+ * - entity vocabulary (`Pending` while chunking, `Summarising` while summarising): neural-erp's
+ *   Document and wyrdli's knowledge-graph entities.
+ */
+const OPEN_CHUNK_VOCABULARY_STATUS: string[] = [AiStatus.InProgress, AiStatus.Summarising];
+const OPEN_ENTITY_VOCABULARY_STATUS: string[] = [EntityAiStatus.Pending, EntityAiStatus.Summarising];
+const OPEN_FINALISATION_STATUS: string[] = [...OPEN_CHUNK_VOCABULARY_STATUS, ...OPEN_ENTITY_VOCABULARY_STATUS];
+/** Every chunk-vocabulary value: an owner holding one of them is written in that vocabulary. */
+const CHUNK_VOCABULARY_STATUS: string[] = Object.values(AiStatus);
 
 @Injectable()
 export class ChunkRepository implements OnModuleInit {
@@ -163,7 +196,7 @@ export class ChunkRepository implements OnModuleInit {
     // Scope-first exact cosine has no recall cliff but reads every in-scope
     // embedding; the index is cheaper at volume but can only post-filter a
     // GLOBAL top-K, which is the cliff this task exists to remove.
-    const countQuery = this.neo4j.initQuery();
+    const countQuery = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     countQuery.queryParams = { ...countQuery.queryParams, ...scope.params, ...scopeFilter.params };
     countQuery.query += `
       ${scope.cypher}
@@ -171,8 +204,11 @@ export class ChunkRepository implements OnModuleInit {
       MATCH (chunk:Chunk)<-[:HAS_CHUNK]-(data)
       RETURN count(DISTINCT chunk) AS scopedCount
     `;
-    const countResult = await this.neo4j.read(countQuery.query, countQuery.queryParams);
-    const scopedCount = Number(countResult.records[0]?.get("scopedCount") ?? 0);
+    const [scopedCount = 0] = await this.neo4j.readScalars({
+      query: countQuery.query,
+      queryParams: countQuery.queryParams,
+      map: (row) => Number(row.scopedCount ?? 0),
+    });
     if (scopedCount === 0) return [];
 
     const vectorIds =
@@ -196,7 +232,7 @@ export class ChunkRepository implements OnModuleInit {
     scopeFilter: { cypher: string; params?: Record<string, unknown> };
     queryEmbedding: number[];
   }): Promise<string[]> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     query.queryParams = {
       ...query.queryParams,
       ...params.scope.params,
@@ -215,8 +251,11 @@ export class ChunkRepository implements OnModuleInit {
       ORDER BY score DESC
       LIMIT 50
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    return result.records.map((record: { get: (key: string) => unknown }) => record.get("id") as string);
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
+    });
   }
 
   /**
@@ -229,7 +268,7 @@ export class ChunkRepository implements OnModuleInit {
     scopeFilter: { cypher: string; params?: Record<string, unknown> };
     queryEmbedding: number[];
   }): Promise<string[]> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     query.queryParams = {
       ...query.queryParams,
       ...params.scope.params,
@@ -250,8 +289,11 @@ export class ChunkRepository implements OnModuleInit {
       ORDER BY score DESC
       LIMIT 50
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    return result.records.map((record: { get: (key: string) => unknown }) => record.get("id") as string);
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
+    });
   }
 
   /**
@@ -263,7 +305,7 @@ export class ChunkRepository implements OnModuleInit {
     scopeFilter: { cypher: string; params?: Record<string, unknown> };
     term: string;
   }): Promise<string[]> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     query.queryParams = {
       ...query.queryParams,
       ...params.scope.params,
@@ -283,8 +325,11 @@ export class ChunkRepository implements OnModuleInit {
       ORDER BY score DESC
       LIMIT 50
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    return result.records.map((record: { get: (key: string) => unknown }) => record.get("id") as string);
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
+    });
   }
 
   /**
@@ -342,7 +387,7 @@ export class ChunkRepository implements OnModuleInit {
   }): Promise<Array<T & { score?: number }>> {
     if (!params.queryEmbedding || params.chunks.length === 0) return params.chunks;
 
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     query.queryParams = {
       ...query.queryParams,
       ids: params.chunks.map((chunk) => chunk.id),
@@ -354,11 +399,13 @@ export class ChunkRepository implements OnModuleInit {
       RETURN chunk.id AS id, vector.similarity.cosine(chunk.embedding, $queryEmbedding) AS score
     `;
 
-    const result = await this.neo4j.read(query.query, query.queryParams);
+    const rows = await this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({ id: row.id, score: row.score }),
+    });
     const scoreById = new Map<string, number>();
-    for (const record of result.records as Array<{ get: (key: string) => unknown }>) {
-      const id = record.get("id");
-      const score = record.get("score");
+    for (const { id, score } of rows) {
       if (typeof id === "string" && typeof score === "number") scoreById.set(id, score);
     }
 
@@ -366,15 +413,19 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async findParentName(params: { id: string; nodeType: string }): Promise<string | undefined> {
-    const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, id: params.id };
-    query.query = `
-      MATCH (n:${params.nodeType} {id: $id})
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: params.id };
+    query.query += `
+      ${this.contentMatch({ descriptor, alias: "n", query, searchById: true, access: PIPELINE })}
       RETURN coalesce(n.name, n.title, n.subject, n.number) AS name
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    const name = result.records[0]?.get("name");
-    return typeof name === "string" && name.trim() ? name : undefined;
+    const [name] = await this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => (row.name == null ? undefined : String(row.name)),
+    });
+    return name?.trim() ? name : undefined;
   }
 
   async findSubsequentChunkId(params: { chunkId: string }): Promise<Chunk> {
@@ -410,22 +461,164 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   /**
-   * Company gate for the by-id reads. A chunk id is not a secret (the contextualiser
-   * passes model-chosen ids, the REST route takes one from the URL), so when a company
-   * is in context the chunk must hang off content that belongs to THAT company, or off
-   * global content that belongs to no company at all (HowTo and other non-company-scoped
-   * nodes, the same bypass the default AI source query grants). A chunk owned by another
-   * company is refused.
+   * Company and record gate for the by-id reads. A chunk id is not a secret (the contextualiser
+   * passes model-chosen ids, the REST route takes one from the URL), so the chunk must hang off a
+   * content node that its own descriptor's scoping and read rule admit (see `contentMatch`, applied
+   * as `relatedRead`): company content of the CLS company, global content (HowTo, handbook pages),
+   * every content node when no company is in context. A chunk owned by another company, or by a
+   * record the user may not read, is refused.
    *
-   * No company in context (an internal job, the corpus service on its own database with
-   * `bindRequestContext: false`) returns `""` and leaves the read as it was: the gate
-   * applies "when a company is in context", never invents one.
+   * The owner's label is not known up front (any content type owns chunks), and it is not read from
+   * the database: the candidate labels come from code, the registered descriptors that declare an
+   * `aiStatus` field (`ownerCandidates`). The gate requires the
+   * owner to carry one of those labels and to pass the scoping and read rule of EVERY described label
+   * it carries. An owner with no described label, or a chunk with no owner, is refused: nothing says
+   * how to scope it. On a database that binds no request context, a label that needs the request's
+   * company cannot be scoped, so an owner carrying it is refused too.
    */
-  private companyPredicate(query: { queryParams?: { companyId?: unknown } }): string {
-    if (this.neo4j.bindsRequestContext === false) return "";
-    if (!query.queryParams?.companyId) return "";
+  private chunkOwnerPredicate(params: { query: { queryParams?: Record<string, unknown> } }): string {
+    const bindsRequestContext = this.neo4j.bindsRequestContext !== false;
+    const admitted: [string, EntityDescriptor<any, any>][] = [];
+    const refused: string[] = [];
+    for (const [label, descriptor] of this.ownerCandidates()) {
+      if (!bindsRequestContext && this.needsCompany(descriptor)) refused.push(label);
+      else admitted.push([label, descriptor]);
+    }
+    if (admitted.length === 0) return "false";
 
-    return `EXISTS { MATCH (chunk)<-[:HAS_CHUNK]-(chunkOwner) WHERE (chunkOwner)-[:BELONGS_TO]->(:Company {id: $companyId}) OR NOT (chunkOwner)-[:BELONGS_TO]->(:Company) }`;
+    const owned = admitted.map(([label]) => `chunkOwner:${label}`).join(" OR ");
+    const scoped = admitted.map(
+      ([label, descriptor]) =>
+        `(NOT chunkOwner:${label} OR EXISTS { ${this.contentMatch({ descriptor, alias: "chunkOwner", query: params.query, access: RELATED_READ })} RETURN chunkOwner })`,
+    );
+    const unscopable = refused.map((label) => `NOT chunkOwner:${label}`);
+
+    return `EXISTS { MATCH (chunk)<-[:HAS_CHUNK]-(chunkOwner) WHERE (${owned}) AND ${[...scoped, ...unscopable].join(" AND ")} }`;
+  }
+
+  /**
+   * The labels that can own chunks, with their descriptors, sorted by label (a stable query text):
+   * every label of the model registry whose descriptor (`labelDescriptor`) declares an `aiStatus`
+   * field, minus `Chunk` itself.
+   *
+   * Why `aiStatus`: the chunk pipeline drives the owner's `aiStatus` (the finalisation claims and the
+   * run sweep read and write `content.aiStatus`, `markOwnerPendingCredits` sets it), so
+   * every type that is chunked declares it: HowTo and HandbookPage in the library, the configured
+   * content types (neural-erp Document; phlow Article, Document, Discussion) and wyrdli's
+   * knowledge-graph entities. Taking every registered descriptor instead puts one scoped `EXISTS` per
+   * label of the app (well over a hundred) in the gate, which takes seconds to plan.
+   *
+   * Two checks keep a chunked type from silently missing here (its chunks would then be refused by
+   * every by-id read): `createChunk` refuses a type that is not a candidate, and
+   * `ChunkService.onApplicationBootstrap` refuses to start when a configured content type with a
+   * finalisation job is not one (`isOwnerCandidate`).
+   */
+  private ownerCandidates(): [string, EntityDescriptor<any, any>][] {
+    const byLabel = new Map<string, EntityDescriptor<any, any>>();
+    for (const model of modelRegistry.getAllModels()) {
+      const label = model.labelName;
+      if (!label || label === chunkMeta.labelName || byLabel.has(label)) continue;
+      const descriptor = this.labelDescriptor(label);
+      if (descriptor && "aiStatus" in (descriptor.fields ?? {})) byLabel.set(descriptor.model.labelName, descriptor);
+    }
+    return Array.from(byLabel.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }
+
+  /**
+   * True when `nodeType` (label, nodeName or JSON:API type, resolved through the model registry)
+   * can own chunks: its label is one of `ownerCandidates`, so the by-id gate admits its chunks.
+   */
+  isOwnerCandidate(nodeType: string): boolean {
+    const model = modelRegistry.resolveModel(nodeType);
+    if (!model) return false;
+    const descriptor = this.labelDescriptor(model.labelName);
+    if (!descriptor) return false;
+    return this.ownerCandidates().some(([label]) => label === descriptor.model.labelName);
+  }
+
+  /** True when the descriptor's scoping needs the request's `company` alias (company-scoped, `"self"`, `{ via }`). */
+  private needsCompany(descriptor: EntityDescriptor<any, any>): boolean {
+    const { isCompanyScoped, tenancy } = descriptor;
+    return !!isCompanyScoped || tenancy === "self" || (!!tenancy && typeof tenancy === "object");
+  }
+
+  /**
+   * The MATCH of a content node, scoped by its own descriptor through `buildDescriptorMatch`: no
+   * company predicate is written here. Per the descriptor's `tenancy`:
+   * - company-scoped: the node belongs to the CLS company (`$companyId IS NULL` keeps jobs with
+   *   no company open);
+   * - `"self"` / `{ via }`: the descriptor's tenancy predicate, with the same `$companyId IS NULL`;
+   * - `"global"`, `"internal"`, unscoped without tenancy (HowTo, HandbookPage): no company
+   *   predicate.
+   *
+   * `searchById` matches `{id: $searchValue}`: the caller binds `searchValue`. The `WITH` carries
+   * the alias and the request aliases `initQuery()` bound for this query. `access` is the caller's
+   * choice of record path rule (see `ContentAccess`): `pipeline` skips it with the `rbac:exempt`
+   * marker (the chunk pipeline's own reads and writes; the content's own routes apply the rule),
+   * `relatedRead` applies the content's read rule as a related label (reads made for a user).
+   *
+   * A descriptor that needs the `company` alias on a database that binds no request context
+   * throws (the `AbstractRepository` rule): an unbound `company` matches every company. A
+   * `pipeline` match of such a descriptor with no `companyId` bound on the query throws too: the
+   * `$companyId IS NULL` branch would admit the node of any company.
+   */
+  private contentMatch(params: {
+    descriptor: EntityDescriptor<any, any>;
+    alias: string;
+    query: { queryParams?: Record<string, unknown> };
+    searchById?: boolean;
+    access: ContentAccess;
+  }): string {
+    const { descriptor } = params;
+    const bindsRequestContext = this.neo4j.bindsRequestContext !== false;
+    if (!bindsRequestContext && this.needsCompany(descriptor)) {
+      throw new Error(
+        `ChunkRepository: ${descriptor.model.type} needs the request's company, but this app's Neo4j config sets bindRequestContext: false.`,
+      );
+    }
+
+    const queryParams = params.query.queryParams ?? {};
+    // A pipeline match of company content with no company bound would leave the descriptor's
+    // `$companyId IS NULL` branch open and match the node in every company. Every pipeline path
+    // carries its company (chunk jobs and content workers set it in CLS from their payload); one
+    // that does not is a defect, refused here instead of reading or writing across companies.
+    if (params.access === PIPELINE && this.needsCompany(descriptor) && !queryParams.companyId) {
+      throw new Error(`ChunkRepository: ${descriptor.model.type} needs a company in context`);
+    }
+    const aliases = bindsRequestContext
+      ? [...(queryParams.companyId ? ["company"] : []), ...(queryParams.currentUserId ? ["currentUser"] : [])]
+      : [];
+
+    return buildDescriptorMatch({
+      descriptor,
+      alias: params.alias,
+      searchField: params.searchById ? "id" : undefined,
+      aliases,
+      securityService: this.securityService,
+      ...(params.access === PIPELINE ? { skipRule: PIPELINE_SKIP_RULE } : RELATED_READ_RULE),
+    });
+  }
+
+  /** The owning descriptor of a label (a projection only when the label has no owner), or undefined. */
+  private labelDescriptor(label: string): EntityDescriptor<any, any> | undefined {
+    const candidates = entityDescriptorRegistry.getByLabel(label);
+    return candidates.find((candidate) => !candidate.isProjection) ?? candidates[0];
+  }
+
+  /**
+   * The descriptor of a caller-given content node type: the model is read from the model registry
+   * (label, nodeName or JSON:API type, the same lookup `buildEmbedderAttribution` runs on
+   * `nodeType`), then the descriptor of its label. The label put into the Cypher is therefore
+   * always a registered one and never the caller's string. An unregistered type throws: matching
+   * it would read or write nothing, and a pipeline guard would take "no chunk pending" for an
+   * answer. A type with no descriptor throws too: there is nothing to scope it by.
+   */
+  private contentDescriptor(nodeType: string): EntityDescriptor<any, any> {
+    const model = modelRegistry.resolveModel(nodeType);
+    if (!model) throw new Error(`ChunkRepository: "${nodeType}" is not a registered content type`);
+    const descriptor = this.labelDescriptor(model.labelName);
+    if (!descriptor) throw new Error(`ChunkRepository: "${nodeType}" has no entity descriptor to scope it by`);
+    return descriptor;
   }
 
   /**
@@ -446,7 +639,7 @@ export class ChunkRepository implements OnModuleInit {
       ...(scopePredicate?.params ?? {}),
     };
 
-    const companyPredicate = this.companyPredicate(query);
+    const companyPredicate = this.chunkOwnerPredicate({ query });
     const predicates = [
       scopePredicate ? `EXISTS { MATCH (chunk)<-[:HAS_CHUNK]-(data) WHERE ${scopePredicate.cypher} }` : "",
       companyPredicate,
@@ -499,13 +692,13 @@ export class ChunkRepository implements OnModuleInit {
       ...(scopePredicate?.params ?? {}),
     };
 
-    const companyPredicate = this.companyPredicate(query);
+    const companyPredicate = this.chunkOwnerPredicate({ query });
 
     query.query += `
       MATCH (chunk:Chunk)
       WHERE chunk.id IN $chunkIds
       ${scopePredicate ? `AND EXISTS { MATCH (chunk)<-[:HAS_CHUNK]-(data) WHERE ${scopePredicate.cypher} }` : ""}
-      ${companyPredicate ? `AND ${companyPredicate}` : ""}
+      AND ${companyPredicate}
       RETURN chunk
     `;
 
@@ -536,15 +729,17 @@ export class ChunkRepository implements OnModuleInit {
    * auto-generated mapper only ever reads those keys anyway.
    */
   async findChunks(params: { id: string; nodeType: string }): Promise<Chunk[]> {
+    const descriptor = this.contentDescriptor(params.nodeType);
     const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
     };
 
     query.query += `
-      MATCH (:${params.nodeType} {id: $id})-[:HAS_CHUNK]->(chunkNode:Chunk)
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
+      MATCH (content)-[:HAS_CHUNK]->(chunkNode:Chunk)
       WITH chunkNode
       ORDER BY chunkNode.position
       RETURN {
@@ -579,7 +774,15 @@ export class ChunkRepository implements OnModuleInit {
     imagePath?: string;
     position: number;
   }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    // A chunk whose owner is not an owner candidate would be written and then refused by every
+    // by-id read (`chunkOwnerPredicate`): refuse it here, before the embedding is paid for.
+    if (!this.isOwnerCandidate(params.nodeType)) {
+      throw new Error(
+        `ChunkRepository: "${params.nodeType}" cannot own chunks: its descriptor declares no aiStatus field, so chunk reads would never admit its chunks. Add an aiStatus field to its descriptor.`,
+      );
+    }
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     // Ingestion-time embedding: the chunk being created belongs to `nodeId`, so
     // the spend is billed to that entity. `nodeType` is already the Neo4j label
@@ -603,11 +806,11 @@ export class ChunkRepository implements OnModuleInit {
       aiStatus: AiStatus.Pending,
       nodeId: params.nodeId,
       nodeType: params.nodeType,
+      searchValue: params.nodeId,
     };
 
     query.query += `
-      MATCH (nodeType:${params.nodeType} {id: $nodeId})
-      OPTIONAL MATCH (nodeType)-[:BELONGS_TO]->(company)
+      ${this.contentMatch({ descriptor, alias: "nodeType", query, searchById: true, access: PIPELINE })}
       CREATE (chunk:Chunk {
         id: $id,
         content: $content,
@@ -626,8 +829,8 @@ export class ChunkRepository implements OnModuleInit {
       ${
         params.previousChunkId
           ? `
-          WITH chunk 
-          MATCH (previous:Chunk {id: $previousChunkId}) 
+          WITH chunk, nodeType
+          MATCH (nodeType)-[:HAS_CHUNK]->(previous:Chunk {id: $previousChunkId})
           MERGE (previous)-[:NEXT]->(chunk)
         `
           : ``
@@ -638,7 +841,7 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async updateStatus(params: { id: string; aiStatus: AiStatus }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
@@ -655,7 +858,7 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async updateDates(params: { chunkId: string; dates: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
@@ -712,7 +915,7 @@ export class ChunkRepository implements OnModuleInit {
         propagatedDates: item.propagatedDates ?? null,
       }));
 
-      const query = this.neo4j.initQuery();
+      const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
       query.queryParams = {
         ...query.queryParams,
         rows,
@@ -732,10 +935,12 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async markChunksCompleted(params: { id: string; nodeType: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, id: params.id, aiStatus: AiStatus.Completed };
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: params.id, aiStatus: AiStatus.Completed };
     query.query += `
-      MATCH (nodeType:${params.nodeType} {id: $id})-[:HAS_CHUNK]->(chunk:Chunk)
+      ${this.contentMatch({ descriptor, alias: "nodeType", query, searchById: true, access: PIPELINE })}
+      MATCH (nodeType)-[:HAS_CHUNK]->(chunk:Chunk)
       SET chunk.aiStatus = $aiStatus, chunk.updatedAt = datetime()
     `;
     await this.neo4j.writeOne(query);
@@ -747,31 +952,31 @@ export class ChunkRepository implements OnModuleInit {
    * every chunk (embedding vectors included) to answer it is what made the guard
    * quadratic in a document's chunk count.
    *
-   * Returns a scalar, so it cannot go through `readOne`/`readMany` (those map entity
-   * columns). Same raw-scalar read as `TokenUsageRepository.findUsageSummary` — the
-   * package's precedent for non-entity aggregate reads.
+   * Returns a scalar, so it goes through `readScalars` (`readOne`/`readMany` map entity columns).
    */
   async countChunksInProgress(params: { id: string; nodeType: string }): Promise<number> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
       aiStatus: [AiStatus.InProgress, AiStatus.Pending],
     };
 
     query.query += `
-      MATCH (:${params.nodeType} {id: $id})-[:HAS_CHUNK]->(chunk:Chunk)
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
+      MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
       WHERE chunk.aiStatus IN $aiStatus
       RETURN count(chunk) AS count
     `;
 
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    if (result.records.length === 0) return 0;
-
-    // Cypher `count()` arrives as a neo4j-driver Integer; the package's own unwrap helper
-    // turns it into a plain JS number (and passes real numbers through untouched).
-    const count = unwrapNeo4jIntegers<number | null>(result.records[0].get("count"));
+    // `readScalars` already turns the driver Integer `count()` returns into a number.
+    const [count] = await this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => Number(row.count),
+    });
     return count ?? 0;
   }
 
@@ -794,16 +999,17 @@ export class ChunkRepository implements OnModuleInit {
    * Re-ingestion re-arms the claim via `clearFinalisationClaim` in `ChunkService.createChunks`.
    */
   async claimContentFinalisation(params: { id: string; nodeType: string }): Promise<boolean> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
       pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
     };
 
     query.query += `
-      MATCH (nodeType:${params.nodeType} {id: $id})
+      ${this.contentMatch({ descriptor, alias: "nodeType", query, searchById: true, access: PIPELINE })}
       SET nodeType.finalisationClaimedAt = nodeType.finalisationClaimedAt
       WITH nodeType
       WHERE nodeType.finalisationClaimedAt IS NULL
@@ -815,14 +1021,17 @@ export class ChunkRepository implements OnModuleInit {
       RETURN nodeType.id AS id
     `;
 
-    // `executeInTransaction` (not `writeOne`) because the claim must READ its own outcome:
-    // `writeOne` returns null without a serialiser, and the lock has to be held for the whole
-    // transaction for the re-read to be meaningful. Same id-keyed, label-scoped match as
-    // `countChunksInProgress` above — no company scope, by design: this is an internal
-    // pipeline latch keyed on a UUID the caller already resolved.
-    const [result] = await this.neo4j.executeInTransaction([{ query: query.query, params: query.queryParams }]);
-
-    return result.records.length > 0;
+    // `writeScalars` (not `writeOne`) because the claim must read its own outcome: `writeOne`
+    // returns null without a serialiser. It runs the one statement in one managed write
+    // transaction (`session.executeWrite`), so the lock the no-op SET takes is held until commit,
+    // as the re-read needs. Same id-keyed, descriptor-scoped match as `countChunksInProgress`
+    // above: a node of another company is never claimed.
+    const rows = await this.neo4j.writeScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
+    });
+    return rows.length > 0;
   }
 
   /**
@@ -832,10 +1041,11 @@ export class ChunkRepository implements OnModuleInit {
    * and skip finalisation silently.
    */
   async clearFinalisationClaim(params: { id: string; nodeType: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, id: params.id };
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: params.id };
     query.query += `
-      MATCH (nodeType:${params.nodeType} {id: $id})
+      ${this.contentMatch({ descriptor, alias: "nodeType", query, searchById: true, access: PIPELINE })}
       REMOVE nodeType.finalisationClaimedAt
     `;
     await this.neo4j.writeOne(query);
@@ -849,23 +1059,22 @@ export class ChunkRepository implements OnModuleInit {
    * winner's token and matches nothing. The run is free when no token is held (re-armed by
    * `clearFinalisationRun`) and no chunk of the node is still pending or in progress.
    *
-   * Scoped to `$companyId` when the caller has one; platform content (no company) is matched by id.
-   * Returns true when this caller won the claim.
+   * The node is matched through its descriptor's scoping (`contentMatch`): company content of the
+   * CLS company, global content whatever the company. Returns true when this caller won the claim.
    */
   async claimFinalisationRun(params: { id: string; nodeType: string; runToken: string }): Promise<boolean> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
       runToken: params.runToken,
       pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
     };
 
     query.query += `
-      MATCH (content:${params.nodeType} {id: $id})
-      WHERE $companyId IS NULL
-        OR EXISTS { MATCH (content)-[:BELONGS_TO]->(:Company {id: $companyId}) }
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
       SET content.finalisationRunLock = datetime()
       WITH content
       WHERE content.finalisationRunToken IS NULL
@@ -882,7 +1091,7 @@ export class ChunkRepository implements OnModuleInit {
     const rows = await this.neo4j.writeScalars({
       query: query.query,
       queryParams: query.queryParams,
-      map: (row) => row.id,
+      map: (row) => String(row.id),
     });
     return rows.length > 0;
   }
@@ -892,10 +1101,11 @@ export class ChunkRepository implements OnModuleInit {
    * before a worker started it, so the node never keeps a token no job will ever end.
    */
   async releaseFinalisationRun(params: { id: string; nodeType: string; runToken: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, id: params.id, runToken: params.runToken };
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: params.id, runToken: params.runToken };
     query.query += `
-      MATCH (content:${params.nodeType} {id: $id})
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
       SET content.finalisationRunLock = datetime()
       WITH content
       WHERE content.finalisationRunToken = $runToken
@@ -911,10 +1121,11 @@ export class ChunkRepository implements OnModuleInit {
    * (`FinalisationRunCypher.guard`) match nothing from here on.
    */
   async clearFinalisationRun(params: { id: string; nodeType: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, id: params.id };
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: params.id };
     query.query += `
-      MATCH (content:${params.nodeType} {id: $id})
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
       SET content.finalisationRunLock = datetime()
       REMOVE content.finalisationRunToken, content.finalisationRunEnqueuedAt, content.finalisationRunStartedAt
     `;
@@ -923,26 +1134,37 @@ export class ChunkRepository implements OnModuleInit {
 
   /**
    * Content nodes of the CLS company whose finalisation looks stuck: aiStatus still open
-   * (`in_progress` / `summarising`), every chunk done, and either a run token claimed before
-   * `tokenStaleBefore`, or no token at all (a job queued before run tokens existed, or a claim that
+   * (`OPEN_FINALISATION_STATUS`: `in_progress` / `summarising`, `Pending` / `Summarising`), every
+   * chunk done, and either a run token claimed before `tokenStaleBefore`, or no token at all (a job queued before run tokens existed, or a claim that
    * was never taken) with no write since `untokenedStaleBefore`. The caller decides, per node,
    * whether the run's job is really gone before closing it with `closeFinalisationRun`.
+   * Only content types owned by a company (company-scoped, `"self"`, `{ via }`) are swept: a global
+   * or unscoped type returns no row and runs no query.
+   *
+   * With no `companyId` in CLS it returns no row and runs no query: the descriptor's scoping leaves
+   * company content open when no company is bound (`$companyId IS NULL`), so the sweep would select
+   * the content of every company at once.
    */
   async findStaleFinalisationRuns(params: {
     nodeType: string;
     tokenStaleBefore: string;
     untokenedStaleBefore: string;
   }): Promise<{ id: string; runToken: string | null }[]> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    // The sweep runs once per company: content no company owns (global, internal, unscoped) would
+    // be selected by every company's pass, so only company-owned content types are swept here.
+    if (!this.needsCompany(descriptor)) return [];
+    if (!this.clsService.get("companyId")) return [];
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
     query.queryParams = {
       ...query.queryParams,
-      openStatus: [AiStatus.InProgress, AiStatus.Summarising],
+      openStatus: OPEN_FINALISATION_STATUS,
       pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
       tokenStaleBefore: params.tokenStaleBefore,
       untokenedStaleBefore: params.untokenedStaleBefore,
     };
     query.query += `
-      MATCH (content:${params.nodeType})-[:BELONGS_TO]->(:Company {id: $companyId})
+      ${this.contentMatch({ descriptor, alias: "content", query, access: PIPELINE })}
       WHERE content.aiStatus IN $openStatus
         AND NOT EXISTS {
           MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
@@ -962,12 +1184,21 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   /**
-   * Closes a finalisation run whose job is gone: aiStatus `failed`, run state removed. One
+   * Closes a finalisation run whose job is gone: aiStatus failed, run state removed. The failed
+   * value is written in the vocabulary of the open status the node holds, the one its owner wrote:
+   * `Failed` over `Pending` / `Summarising` (entity vocabulary: neural-erp Document, which maps it
+   * for its broadcast), `failed` over `in_progress` / `summarising` (chunk vocabulary: phlow content,
+   * whose event schema accepts only lowercase). No descriptor declares a vocabulary, and the open
+   * value is what the owner itself stored. One
    * lock-then-check statement that re-checks what `findStaleFinalisationRuns` selected, so a run
    * that moved on in between (completed, re-claimed, re-chunked) is left alone. `runToken: null`
    * closes only a node that still holds no token and has not been written since
    * `untokenedStaleBefore`. Returns true when the run was closed; a closed node is no longer open,
    * so a second sweep changes nothing.
+   *
+   * With no `companyId` in CLS it closes nothing, runs no query and returns false: the sweep that
+   * calls it runs once per company, and an unbound company would let it close another company's
+   * node.
    */
   async closeFinalisationRun(params: {
     id: string;
@@ -975,18 +1206,22 @@ export class ChunkRepository implements OnModuleInit {
     runToken: string | null;
     untokenedStaleBefore: string;
   }): Promise<boolean> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    if (!this.clsService.get("companyId")) return false;
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
       runToken: params.runToken,
       untokenedStaleBefore: params.untokenedStaleBefore,
-      openStatus: [AiStatus.InProgress, AiStatus.Summarising],
+      openStatus: OPEN_FINALISATION_STATUS,
+      entityOpenStatus: OPEN_ENTITY_VOCABULARY_STATUS,
       pendingStatus: [AiStatus.InProgress, AiStatus.Pending],
       failed: AiStatus.Failed,
+      entityFailed: EntityAiStatus.Failed,
     };
     query.query += `
-      MATCH (content:${params.nodeType} {id: $id})-[:BELONGS_TO]->(:Company {id: $companyId})
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
       SET content.finalisationRunLock = datetime()
       WITH content
       WHERE content.aiStatus IN $openStatus
@@ -999,7 +1234,7 @@ export class ChunkRepository implements OnModuleInit {
           OR ($runToken IS NULL AND content.finalisationRunToken IS NULL
             AND content.updatedAt < datetime($untokenedStaleBefore))
         )
-      SET content.aiStatus = $failed,
+      SET content.aiStatus = CASE WHEN content.aiStatus IN $entityOpenStatus THEN $entityFailed ELSE $failed END,
         content.updatedAt = datetime(),
         content.finalisationRunSweptAt = datetime()
       REMOVE content.finalisationRunToken, content.finalisationRunEnqueuedAt, content.finalisationRunStartedAt
@@ -1008,22 +1243,74 @@ export class ChunkRepository implements OnModuleInit {
     const rows = await this.neo4j.writeScalars({
       query: query.query,
       queryParams: query.queryParams,
-      map: (row) => row.id,
+      map: (row) => String(row.id),
+    });
+    return rows.length > 0;
+  }
+
+  /**
+   * Rolls a chunk-level credit deferral up to the owning content node (spec §3.2), so the backlog
+   * lists it even when the debounce gate passed but credits ran out mid-fan-out: aiStatus "waiting
+   * for credits" and `creditsDeferredAt`.
+   *
+   * The value is written in the vocabulary of the status the owner holds, the way
+   * `closeFinalisationRun` picks its failed value: `pending_credits` (`AiStatus.PendingCredits`)
+   * over a chunk-vocabulary status (phlow content, HowTo, HandbookPage), `PendingCredits`
+   * (`EntityAiStatus.PendingCredits`) over anything else, entity vocabulary or no status at all
+   * (neural-erp Document, wyrdli entities: the value their backlogs scan for).
+   *
+   * The node is matched through its descriptor's scoping (`contentMatch`, pipeline access), so no
+   * company predicate is written here. `nodeType` is the job's `contentType`: a label, nodeName or
+   * JSON:API type, resolved through the model registry. A type with no registered model or no
+   * descriptor writes nothing and returns false (the chunk keeps its own marker), as does a node
+   * the scoping does not admit. Returns true when the owner was marked.
+   *
+   * Throws, like every other pipeline write of this repository (`contentMatch`), for a
+   * company-scoped, `"self"` or `{ via }` type on a database configured with
+   * `bindRequestContext: false`: its company cannot be scoped there. The caller
+   * (`ChunkService.deferChunkForCredits`) does not catch it; `createChunk` throws the same way, so
+   * such content never gets a chunk to defer.
+   */
+  async markOwnerPendingCredits(params: { id: string; nodeType: string }): Promise<boolean> {
+    const model = modelRegistry.resolveModel(params.nodeType);
+    const descriptor = model ? this.labelDescriptor(model.labelName) : undefined;
+    if (!descriptor) return false;
+
+    const query = this.neo4j.initQuery({ serialiser: descriptor.model });
+    query.queryParams = {
+      ...query.queryParams,
+      searchValue: params.id,
+      chunkVocabularyStatus: CHUNK_VOCABULARY_STATUS,
+      pendingCredits: AiStatus.PendingCredits,
+      entityPendingCredits: EntityAiStatus.PendingCredits,
+    };
+    query.query += `
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
+      SET content.aiStatus = CASE WHEN content.aiStatus IN $chunkVocabularyStatus THEN $pendingCredits ELSE $entityPendingCredits END,
+        content.creditsDeferredAt = datetime()
+      RETURN content.id AS id
+    `;
+    const rows = await this.neo4j.writeScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
     });
     return rows.length > 0;
   }
 
   async getChunksInProgress(params: { id: string; nodeType: string }): Promise<Chunk[]> {
+    const descriptor = this.contentDescriptor(params.nodeType);
     const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       ...query.queryParams,
-      id: params.id,
+      searchValue: params.id,
       aiStatus: [AiStatus.InProgress, AiStatus.Pending],
     };
 
     query.query += `
-      MATCH (chunk_type:${params.nodeType} {id: $id})-[:HAS_CHUNK]->(chunk:Chunk)
+      ${this.contentMatch({ descriptor, alias: "content", query, searchById: true, access: PIPELINE })}
+      MATCH (content)-[:HAS_CHUNK]->(chunk:Chunk)
       WHERE chunk.aiStatus IN $aiStatus
       RETURN chunk
     `;
@@ -1032,7 +1319,7 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async createNextRelationship(params: { chunkId: string; nextChunkId: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       chunkId: params.chunkId,
@@ -1048,7 +1335,7 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async deleteChunks(params: { chunkIds: string[] }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
       chunkIds: params.chunkIds,
@@ -1064,7 +1351,7 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async deleteDisconnectedChunks(): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.query = `
       MATCH (chunk:Chunk)
@@ -1076,14 +1363,17 @@ export class ChunkRepository implements OnModuleInit {
   }
 
   async deleteChunksByNodeType(params: { id: string; nodeType: string }): Promise<void> {
-    const query = this.neo4j.initQuery();
+    const descriptor = this.contentDescriptor(params.nodeType);
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
-      id: params.id,
+      ...query.queryParams,
+      searchValue: params.id,
     };
 
-    query.query = `
-      MATCH (nodeType:${params.nodeType} {id: $id})-[:HAS_CHUNK]->(chunk:Chunk)
+    query.query += `
+      ${this.contentMatch({ descriptor, alias: "nodeType", query, searchById: true, access: PIPELINE })}
+      MATCH (nodeType)-[:HAS_CHUNK]->(chunk:Chunk)
       DETACH DELETE chunk
     `;
 
@@ -1095,7 +1385,7 @@ export class ChunkRepository implements OnModuleInit {
     window: number;
   }): Promise<{ chunkId: string; before: string[]; after: string[] }[]> {
     if (params.chunkIds.length === 0) return [];
-    const query = this.neo4j.initQuery();
+    const query = this.neo4j.initQuery({ serialiser: ChunkDescriptor.model });
     query.queryParams = { ...query.queryParams, chunkIds: params.chunkIds };
 
     // Neo4j will not take a parameter as a variable-length bound, so the window
@@ -1115,24 +1405,35 @@ export class ChunkRepository implements OnModuleInit {
       WITH cid, befores, [x IN collect(a) WHERE x IS NOT NULL][0..${window}] AS afters
       RETURN cid AS chunkId, [x IN befores | x.content] AS before, [x IN afters | x.content] AS after
     `;
-    const result = await this.neo4j.read(query.query, query.queryParams);
-    return result.records.map((r: { get: (k: string) => unknown }) => ({
-      chunkId: r.get("chunkId") as string,
-      before: (r.get("before") as string[]) ?? [],
-      after: (r.get("after") as string[]) ?? [],
-    }));
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({
+        chunkId: String(row.chunkId),
+        before: this.contentList(row.before),
+        after: this.contentList(row.after),
+      }),
+    });
+  }
+
+  /** A `collect`ed list of chunk contents from a scalar row: its strings, in order; anything else is []. */
+  private contentList(value: Neo4jScalarRow[string]): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is string => typeof entry === "string");
   }
 
   async findChunkByContentIdAndType(params: { id: string; type: string }): Promise<Chunk[]> {
+    const descriptor = this.contentDescriptor(params.type);
     const query = this.neo4j.initQuery({ fetchAll: true, serialiser: ChunkDescriptor.model });
 
     query.queryParams = {
-      id: params.id,
-      nodeType: params.type,
+      ...query.queryParams,
+      searchValue: params.id,
     };
 
-    query.query = `
-      MATCH (node:${params.type} {id: $id})-[:HAS_CHUNK]->(chunk:Chunk)
+    query.query += `
+      ${this.contentMatch({ descriptor, alias: "node", query, searchById: true, access: PIPELINE })}
+      MATCH (node)-[:HAS_CHUNK]->(chunk:Chunk)
       RETURN chunk
     `;
 
