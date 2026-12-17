@@ -27,6 +27,9 @@ function renderFieldKindMarker(kind: FieldKind | undefined): string {
     const factor = minor === 0 ? "1" : `10^${minor}`;
     return `, money [integer stored in minor units (${minor} decimals); divide by ${factor} to display]`;
   }
+  if (kind.type === "integer") {
+    return ", integer [whole number; never a fraction]";
+  }
   if (kind.type === "richtext") {
     // Consistent with describe_entity's `format: "markdown"` and the write
     // tools' RICHTEXT_HINT: read as markdown, written as markdown.

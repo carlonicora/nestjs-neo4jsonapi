@@ -839,6 +839,63 @@ describe("AbstractRepository", () => {
     });
   });
 
+  describe("integer fields", () => {
+    class IntegerFieldRepository extends AbstractRepository<TestEntity, TestRelationships> {
+      protected readonly descriptor = {
+        ...createMockDescriptor(true),
+        fieldNames: ["name", "minutes"],
+        fields: {
+          name: { type: "string", required: true },
+          minutes: { type: "number", kind: { type: "integer" } },
+        },
+      } as unknown as EntityDescriptor<TestEntity, TestRelationships>;
+    }
+
+    const buildRepo = () =>
+      new IntegerFieldRepository(
+        neo4jService as unknown as Neo4jService,
+        securityService as unknown as SecurityService,
+        clsService as unknown as ClsService,
+      );
+
+    it("casts an integer field with toInteger() on create", async () => {
+      const mockQuery = createMockQuery({ companyId: TEST_IDS.companyId, currentUserId: TEST_IDS.userId });
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.validateRelatedNodes.mockResolvedValue(undefined);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().create({
+        id: TEST_IDS.entityId,
+        name: "Install",
+        minutes: 90,
+        author: TEST_IDS.relatedId,
+      });
+
+      expect(mockQuery.query).toContain("minutes: toInteger($minutes)");
+      expect(mockQuery.queryParams.minutes).toBe(90);
+    });
+
+    it("casts an integer field with toInteger() on put", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().put({ id: TEST_IDS.entityId, name: "Install", minutes: 90 });
+
+      expect(mockQuery.query).toContain("testEntity.minutes = toInteger($minutes)");
+    });
+
+    it("casts an integer field with toInteger() on patch", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await buildRepo().patch({ id: TEST_IDS.entityId, minutes: 45 });
+
+      expect(mockQuery.query).toContain("testEntity.minutes = toInteger($minutes)");
+    });
+  });
+
   describe("delete", () => {
     it("should delete entity with company relationship", async () => {
       const mockQuery = createMockQuery();

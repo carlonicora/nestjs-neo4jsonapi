@@ -175,7 +175,9 @@ describe("OAuthManagementController", () => {
         ownerId: MOCK_USER_ID,
         companyId: MOCK_COMPANY_ID,
       });
-      expect(result.data.attributes.clientSecret).toBe(MOCK_CLIENT_SECRET);
+      // A one-time value, not a stored attribute: the web client reads it from the document meta.
+      expect(result.meta.clientSecret).toBe(MOCK_CLIENT_SECRET);
+      expect(result.data.attributes).not.toHaveProperty("clientSecret");
     });
 
     it("should handle service errors during creation", async () => {
@@ -306,7 +308,8 @@ describe("OAuthManagementController", () => {
 
       expect(clientService.getClient).toHaveBeenCalledWith(MOCK_CLIENT_ID);
       expect(clientService.regenerateSecret).toHaveBeenCalledWith(MOCK_CLIENT_ID);
-      expect(result.data.attributes.clientSecret).toBe("new_secret_xyz");
+      expect(result.meta.clientSecret).toBe("new_secret_xyz");
+      expect(result.data.attributes).not.toHaveProperty("clientSecret");
       expect(result.data.id).toBe(MOCK_CLIENT_ID);
     });
 

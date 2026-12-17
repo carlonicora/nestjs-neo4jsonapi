@@ -479,6 +479,29 @@ describe("renderCompactDescriptions", () => {
       expect(lineOf(blockOf(output, "factions"), "related")).toContain("create-only");
     });
 
+    it("marks an integer field and explains the mark only when a type uses it", () => {
+      const visits: EntityDescription = {
+        type: "visits",
+        description: "A visit.",
+        fields: [
+          {
+            name: "minutes",
+            type: "number",
+            description: "Length of the visit in minutes.",
+            filterable: true,
+            sortable: true,
+            operators: NUMBER_OPS,
+            kind: { type: "integer" },
+          },
+        ],
+        relationships: [],
+      };
+      const output = renderCompactDescriptions([visits], { standalone: true });
+      expect(lineOf(blockOf(output, "visits"), "minutes")).toContain("integer");
+      expect(preambleOf(output)).toContain("- integer: a whole number; never send a fraction.");
+      expect(preambleOf(renderCompactDescriptions(fixture, { standalone: false }))).not.toContain("- integer:");
+    });
+
     it("renders no new guide lines when no new mark is used", () => {
       const output = renderCompactDescriptions(fixture, { standalone: false });
       const guide = preambleOf(output).split("\nOperator lists:")[0].split("\n").slice(1);

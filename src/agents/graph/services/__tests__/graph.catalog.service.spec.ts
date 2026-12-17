@@ -142,6 +142,19 @@ describe("GraphCatalogService", () => {
     expect(map).not.toContain("orders"); // sales module not enabled
   });
 
+  it("getMapFor marks an integer field as a whole number", () => {
+    const visit = descriptor({
+      type: "visits",
+      moduleId: "11111111-1111-1111-1111-111111111111",
+      description: "A visit.",
+      fields: { minutes: { type: "number", kind: { type: "integer" }, description: "Length in minutes." } },
+    });
+    const svc = new GraphCatalogService({ loadAll: () => [visit] } as any);
+    svc.buildCatalog();
+    const map = svc.getMapFor(["11111111-1111-1111-1111-111111111111"]);
+    expect(map).toContain("- minutes (number, integer [whole number; never a fraction]");
+  });
+
   it("getMapFor drops relationship lines whose target is in an inaccessible module", () => {
     const svc = new GraphCatalogService({ loadAll } as any);
     svc.buildCatalog();

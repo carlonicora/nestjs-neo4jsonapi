@@ -22,11 +22,13 @@ export class OAuthClientSerialiser {
    * @param options.clientSecret - Optional client secret to include (shown once)
    */
   serialiseOne(client: OAuthClient, options?: SerialiseOptions) {
-    const data = this.buildClientData(client, options?.clientSecret);
+    const data = this.buildClientData(client);
 
     return {
       data,
       included: this.buildIncluded(client),
+      // A one-time value, not an attribute of the stored client: the web client reads meta.clientSecret.
+      ...(options?.clientSecret ? { meta: { clientSecret: options.clientSecret } } : {}),
     };
   }
 
@@ -51,7 +53,7 @@ export class OAuthClientSerialiser {
     };
   }
 
-  private buildClientData(client: OAuthClient, clientSecret?: string) {
+  private buildClientData(client: OAuthClient) {
     const attributes: Record<string, any> = {
       clientId: client.clientId,
       name: client.name,
@@ -66,11 +68,6 @@ export class OAuthClientSerialiser {
       createdAt: client.createdAt,
       updatedAt: client.updatedAt,
     };
-
-    // Include clientSecret only when explicitly provided (creation/regeneration)
-    if (clientSecret) {
-      attributes.clientSecret = clientSecret;
-    }
 
     const data: Record<string, any> = {
       type: oauthClientMeta.type,

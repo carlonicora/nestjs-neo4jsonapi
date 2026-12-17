@@ -50,7 +50,7 @@ export type FieldTransformFn = (data: any, services: Record<string, any>) => Pro
  * The discriminator shape leaves room for non-money kinds (percent, duration,
  * etc.) without widening a plain string literal later.
  */
-export type FieldKind = { type: "money"; minorUnits?: number } | { type: "richtext" };
+export type FieldKind = { type: "money"; minorUnits?: number } | { type: "integer" } | { type: "richtext" };
 
 /**
  * Field definition for entity schema
@@ -112,6 +112,13 @@ export interface FieldDef {
    * the field is stored as an integer in the currency's minor unit (cents by
    * default). The catalogue annotates it and tool returns emit a companion
    * `<name>_formatted` string so the LLM can narrate the human value safely.
+   *
+   * Set `{ type: "integer" }` on a `type: "number"` field that holds whole
+   * numbers (counts, minutes). JavaScript has one number type, so the Bolt
+   * driver stores a plain number as a Neo4j Float; the generic create, put and
+   * patch writers cast an integer field with `toInteger()` (as they do money),
+   * so Neo4j stores a native Integer. The catalogue marks it as a whole number.
+   * Validate it with `@IsInt()` in the DTOs.
    */
   kind?: FieldKind;
 }

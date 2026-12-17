@@ -77,6 +77,7 @@ const GUIDE = {
   sort: "Filterable fields are sortable unless marked no sort; other fields are not sortable unless marked sort.",
   values: "values [...]: the only values accepted.",
   money: "money(N): an integer in minor units with N decimals (divide by 10^N to display); plain money: 2 decimals.",
+  integer: "integer: a whole number; never send a fraction.",
   richtext: "richtext: rich text. markdown: read and written as markdown.",
   list: "list stage (on a type): search_entities and traverse return only the fields marked list; read_entity returns all.",
   writable: "writable (on a type): the write tools may set only the fields and relationships marked writable.",
@@ -92,8 +93,8 @@ const GUIDE = {
 
 type GuideKey = keyof typeof GUIDE;
 
-/** Guide lines for marks the description builder never produces today: printed only when a type uses them. */
-const ONLY_WHEN_USED = new Set<GuideKey>(["filterOdd", "linksOnly", "single", "createOnly", "edge"]);
+/** Guide lines for marks that are rare or never produced today: printed only when a type uses them. */
+const ONLY_WHEN_USED = new Set<GuideKey>(["filterOdd", "integer", "linksOnly", "single", "createOnly", "edge"]);
 
 /** Code-unit order: identical on every machine, whatever the locale. */
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -215,6 +216,10 @@ export function renderCompactDescriptions(descriptions: EntityDescription[], opt
         if (f.kind?.type === "money") {
           marks.push(moneyMark(f.kind));
           used.add("money");
+        }
+        if (f.kind?.type === "integer") {
+          marks.push("integer");
+          used.add("integer");
         }
         if (f.kind?.type === "richtext") {
           marks.push("richtext");

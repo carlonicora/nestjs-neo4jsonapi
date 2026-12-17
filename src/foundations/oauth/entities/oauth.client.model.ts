@@ -10,5 +10,10 @@ export const OAuthClientModel: DataModelInterface<OAuthClient> = {
   entity: undefined as unknown as OAuthClient,
   mapper: mapOAuthClient,
   serialiser: undefined as any, // Will be added in serializer task
-  singleChildrenTokens: [userMeta.nodeName, companyMeta.nodeName],
+  // The repository returns the owner as `oauthclient_owner` (OWNS_CLIENT) and the company as
+  // `oauthclient_company`; the management controller checks `client.owner.id` against the caller.
+  singleChildrenRelationships: [
+    { nodeName: userMeta.nodeName, relationshipName: "owner" },
+    { nodeName: companyMeta.nodeName, relationshipName: "company" },
+  ],
 };

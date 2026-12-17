@@ -95,10 +95,10 @@ export class OAuthManagementController {
           isActive: client.isActive,
           accessTokenLifetime: client.accessTokenLifetime,
           refreshTokenLifetime: client.refreshTokenLifetime,
-          // Only returned on creation
-          clientSecret,
         },
       },
+      // Only returned on creation: a one-time value, not an attribute of the stored client (the web client reads meta).
+      meta: { clientSecret },
     };
   }
 
@@ -246,10 +246,10 @@ export class OAuthManagementController {
           isActive: existing.isActive,
           accessTokenLifetime: existing.accessTokenLifetime,
           refreshTokenLifetime: existing.refreshTokenLifetime,
-          // New secret - only returned once
-          clientSecret,
         },
       },
+      // New secret - only returned once, as document meta (the web client reads meta.clientSecret).
+      meta: { clientSecret },
     };
   }
 }
