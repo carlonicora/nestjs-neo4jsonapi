@@ -1,3 +1,9 @@
+## [8.54.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.53.1...v8.54.0) (2026-12-17)
+
+### 🚀 Features
+
+* **entity:** a field declared with kind { type: "integer" } is stored as a Neo4j integer by create, put and patch, and the graph catalog describes it as an integer; an OAuth client keeps its owner, so the owner can open, edit and delete it and get a new secret instead of a 403; the client secret comes back in the document meta on create and regenerate, never in its attributes ([bd2d270](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/bd2d27095ff447b64904e0cd215cc4cd1dc252ec))
+
 ## [8.53.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.53.0...v8.53.1) (2026-12-16)
 
 ### 🐛 Bug Fixes
