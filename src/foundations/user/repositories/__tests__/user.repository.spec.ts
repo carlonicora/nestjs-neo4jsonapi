@@ -6,7 +6,10 @@ import { Neo4jService } from "../../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../../core/security/services/security.service";
 import { UserCypherService } from "../../services/user.cypher.service";
 import { User, UserDescriptor } from "../../entities/user";
+import type { Role } from "../../../role/entities/role";
+import type { Company } from "../../../company/entities/company";
 import { RoleId } from "../../../../common/constants/system.roles";
+import { adminModuleQuery, featureModuleQuery } from "../../../module/queries/feature.module.query";
 
 const SCOPED_USER_MATCH =
   /MATCH \(company:Company \{id: \$companyId\}\)\s*MATCH \(user:User \{id: \$userId\}\)-\[:BELONGS_TO\]->\(company\)/;
@@ -494,6 +497,83 @@ describe("UserRepository", () => {
       expect(read.query).toContain("WHERE toLower(user.email) = $email");
       expect(read.queryParams).toEqual({ email: "a@b.c" });
       expect(user).toBeUndefined();
+    });
+  });
+  // The user's modules follow the same rule as the request permission check
+  // (RbacPermissionRepository.findEffectivePermissions): with a company, the company and
+  // platform memberships through the company's features; without one, the platform
+  // memberships only. An Administrator whose role sits on a company membership must get
+  // that role's grants.
+  describe("findFullUser module source", () => {
+    const role = (id: string): Role => ({
+      id,
+      type: "roles",
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      name: id,
+    });
+
+    const company: Company = {
+      id: TEST_IDS.companyId,
+      type: "companies",
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      name: "Test Company",
+      isActiveSubscription: true,
+      ownerEmail: "owner@test.com",
+      monthlyCredits: 0,
+      availableMonthlyCredits: 0,
+      availableExtraCredits: 0,
+      feature: [],
+      module: [],
+    };
+
+    const run = async (params: { roleId: string; company?: Company }) => {
+      const user: User = {
+        ...MOCK_ADMIN_USER,
+        id: TEST_IDS.userId,
+        role: [role(params.roleId)],
+        company: params.company,
+      };
+      mockNeo4jService.initQuery.mockImplementation(() => ({ query: "", queryParams: {} }));
+      mockNeo4jService.readOne.mockResolvedValue(user);
+      mockNeo4jService.readMany.mockResolvedValue([]);
+      await repository.findFullUser({ userId: TEST_IDS.userId });
+      return mockNeo4jService.readMany.mock.calls[0][0];
+    };
+
+    it("reads an Administrator with a company through the company and platform memberships", async () => {
+      const query = await run({ roleId: RoleId.Administrator, company });
+      expect(query.query).toContain(featureModuleQuery);
+      expect(query.query).not.toContain(adminModuleQuery);
+      expect(query.queryParams.companyId).toBe(TEST_IDS.companyId);
+    });
+
+    it("reads an Administrator without a company through the platform memberships only", async () => {
+      const query = await run({ roleId: RoleId.Administrator });
+      expect(query.query).toBe(adminModuleQuery);
+    });
+
+    it("reads any other user with a company through the company and platform memberships", async () => {
+      const query = await run({ roleId: RoleId.CompanyAdministrator, company });
+      expect(query.query).toContain(featureModuleQuery);
+      expect(query.queryParams.companyId).toBe(TEST_IDS.companyId);
+    });
+
+    it("reads any other user without a company through the platform memberships only", async () => {
+      const query = await run({ roleId: RoleId.CompanyAdministrator });
+      expect(query.query).toBe(adminModuleQuery);
+    });
+
+    it("lets a database error on the platform-membership read propagate", async () => {
+      mockNeo4jService.initQuery.mockImplementation(() => ({ query: "", queryParams: {} }));
+      mockNeo4jService.readOne.mockResolvedValue({
+        ...MOCK_ADMIN_USER,
+        id: TEST_IDS.userId,
+        role: [role(RoleId.Administrator)],
+      });
+      mockNeo4jService.readMany.mockRejectedValue(new Error("neo4j unavailable"));
+      await expect(repository.findFullUser({ userId: TEST_IDS.userId })).rejects.toThrow("neo4j unavailable");
     });
   });
 });

@@ -225,8 +225,6 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
 
     const user = await this.neo4j.readOne(query);
 
-    const isAdministrator = user.role?.some((r: any) => r.id === RoleId.Administrator);
-
     query = this.neo4j.initQuery({ serialiser: ModuleModel });
     query.queryParams = {
       companyId: user.company?.id ?? null,
@@ -236,13 +234,13 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
 
     let modules: any[] = [];
 
-    if (isAdministrator) {
+    // Same rule as the request permission check (RbacPermissionRepository.findEffectivePermissions):
+    // with a company, the roles on the user's membership in that company and on their platform
+    // memberships; without one, the platform memberships only. Choosing by role instead left an
+    // Administrator whose role sits on a company membership with no modules.
+    if (!user.company?.id) {
       query.query = adminModuleQuery;
-      try {
-        modules = await this.neo4j.readMany(query);
-      } catch {
-        modules = [];
-      }
+      modules = await this.neo4j.readMany(query);
     } else {
       query.query += `
         ${this.userCypherService.default({ searchField: "id" })}
