@@ -1,3 +1,9 @@
+## [8.54.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.54.0...v8.54.1) (2026-12-18)
+
+### 🐛 Bug Fixes
+
+* **user:** the full user record reads a user's modules the way the request permission check does: with a company, through the roles on the user's membership in that company and on their platform memberships; without one, through the platform memberships only. An Administrator whose role sits on a company membership now gets that role's grants instead of no modules, and a database error on the platform read is raised instead of returning no modules ([34bdd14](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/34bdd14d61f6372b36cdb580c7325cc601fb903b))
+
 ## [8.54.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.53.1...v8.54.0) (2026-12-17)
 
 ### 🚀 Features
