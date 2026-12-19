@@ -1,3 +1,9 @@
+## [8.55.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.54.1...v8.55.0) (2026-12-19)
+
+### 🚀 Features
+
+* **llm:** a chat tier can leave temperature out of its requests, set with AI_OMIT_TEMPERATURE (AI_OMIT_TEMPERATURE_LITE, AI_OMIT_TEMPERATURE_LARGE) or an AI connection's omitTemperature, so an OpenRouter pin to an endpoint that does not take temperature no longer answers 404; a request sending reasoning_effort none to an endpoint where reasoning is mandatory is sent again with minimal, and later requests to that model send minimal from the start ([1d69351](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/1d693513aa5abbffd22832fadfb19151cf4722f1))
+
 ## [8.54.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.54.0...v8.54.1) (2026-12-18)
 
 ### 🐛 Bug Fixes
