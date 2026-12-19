@@ -152,6 +152,7 @@ function buildTools(entity: any, permissions: any = ALLOW_ALL) {
     create: vi.fn(async () => undefined),
     patch: vi.fn(async () => undefined),
     createFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
+    restrictWrites: vi.fn(async (data: any) => data),
     patchFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
     delete: vi.fn(async () => undefined),
     addToRelationshipFromDTO: vi.fn(async () => undefined),
@@ -607,7 +608,7 @@ describe("EntityWriteTools", () => {
   it("injects the scope relationship on create so another campaign is unreachable", async () => {
     const createFromDTO = vi.fn().mockResolvedValue(undefined);
     const catalog = { getAllChatEnabledEntities: () => [npc], getEntityDetail: () => npc };
-    const registry = { get: () => ({ createFromDTO }) };
+    const registry = { get: () => ({ createFromDTO, restrictWrites: async (data: any) => data }) };
     const tools = new EntityWriteTools(
       catalog as any,
       registry as any,
@@ -958,6 +959,7 @@ describe("EntityWriteTools — richtext fields", () => {
     const withConverter = options.withConverter ?? true;
     const service = {
       createFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
+      restrictWrites: vi.fn(async (data: any) => data),
       patchFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
       findRecordById: vi.fn(async ({ id }: { id: string }) => ({ id, name: NAMES[id] ?? "Someone" })),
     };
@@ -1447,6 +1449,7 @@ describe("EntityWriteTools — links", () => {
       create: vi.fn(async () => undefined),
       patch: vi.fn(async () => undefined),
       createFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
+      restrictWrites: vi.fn(async (data: any) => data),
       patchFromDTO: vi.fn(async (_params: { data: JsonApiDTOData }) => undefined),
       delete: vi.fn(async () => undefined),
       addToRelationshipFromDTO: vi.fn(async () => undefined),

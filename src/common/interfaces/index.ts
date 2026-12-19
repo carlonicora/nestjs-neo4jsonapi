@@ -14,3 +14,4 @@ export * from "./s3.key-access.policy.interface";
 export * from "./seed.context.interface";
 export * from "./token.usage.interface";
 export * from "./langchain.usage.interface";
+export * from "./field-access.interface";

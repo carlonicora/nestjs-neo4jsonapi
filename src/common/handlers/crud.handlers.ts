@@ -77,8 +77,11 @@ export function createCrudHandlers<TService extends AbstractService<any, any>>(g
      * abstract implementation silently ignores — fully backward-compatible.
      */
     async create(reply: FastifyReply, body: { data: any; included?: any[] }): Promise<void> {
-      const response = await getService().createFromDTO({
-        data: body.data as unknown as JsonApiDTOData,
+      const service = getService();
+      // Restricted fields the user may not update never reach the write.
+      const data = await service.restrictWrites(body.data as unknown as JsonApiDTOData);
+      const response = await service.createFromDTO({
+        data,
         included: body.included,
       });
       reply.send(response);
@@ -93,8 +96,11 @@ export function createCrudHandlers<TService extends AbstractService<any, any>>(g
      * abstract implementation silently ignores — fully backward-compatible.
      */
     async update(reply: FastifyReply, body: { data: any; included?: any[] }): Promise<void> {
-      const response = await getService().putFromDTO({
-        data: body.data as unknown as JsonApiDTOData,
+      const service = getService();
+      // Restricted fields the user may not update never reach the write.
+      const data = await service.restrictWrites(body.data as unknown as JsonApiDTOData);
+      const response = await service.putFromDTO({
+        data,
         included: body.included,
       });
       reply.send(response);
@@ -104,9 +110,10 @@ export function createCrudHandlers<TService extends AbstractService<any, any>>(g
      * Handle partial update (PATCH) requests from JSON:API DTO
      */
     async patch(reply: FastifyReply, body: { data: any }): Promise<void> {
-      const response = await getService().patchFromDTO({
-        data: body.data as unknown as JsonApiDTOData,
-      });
+      const service = getService();
+      // Restricted fields the user may not update never reach the write.
+      const data = await service.restrictWrites(body.data as unknown as JsonApiDTOData);
+      const response = await service.patchFromDTO({ data });
       reply.send(response);
     },
 

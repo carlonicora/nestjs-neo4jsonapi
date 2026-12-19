@@ -13,6 +13,7 @@ const MOCK_RESPONSE = {
 
 const createMockService = () => ({
   findByRelated: vi.fn().mockResolvedValue(MOCK_RESPONSE),
+  restrictWrites: vi.fn(async (data: any) => data),
   addToRelationshipFromDTO: vi.fn().mockResolvedValue(MOCK_RESPONSE),
   removeFromRelationshipFromDTO: vi.fn().mockResolvedValue(MOCK_RESPONSE),
 });

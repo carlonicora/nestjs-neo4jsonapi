@@ -8,6 +8,8 @@ import { ModulePermissionAuditService } from "./services/module-permission-audit
 import { ModulePermissionGate } from "./services/module-permission.gate";
 import { ModulePermissionService } from "./services/module-permission.service";
 import { RbacPermissionService } from "./services/rbac-permission.service";
+import { ModuleFieldAccessResolver } from "./services/module-field-access.resolver";
+import { FIELD_ACCESS_RESOLVER } from "../../common/interfaces/field-access.interface";
 
 /**
  * Standalone provider module for RBAC permission checks.
@@ -36,6 +38,7 @@ import { RbacPermissionService } from "./services/rbac-permission.service";
     RbacRoleLoader,
     RbacOverrideAuditService,
     RbacCacheInvalidator,
+    { provide: FIELD_ACCESS_RESOLVER, useClass: ModuleFieldAccessResolver },
   ],
   exports: [
     RbacPermissionRepository,
@@ -44,6 +47,7 @@ import { RbacPermissionService } from "./services/rbac-permission.service";
     ModulePermissionGate,
     RbacRoleLoader,
     RbacCacheInvalidator,
+    FIELD_ACCESS_RESOLVER,
   ],
 })
 export class RbacPermissionModule {}

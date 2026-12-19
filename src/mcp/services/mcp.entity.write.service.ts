@@ -243,7 +243,7 @@ export class McpEntityWriteService {
         attributes,
         ...(params.relationships ? { relationships: params.relationships } : {}),
       };
-      const result = await service.createFromDTO({ data });
+      const result = await service.createFromDTO({ data: await service.restrictWrites(data) });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (e) {
       return mcpError(e);
@@ -275,7 +275,7 @@ export class McpEntityWriteService {
       // Markdown in a rich-text field becomes a BlockNote document; see createEntity.
       const attributes = await convertRichtextFields(this.blockNote, entity, params.attributes);
       const data: JsonApiDTOData = { id: params.id, type: params.type, attributes };
-      const result = await service.patchFromDTO({ data });
+      const result = await service.patchFromDTO({ data: await service.restrictWrites(data) });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (e) {
       return mcpError(e);
@@ -299,10 +299,16 @@ export class McpEntityWriteService {
     }
     try {
       const data = params.relatedIds.map((id) => ({ type: params.relatedType, id }));
+      // Restricted edge meta the user may not update never reaches the write.
+      const restricted = await service.restrictWrites({
+        id: params.id,
+        type: params.type,
+        relationships: { [params.relationship]: { data } },
+      });
       const result = await service.addToRelationshipFromDTO({
         id: params.id,
         relationship: params.relationship,
-        data,
+        data: restricted.relationships?.[params.relationship]?.data as typeof data,
       });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (e) {
@@ -417,7 +423,9 @@ export class McpEntityWriteService {
       }
 
       const result = await service.patchFromDTO({
-        data: buildLinkPatch({ entity, relationship, id: input.id, mode, current, targetIds, edgeFields, single }),
+        data: await service.restrictWrites(
+          buildLinkPatch({ entity, relationship, id: input.id, mode, current, targetIds, edgeFields, single }),
+        ),
       });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (e) {

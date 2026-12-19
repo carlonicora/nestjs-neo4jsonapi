@@ -121,6 +121,13 @@ export interface FieldDef {
    * Validate it with `@IsInt()` in the DTOs.
    */
   kind?: FieldKind;
+  /**
+   * Module id that guards this field. When set, the field is sent, written and shown to
+   * the assistant only for a user who holds Read (responses) or Update (writes) on that
+   * module. With no user in CLS or no `FIELD_ACCESS_RESOLVER` registered nothing is
+   * restricted. A restricted `type: "string"` field is left out of the fulltext index.
+   */
+  restrictedTo?: string;
 }
 
 /**
@@ -222,6 +229,11 @@ export interface RelationshipFieldDef {
   required?: boolean;
   /** Default value */
   default?: any;
+  /**
+   * Module id that guards this edge field. When set, the edge value is sent and written
+   * only for a user who holds Read (responses) or Update (writes) on that module.
+   */
+  restrictedTo?: string;
 }
 
 /**

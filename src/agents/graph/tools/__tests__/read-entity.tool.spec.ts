@@ -293,6 +293,7 @@ describe("ReadEntityTool", () => {
       record: { id: "a1", name: "Acme", description: "<blocknote-json>" },
       stage: "detail",
       preserveMentions: false,
+      userModuleIds: ctx.userModuleIds,
     });
     expect(out.fields.description).toBe("**Bold** markdown");
     expect(out.availableOnRead).toBeUndefined();

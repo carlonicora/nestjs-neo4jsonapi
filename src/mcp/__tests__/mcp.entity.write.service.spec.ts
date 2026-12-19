@@ -38,6 +38,7 @@ describe("McpEntityWriteService", () => {
   let svc: McpEntityWriteService;
   const entityService = {
     createFromDTO: vi.fn(),
+    restrictWrites: vi.fn(async (data: any) => data),
     patchFromDTO: vi.fn(),
     findRecordById: vi.fn(),
     addToRelationshipFromDTO: vi.fn(),
@@ -294,6 +295,7 @@ describe("McpEntityWriteService — richtext attributes", () => {
 
   const entityService = {
     createFromDTO: vi.fn(),
+    restrictWrites: vi.fn(async (data: any) => data),
     patchFromDTO: vi.fn(),
     findRecordById: vi.fn(),
   };
@@ -435,6 +437,7 @@ describe("McpEntityWriteService — link rules", () => {
 
   const entityService = {
     createFromDTO: vi.fn(),
+    restrictWrites: vi.fn(async (data: any) => data),
     patchFromDTO: vi.fn(),
     findRecordById: vi.fn(),
     addToRelationshipFromDTO: vi.fn(),

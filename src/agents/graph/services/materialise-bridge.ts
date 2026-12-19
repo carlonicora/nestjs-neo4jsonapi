@@ -127,6 +127,7 @@ export async function materialiseBridge(params: {
         stage: "list",
         preserveMentions: ctx.preserveMentions === true,
         mentionRunHash: ctx.mentionRunHash,
+        userModuleIds: ctx.userModuleIds,
       });
       return {
         id: r.id,

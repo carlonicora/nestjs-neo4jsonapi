@@ -74,10 +74,17 @@ export function createRelationshipHandlers<TService extends AbstractService<any,
      * Add items to a to-many relationship
      */
     async addToRelationship(reply: FastifyReply, entityId: string, relationship: string, data: any): Promise<void> {
-      const response = await getService().addToRelationshipFromDTO({
+      const service = getService();
+      // Restricted edge meta the user may not update never reaches the write.
+      const restricted = await service.restrictWrites({
+        id: entityId,
+        type: "",
+        relationships: { [relationship]: { data } },
+      });
+      const response = await service.addToRelationshipFromDTO({
         id: entityId,
         relationship: relationship as any,
-        data,
+        data: restricted.relationships?.[relationship]?.data as any,
       });
       reply.send(response);
     },

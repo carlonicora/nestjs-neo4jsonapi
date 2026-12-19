@@ -54,6 +54,7 @@ describe("SkillCompanyAdminController", () => {
   const skillService = {
     find: record(doc),
     findById: record(doc),
+    restrictWrites: vi.fn(async (data: any) => data),
     createFromDTO: record(doc),
     putFromDTO: record(doc),
     delete: record(undefined),
@@ -108,7 +109,9 @@ describe("SkillCompanyAdminController", () => {
     expect(companyRepository.findByCompanyId).toHaveBeenCalledWith({ companyId: COMPANY_ID });
     expect(skillService[method]).toHaveBeenCalledTimes(1);
     expect(skillService[method]).toHaveBeenCalledWith(...args);
-    for (const [name, fn] of Object.entries(skillService)) if (name !== method) expect(fn).not.toHaveBeenCalled();
+    // restrictWrites is the CRUD handler stripping restricted fields, not a service operation.
+    for (const [name, fn] of Object.entries(skillService))
+      if (name !== method && name !== "restrictWrites") expect(fn).not.toHaveBeenCalled();
     expect(seen).toEqual([{ companyId: COMPANY_ID, userId: null, roles: [SystemRoles.Administrator] }]);
   };
 

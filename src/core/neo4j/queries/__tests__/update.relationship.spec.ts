@@ -182,4 +182,40 @@ describe("updateRelationshipQuery", () => {
       expect(query).toContain("DELETE rel");
     });
   });
+
+  describe("Scenario: resolver edge properties", () => {
+    const base = {
+      node: "job",
+      relationshipName: "STAFFED_BY",
+      relationshipToNode: true,
+      label: "Worker",
+      param: "workers",
+      values: ["w-1", "w-2"],
+    };
+    const map: Record<string, Record<string, any>> = { "w-1": { qty: 1 }, "w-2": { qty: 2, rate: 50 } };
+
+    it("the SET list is the union of item keys", () => {
+      const query = updateRelationshipQuery({ ...base, relationshipProperties: (id) => map[id], queryParams: {} });
+
+      expect(query).toContain("rel.qty = $workersPropertiesMap[id].qty");
+      expect(query).toContain("rel.rate = $workersPropertiesMap[id].rate");
+    });
+
+    it("a restricted key absent from an item keeps the stored value and an explicit null clears it", () => {
+      const queryParams: Record<string, any> = {};
+      const query = updateRelationshipQuery({
+        ...base,
+        relationshipProperties: (id) => map[id],
+        queryParams,
+        restrictedKeys: ["rate"],
+      });
+
+      expect(query).toContain(
+        "rel.rate = CASE WHEN 'rate' IN keys($workersPropertiesMap[id]) THEN $workersPropertiesMap[id].rate ELSE rel.rate END",
+      );
+      expect(query).toContain("rel.qty = $workersPropertiesMap[id].qty");
+      // the absent key stays absent from the item's map, so CASE keeps the stored value
+      expect(queryParams.workersPropertiesMap["w-1"]).not.toHaveProperty("rate");
+    });
+  });
 });

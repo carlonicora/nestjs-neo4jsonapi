@@ -268,6 +268,7 @@ export class SearchEntitiesTool {
         // Read per call: the registry sets it after building the tools.
         preserveMentions: ctx.preserveMentions === true,
         mentionRunHash: ctx.mentionRunHash,
+        userModuleIds: ctx.userModuleIds,
       });
       return {
         id: r.id,

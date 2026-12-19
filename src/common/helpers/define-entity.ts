@@ -327,8 +327,9 @@ export function defineEntity<T>() {
     // String fields for FULLTEXT index. `excludeFromSearch` opts a field out —
     // see FieldDef — so machine-readable strings (JSON blobs, UUIDs, tokens) do
     // not become searchable text. Absent the flag, derivation is unchanged.
+    // A `restrictedTo` field is left out too, so a search cannot reveal it.
     const stringFields = fieldEntries
-      .filter(([, def]) => def.type === "string" && !def.excludeFromSearch)
+      .filter(([, def]) => def.type === "string" && !def.excludeFromSearch && !def.restrictedTo)
       .map(([name]) => name);
 
     // Required fields

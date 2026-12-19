@@ -32,10 +32,14 @@ describe("BlogPostController", () => {
     invalidateByElement: vi.fn(),
   };
   const blogPostService: Mocked<
-    Pick<BlogPostService, "find" | "findById" | "createFromDTO" | "putFromDTO" | "delete" | "publish" | "unpublish">
+    Pick<
+      BlogPostService,
+      "find" | "findById" | "restrictWrites" | "createFromDTO" | "putFromDTO" | "delete" | "publish" | "unpublish"
+    >
   > = {
     find: vi.fn(),
     findById: vi.fn().mockResolvedValue({ data: {} }),
+    restrictWrites: vi.fn(async (data: any) => data),
     createFromDTO: vi.fn().mockResolvedValue({ data: {} }),
     putFromDTO: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn(),

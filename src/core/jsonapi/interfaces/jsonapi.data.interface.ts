@@ -11,6 +11,11 @@ export interface JsonApiDataInterface {
   meta?: {
     [key: string]: any;
   };
+  /**
+   * Attribute or meta name -> module id, for descriptor fields marked `restrictedTo`.
+   * JsonApiService leaves such a value out when the user may not Read the module.
+   */
+  restrictedAttributes?: Record<string, string>;
   links?: {
     self: transformFunction<any>;
   };

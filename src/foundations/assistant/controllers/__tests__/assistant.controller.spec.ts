@@ -315,6 +315,7 @@ describe("AssistantController", () => {
       const send = vi.fn();
       const reply = { send } as any;
       (assistants as any).patchFromDTO = vi.fn(async () => ({ data: {} }));
+      (assistants as any).restrictWrites = vi.fn(async (data: any) => data);
       const body = {
         data: { type: "assistants", id: "asst-1", attributes: { title: "Renamed" } },
       } as any;

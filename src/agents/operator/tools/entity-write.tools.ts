@@ -481,7 +481,7 @@ export class EntityWriteTools {
           attributes,
           relationships: this.createRelationships({ entity, relationships, ctx }),
         };
-        await service.createFromDTO({ data });
+        await service.createFromDTO({ data: await service.restrictWrites(data) });
         if (ref && runHash) await this.fixUpPending({ ref, target: { type: entity.type, id }, recorder, runHash, ctx });
         return { id, type: entity.type, created: true };
       });
@@ -507,7 +507,7 @@ export class EntityWriteTools {
         // patch, not put: only the named fields change. put would map every
         // descriptor relationship and treat the ones absent from the payload as
         // "delete all edges", silently stripping the record's relationships.
-        await service.patchFromDTO({ data: { type: entity.type, id, attributes } });
+        await service.patchFromDTO({ data: await service.restrictWrites({ type: entity.type, id, attributes }) });
         return { id, type: entity.type, updated: true };
       });
     });
@@ -1093,16 +1093,18 @@ export class EntityWriteTools {
       // editors use, so every follow-up the host service runs on save also runs.
       // Never the add/remove helpers, which skip those follow-ups.
       await service.patchFromDTO({
-        data: buildLinkPatch({
-          entity,
-          relationship,
-          id,
-          mode,
-          current,
-          targetIds,
-          edgeFields,
-          single,
-        }),
+        data: await service.restrictWrites(
+          buildLinkPatch({
+            entity,
+            relationship,
+            id,
+            mode,
+            current,
+            targetIds,
+            edgeFields,
+            single,
+          }),
+        ),
       });
 
       return {

@@ -26,6 +26,7 @@ describe("HowToController decorators", () => {
   const howToService = {
     find: vi.fn(),
     findById: vi.fn().mockResolvedValue({ data: {} }),
+    restrictWrites: vi.fn(async (data: any) => data),
     createFromDTO: vi.fn(),
     putFromDTO: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn(),

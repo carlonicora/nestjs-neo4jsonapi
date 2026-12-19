@@ -78,6 +78,12 @@ export class ToolFieldFormatterService {
     preserveMentions?: boolean;
     /** See UserContext.mentionRunHash. */
     mentionRunHash?: string;
+    /**
+     * The caller's module ids. A field whose `restrictedTo` module is not in it is
+     * skipped. Defence for a caller holding an entity `GraphCatalogService` did not
+     * filter; absent, restricted fields are skipped.
+     */
+    userModuleIds?: string[];
   }): ToolFieldsResult {
     const { entity, record, stage } = params;
     const preserveMentions = params.preserveMentions === true;
@@ -88,6 +94,7 @@ export class ToolFieldFormatterService {
     const rendered = new Map<string, unknown>();
     const measured = new Map<string, unknown>();
     for (const f of entity.fields) {
+      if (f.restrictedTo && !params.userModuleIds?.includes(f.restrictedTo)) continue;
       const raw = record[f.name];
       let value = raw;
       let measure = raw;

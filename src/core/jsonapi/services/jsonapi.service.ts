@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable } from "@nestjs/common";
+import { HttpException, HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ClsService } from "nestjs-cls";
 import { BaseConfigInterface, ConfigApiInterface } from "../../../config/interfaces";
@@ -7,6 +7,16 @@ import { JsonApiDataInterface } from "../interfaces/jsonapi.data.interface";
 import { JsonApiPaginator } from "../serialisers/jsonapi.paginator";
 import { JsonApiIncludedFields } from "../types/JsonApiIncludedFields";
 import { JsonApiDocument } from "../interfaces/jsonapi.document.interface";
+import { FIELD_ACCESS_RESOLVER, FieldAccessResolver } from "../../../common/interfaces/field-access.interface";
+
+/**
+ * Read access to restricted fields for one serialisation: module id -> pending answer.
+ * Built lazily, so a list asks the resolver once per module however many items it holds.
+ * Null when no resolver is registered (nothing is restricted).
+ */
+type FieldReadAccess = {
+  allows(moduleId: string): Promise<boolean>;
+} | null;
 
 export interface LoggingService {
   error(message: string, ...args: any[]): void;
@@ -21,7 +31,35 @@ export class JsonApiService {
     private readonly serialiserFactory: JsonApiSerialiserFactory,
     private readonly clsService: ClsService,
     private readonly configService: ConfigService<BaseConfigInterface>,
+    @Optional() @Inject(FIELD_ACCESS_RESOLVER) private readonly fieldAccess?: FieldAccessResolver,
   ) {}
+
+  /** The registered field access resolver, or undefined when the app registers none. */
+  get fieldAccessResolver(): FieldAccessResolver | undefined {
+    return this.fieldAccess;
+  }
+
+  private createReadAccess(): FieldReadAccess {
+    const resolver = this.fieldAccess;
+    if (!resolver) return null;
+    const answers = new Map<string, Promise<boolean>>();
+    return {
+      allows: (moduleId: string) => {
+        let answer = answers.get(moduleId);
+        if (!answer) {
+          answer = resolver.allows({ moduleId, action: "read" });
+          answers.set(moduleId, answer);
+        }
+        return answer;
+      },
+    };
+  }
+
+  /** True when the value guarded by `moduleId` (if any) may be sent. */
+  private async mayRead(access: FieldReadAccess, moduleId: string | undefined): Promise<boolean> {
+    if (!moduleId || !access) return true;
+    return access.allows(moduleId);
+  }
 
   private get apiConfig(): ConfigApiInterface {
     return this.configService.get<ConfigApiInterface>("api");
@@ -86,6 +124,7 @@ export class JsonApiService {
     url: string,
     paginator?: JsonApiPaginator,
   ): Promise<JsonApiDocument> {
+    const access = this.createReadAccess();
     const response: any = {
       links: {
         self: url,
@@ -114,7 +153,9 @@ export class JsonApiService {
     const included: any[] = [];
 
     if (Array.isArray(data)) {
-      const serialisedResults = await Promise.all(data.map((item: T) => this.serialiseData(item, builder, paginator)));
+      const serialisedResults = await Promise.all(
+        data.map((item: T) => this.serialiseData(item, builder, paginator, access)),
+      );
 
       response.data = serialisedResults.map((result) => result.serialisedData);
 
@@ -124,7 +165,7 @@ export class JsonApiService {
         paginator,
       );
     } else {
-      const { serialisedData, includedElements } = await this.serialiseData(data, builder, paginator);
+      const { serialisedData, includedElements } = await this.serialiseData(data, builder, paginator, access);
       response.data = serialisedData;
       this._addToIncluded(included, includedElements, paginator);
     }
@@ -138,6 +179,7 @@ export class JsonApiService {
     data: T,
     builder: R,
     paginator?: JsonApiPaginator,
+    access: FieldReadAccess = null,
   ): Promise<{
     serialisedData: any | any[];
     includedElements: any[];
@@ -160,8 +202,10 @@ export class JsonApiService {
     }
 
     serialisedData.attributes = {};
+    const restricted = builder.restrictedAttributes ?? {};
 
     for (const attribute of Object.keys(builder.attributes)) {
+      if (!(await this.mayRead(access, restricted[attribute]))) continue;
       let includedField;
       if (paginator) {
         includedField = paginator.includedFields.find(
@@ -182,6 +226,7 @@ export class JsonApiService {
     if (builder.meta) {
       serialisedData.meta = {};
       for (const meta of Object.keys(builder.meta)) {
+        if (!(await this.mayRead(access, restricted[meta]))) continue;
         if (typeof builder.meta[meta] === "function") {
           serialisedData.meta[meta] = await builder.meta[meta](data);
         } else {
@@ -229,6 +274,7 @@ export class JsonApiService {
             paginator,
             relationship,
             data, // Pass parent entity for per-item meta access
+            access,
           );
 
           resourceLinkage = relationship.forceSingle === true ? { data: minimalData[0] } : { data: minimalData };
@@ -260,7 +306,7 @@ export class JsonApiService {
           // buildMinimalDataWithPerItemMeta reads them (`relationship?: any`).
           const rel = relationship as any;
           if (rel.edgeFields && !rel.perItemMeta) {
-            const edgeMeta = this.buildEdgeMeta(data as Record<string, unknown>, rel.edgeFields);
+            const edgeMeta = await this.buildEdgeMeta(data as Record<string, unknown>, rel.edgeFields, access);
             if (edgeMeta) resourceLinkage.meta = { ...(resourceLinkage.meta ?? {}), ...edgeMeta };
           }
 
@@ -290,6 +336,7 @@ export class JsonApiService {
               paginator,
               relationship,
               item, // Pass parent item for per-item meta access
+              access,
             );
 
             // Only add to included if relationship is in the include list
@@ -337,6 +384,7 @@ export class JsonApiService {
     paginator?: JsonApiPaginator,
     relationship?: any,
     parentEntity?: any,
+    access: FieldReadAccess = null,
   ): Promise<{
     minimalData: any | any[];
     relationshipLink: any;
@@ -361,7 +409,7 @@ export class JsonApiService {
               const dynamicSerializer = relationship.dynamicFactory.createDynamicRelationship(item);
               const dynamicBuilder = dynamicSerializer ? await dynamicSerializer.create() : null;
               const actualBuilder = dynamicBuilder || builder;
-              return this.serialiseData(item, actualBuilder, paginator);
+              return this.serialiseData(item, actualBuilder, paginator, access);
             } catch (error) {
               throw error;
             }
@@ -371,20 +419,30 @@ export class JsonApiService {
         const serialisedData = serialisedResults.map((result) => result.serialisedData);
         const includedElements = serialisedResults.map((result) => result.includedElements).flat();
 
-        response.minimalData = this.buildMinimalDataWithPerItemMeta(serialisedData, relationship, parentEntity);
+        response.minimalData = await this.buildMinimalDataWithPerItemMeta(
+          serialisedData,
+          relationship,
+          parentEntity,
+          access,
+        );
 
         this._addToIncluded(response.additionalIncludeds, includedElements.concat(serialisedData));
       } else {
         // Use Promise.all to handle async operations within map (original logic)
         const serialisedResults = await Promise.all(
-          data.map((item: T) => this.serialiseData(item, builder, paginator)),
+          data.map((item: T) => this.serialiseData(item, builder, paginator, access)),
         );
 
         const serialisedData = serialisedResults.map((result) => result.serialisedData);
 
         const includedElements = serialisedResults.map((result) => result.includedElements).flat();
 
-        response.minimalData = this.buildMinimalDataWithPerItemMeta(serialisedData, relationship, parentEntity);
+        response.minimalData = await this.buildMinimalDataWithPerItemMeta(
+          serialisedData,
+          relationship,
+          parentEntity,
+          access,
+        );
 
         this._addToIncluded(response.additionalIncludeds, includedElements.concat(serialisedData));
       }
@@ -400,7 +458,7 @@ export class JsonApiService {
         actualBuilder = dynamicBuilder || builder;
       }
 
-      const { serialisedData, includedElements } = await this.serialiseData(data, actualBuilder, paginator);
+      const { serialisedData, includedElements } = await this.serialiseData(data, actualBuilder, paginator, access);
 
       response.minimalData = {
         type: serialisedData.type,
@@ -424,17 +482,24 @@ export class JsonApiService {
    * If the relationship has perItemMeta flag, adds meta from the EdgePropsMap to each item.
    * An item whose edge stores none of the declared properties carries no meta.
    */
-  private buildMinimalDataWithPerItemMeta(serialisedData: any[], relationship?: any, parentEntity?: any): any[] {
+  private async buildMinimalDataWithPerItemMeta(
+    serialisedData: any[],
+    relationship?: any,
+    parentEntity?: any,
+    access: FieldReadAccess = null,
+  ): Promise<any[]> {
     if (relationship?.perItemMeta && relationship?.edgePropsKey && parentEntity) {
       const edgePropsMap = parentEntity[relationship.edgePropsKey];
-      return serialisedData.map((result) => {
-        const minData: any = { type: result.type, id: result.id };
-        if (edgePropsMap && relationship.edgeFields) {
-          const meta = this.buildEdgeMeta(edgePropsMap[result.id], relationship.edgeFields);
-          if (meta) minData.meta = meta;
-        }
-        return minData;
-      });
+      return Promise.all(
+        serialisedData.map(async (result) => {
+          const minData: any = { type: result.type, id: result.id };
+          if (edgePropsMap && relationship.edgeFields) {
+            const meta = await this.buildEdgeMeta(edgePropsMap[result.id], relationship.edgeFields, access);
+            if (meta) minData.meta = meta;
+          }
+          return minData;
+        }),
+      );
     }
 
     // Default behavior: return type and id only
@@ -445,15 +510,18 @@ export class JsonApiService {
    * The JSON:API meta of one edge: each declared edge field the edge stores. Neo4j stores no
    * null properties, so a null or undefined value is an absent property and is left out (a
    * client reads it as absent, never as a value). Undefined when no field remains, so an empty
-   * meta object is never sent.
+   * meta object is never sent. An edge field marked `restrictedTo` is left out when the user
+   * may not Read its module.
    */
-  private buildEdgeMeta(
+  private async buildEdgeMeta(
     values: Record<string, unknown> | undefined,
-    edgeFields: Array<{ name: string }>,
-  ): Record<string, unknown> | undefined {
+    edgeFields: Array<{ name: string; restrictedTo?: string }>,
+    access: FieldReadAccess = null,
+  ): Promise<Record<string, unknown> | undefined> {
     if (!values) return undefined;
     const meta: Record<string, unknown> = {};
     for (const field of edgeFields) {
+      if (!(await this.mayRead(access, field.restrictedTo))) continue;
       const value = values[field.name];
       if (value !== undefined && value !== null) meta[field.name] = value;
     }

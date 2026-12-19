@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
+import { stripRestrictedWrites } from "../../../common/helpers/strip-restricted-writes";
 import { DataModelInterface } from "../../../common/interfaces/datamodel.interface";
 import { EntityDescriptor, FieldDef, RelationshipDef } from "../../../common/interfaces/entity.schema.interface";
 import { AuditService } from "../../../foundations/audit/services/audit.service";
@@ -324,6 +325,21 @@ export abstract class AbstractService<
   }
 
   /**
+   * The DTO without the attributes and relationship meta keys marked `restrictedTo` a module
+   * the CLS user may not Update (see {@link stripRestrictedWrites}). Every external write
+   * entry point (CRUD and relationship handlers, MCP, operator tools) calls it before
+   * `createFromDTO` / `putFromDTO` / `patchFromDTO` / `addToRelationshipFromDTO`; a service
+   * that fills a restricted value itself is not affected.
+   */
+  async restrictWrites(data: JsonApiDTOData): Promise<JsonApiDTOData> {
+    return stripRestrictedWrites({
+      descriptor: this.descriptor,
+      data,
+      resolver: this.jsonApiService.fieldAccessResolver,
+    });
+  }
+
+  /**
    * Map JSON:API DTO data to repository params
    * Extracts attributes and relationships based on descriptor definitions
    */
@@ -340,6 +356,11 @@ export abstract class AbstractService<
       // value is ignored) instead of being nulled out by full replacement.
       const fieldDef = (this.descriptor.fields as Record<string, FieldDef | undefined>)[fieldName];
       if (operation === "put" && fieldDef?.immutable) {
+        continue;
+      }
+      // A restricted field (`restrictedTo`) absent from a full update keeps its stored value:
+      // the entry point stripped it for a user who may not update it. Left out like immutable.
+      if (operation === "put" && fieldDef?.restrictedTo && !(data.attributes && fieldName in data.attributes)) {
         continue;
       }
       if (data.attributes && fieldName in data.attributes) {
@@ -380,6 +401,9 @@ export abstract class AbstractService<
                 for (const field of relationshipDef.fields) {
                   if (item.meta && field.name in item.meta) {
                     edgePropsMap[item.id][field.name] = item.meta[field.name];
+                  } else if (operation === "put" && field.restrictedTo) {
+                    // Absent restricted edge key on a full update: left out, the stored value is kept.
+                    continue;
                   } else if (field.default !== undefined) {
                     edgePropsMap[item.id][field.name] = field.default;
                   } else if (field.required) {
@@ -404,6 +428,9 @@ export abstract class AbstractService<
               for (const field of relationshipDef.fields) {
                 if (sourceMeta && field.name in sourceMeta) {
                   params[field.name] = sourceMeta[field.name];
+                } else if (operation === "put" && field.restrictedTo) {
+                  // Absent restricted edge key on a full update: left out, the stored value is kept.
+                  continue;
                 } else if (field.default !== undefined) {
                   params[field.name] = field.default;
                 }
@@ -687,6 +714,9 @@ export abstract class AbstractService<
         for (const field of relationshipDef.fields) {
           if (field.name in item.meta) {
             edgeProps[field.name] = item.meta[field.name];
+          } else if (field.restrictedTo) {
+            // Absent restricted edge key: left out, an existing edge keeps its stored value.
+            continue;
           } else if (field.default !== undefined) {
             edgeProps[field.name] = field.default;
           } else if (field.required) {

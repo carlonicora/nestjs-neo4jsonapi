@@ -1,6 +1,7 @@
 export { RbacModule } from "./rbac.module";
 export { RbacPermissionModule } from "./rbac-permission.module";
 export { RbacPermissionService } from "./services/rbac-permission.service";
+export { ModuleFieldAccessResolver } from "./services/module-field-access.resolver";
 export type { RbacAction } from "./services/rbac-permission.service";
 export { RbacPermissionRepository } from "./repositories/rbac-permission.repository";
 export { MODULE_USER_PATHS_TOKEN } from "./rbac.constants";

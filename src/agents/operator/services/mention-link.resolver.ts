@@ -419,6 +419,8 @@ export class MentionLinkResolver {
       this.logger.warn(`${phase}: ${written.type}/${written.id} skipped — no update permission.`);
       return;
     }
-    await service.patchFromDTO({ data: { type: written.type, id: written.id, attributes } });
+    await service.patchFromDTO({
+      data: await service.restrictWrites({ type: written.type, id: written.id, attributes }),
+    });
   }
 }

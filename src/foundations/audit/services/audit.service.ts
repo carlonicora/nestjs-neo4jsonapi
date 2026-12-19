@@ -9,6 +9,9 @@ import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
 import { auditLogModel } from "../entities/audit.model";
 import { AuditRepository } from "../repositories/audit.repository";
 import { JsonApiListDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
+import { restrictedFieldsOf } from "../../../common/helpers/restricted-fields";
+import { entityDescriptorRegistry } from "../../../common/registries/entity-descriptor.registry";
+import { AuditLog } from "../entities/audit.entity";
 
 interface AuditChange {
   fieldName: string;
@@ -156,37 +159,116 @@ export class AuditService {
   async findByEntity(params: { entityType: string; entityId: string; query: any }): Promise<JsonApiListDocument> {
     const paginator = new JsonApiPaginator(params.query);
 
-    return this.builder.buildList(
-      auditLogModel,
-      await this.auditRepository.findByEntity({
-        entityType: params.entityType,
-        entityId: params.entityId,
-        companyId: this.clsService.get("companyId") ?? null,
-        cursor: paginator.generateCursor(),
-      }),
-      paginator,
-    );
+    const entries = await this.auditRepository.findByEntity({
+      entityType: params.entityType,
+      entityId: params.entityId,
+      companyId: this.clsService.get("companyId") ?? null,
+      cursor: paginator.generateCursor(),
+    });
+
+    return this.builder.buildList(auditLogModel, await this.hideRestrictedValues(entries), paginator);
   }
 
   async findByUser(params: { query: any; userId: string }): Promise<JsonApiListDocument> {
     const paginator = new JsonApiPaginator(params.query);
 
-    return this.builder.buildList(
-      auditLogModel,
-      await this.auditRepository.findByUser({
-        userId: params.userId,
-        cursor: paginator.generateCursor(),
-      }),
-      paginator,
-    );
+    const entries = await this.auditRepository.findByUser({
+      userId: params.userId,
+      cursor: paginator.generateCursor(),
+    });
+
+    return this.builder.buildList(auditLogModel, await this.hideRestrictedValues(entries), paginator);
+  }
+
+  /**
+   * History is filtered when read, so entries written before a field was restricted follow the
+   * same rule as new ones: an entry for a restricted field the user may not Read is dropped, and
+   * a delete snapshot loses its restricted keys. The restricted fields of an entity type are the
+   * union over every descriptor of its label (projections included).
+   */
+  private async hideRestrictedValues(entries: AuditLog[]): Promise<AuditLog[]> {
+    const resolver = this.builder.fieldAccessResolver;
+    if (!resolver || !Array.isArray(entries) || entries.length === 0) return entries;
+
+    const restrictedByType = new Map<string, Record<string, string>>();
+    const restrictedFieldsFor = (entityType: string): Record<string, string> => {
+      let restricted = restrictedByType.get(entityType);
+      if (!restricted) {
+        restricted = {};
+        for (const descriptor of entityDescriptorRegistry.getByLabel(entityType)) {
+          Object.assign(restricted, restrictedFieldsOf(descriptor).fields);
+        }
+        restrictedByType.set(entityType, restricted);
+      }
+      return restricted;
+    };
+
+    const readable = new Map<string, Promise<boolean>>();
+    const mayRead = (moduleId: string): Promise<boolean> => {
+      let allowed = readable.get(moduleId);
+      if (!allowed) {
+        allowed = resolver.allows({ moduleId, action: "read" });
+        readable.set(moduleId, allowed);
+      }
+      return allowed;
+    };
+
+    const visible: AuditLog[] = [];
+    for (const entry of entries) {
+      const restricted = restrictedFieldsFor(entry.entity_type);
+      if (Object.keys(restricted).length === 0) {
+        visible.push(entry);
+        continue;
+      }
+
+      if (entry.field_name && restricted[entry.field_name]) {
+        if (await mayRead(restricted[entry.field_name])) visible.push(entry);
+        continue;
+      }
+
+      if (entry.action === "delete" && entry.old_value) {
+        visible.push({ ...entry, old_value: await this.stripSnapshot(entry.old_value, restricted, mayRead) });
+        continue;
+      }
+
+      visible.push(entry);
+    }
+    return visible;
+  }
+
+  private async stripSnapshot(
+    snapshotStr: string,
+    restricted: Record<string, string>,
+    mayRead: (moduleId: string) => Promise<boolean>,
+  ): Promise<string> {
+    let snapshot: unknown;
+    try {
+      snapshot = JSON.parse(snapshotStr);
+    } catch {
+      return snapshotStr;
+    }
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return snapshotStr;
+
+    const kept: Record<string, unknown> = { ...(snapshot as Record<string, unknown>) };
+    let changed = false;
+    for (const [fieldName, moduleId] of Object.entries(restricted)) {
+      if (!(fieldName in kept)) continue;
+      if (await mayRead(moduleId)) continue;
+      delete kept[fieldName];
+      changed = true;
+    }
+    return changed ? JSON.stringify(kept) : snapshotStr;
   }
 
   private diffChanges(before: any, after: Record<string, any>, descriptor: EntityDescriptor<any, any>): AuditChange[] {
     const changes: AuditChange[] = [];
+    // A restricted field never enters the history: whoever reads it later may not hold the module.
+    const restricted = restrictedFieldsOf(descriptor).fields;
 
     // Diff attribute fields
     for (const fieldName of descriptor.fieldNames) {
       if (!(fieldName in after)) continue;
+      if (restricted[fieldName]) continue;
 
       const oldVal = before[fieldName];
       const newVal = after[fieldName];
@@ -232,7 +314,9 @@ export class AuditService {
 
   private snapshotEntity(entity: any, descriptor: EntityDescriptor<any, any>): string {
     const snapshot: Record<string, any> = {};
+    const restricted = restrictedFieldsOf(descriptor).fields;
     for (const fieldName of descriptor.fieldNames) {
+      if (restricted[fieldName]) continue;
       snapshot[fieldName] = entity[fieldName] ?? null;
     }
     return JSON.stringify(snapshot);

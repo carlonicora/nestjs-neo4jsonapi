@@ -39,7 +39,7 @@ const plainDoc = (value: string) =>
   JSON.stringify([{ type: "paragraph", content: [{ type: "text", text: value, styles: {} }] }]);
 const nodeOf = (serialised: unknown) => (JSON.parse(serialised as string) as any[])[0].content[1];
 
-type ServiceDouble = Mocked<Pick<AbstractService<any, any>, "findRecordById" | "patchFromDTO">>;
+type ServiceDouble = Mocked<Pick<AbstractService<any, any>, "findRecordById" | "patchFromDTO" | "restrictWrites">>;
 
 describe("MentionLinkResolver", () => {
   let catalog: Mocked<GraphCatalogService>;
@@ -62,6 +62,7 @@ describe("MentionLinkResolver", () => {
 
   const serviceFor = (type: string): ServiceDouble => ({
     findRecordById: vi.fn(async ({ id }: { id: string }) => stored[`${type}/${id}`] ?? null),
+    restrictWrites: vi.fn(async (data: any) => data),
     patchFromDTO: vi.fn(async () => ({}) as any),
   });
 

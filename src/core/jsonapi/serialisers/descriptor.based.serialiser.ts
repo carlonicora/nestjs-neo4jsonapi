@@ -204,6 +204,13 @@ export class DescriptorBasedSerialiser extends AbstractJsonApiSerialiser impleme
     }
     this.relationships = relationships;
 
-    return super.create();
+    // 4. Fields guarded by a module: JsonApiService omits them for a user without Read on it.
+    // Edge fields keep their `restrictedTo` inside `edgeFields` (step 3).
+    const restrictedAttributes: Record<string, string> = {};
+    for (const [fieldName, fieldDef] of Object.entries(this.descriptor.fields || {})) {
+      if (fieldDef.restrictedTo) restrictedAttributes[fieldName] = fieldDef.restrictedTo;
+    }
+
+    return { ...super.create(), restrictedAttributes };
   }
 }

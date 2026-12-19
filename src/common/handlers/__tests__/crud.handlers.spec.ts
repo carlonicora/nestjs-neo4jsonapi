@@ -14,6 +14,7 @@ const createMockService = () => ({
   findById: vi.fn().mockResolvedValue(MOCK_RESPONSE),
   createFromDTO: vi.fn().mockResolvedValue(MOCK_RESPONSE),
   putFromDTO: vi.fn().mockResolvedValue(MOCK_RESPONSE),
+  restrictWrites: vi.fn(async (data: any) => data),
   patchFromDTO: vi.fn().mockResolvedValue(MOCK_RESPONSE),
   delete: vi.fn().mockResolvedValue(undefined),
 });

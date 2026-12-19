@@ -26,6 +26,7 @@ import { UserPatchRateDataDTO } from "../../user/dtos/user.patch.rate.dto";
 import { User, UserDescriptor } from "../../user/entities/user";
 import { UserRepository } from "../repositories/user.repository";
 import { S3ClientKeyService } from "../../s3/services/s3-client-key.service";
+import { CacheService } from "../../../core/cache/services/cache.service";
 import {
   JsonApiListDocument,
   JsonApiSingleDocument,
@@ -61,6 +62,10 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
     // the avatar key is stored unchecked, as before.
     @Optional()
     protected readonly s3ClientKeys?: S3ClientKeyService,
+    // APPENDED and optional for the same reason. A role change alters what the user may read,
+    // so their cached responses are dropped after it.
+    @Optional()
+    protected readonly cacheService?: CacheService,
   ) {
     super(jsonApiService, userRepository, clsService, UserDescriptor.model);
   }
@@ -513,6 +518,7 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
     returnsFull: boolean;
   }): Promise<JsonApiSingleDocument> {
     await this.userRepository.addUserToRole({ userId: params.userId, roleId: params.roleId });
+    await this.cacheService?.deleteUserCache(params.userId);
 
     return this.findByUserId({ userId: params.userId });
   }
@@ -526,6 +532,7 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
       roleId: params.roleId,
       userId: params.userId,
     });
+    await this.cacheService?.deleteUserCache(params.userId);
 
     return this.findByUserId({ userId: params.userId });
   }

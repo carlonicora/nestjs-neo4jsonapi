@@ -15,6 +15,12 @@ export interface CatalogField {
    * formatted value alongside the raw scalar.
    */
   kind?: FieldKind;
+  /**
+   * Module id from the descriptor field's `restrictedTo`. A user who does not hold
+   * this module never sees the field: `GraphCatalogService` drops it from the
+   * entity it returns, and the tool formatter skips it.
+   */
+  restrictedTo?: string;
 }
 
 export interface CatalogRelationship {
@@ -54,7 +60,7 @@ export interface CatalogRelationship {
    * Values stored on the edge itself, from the descriptor relationship's `fields`
    * (`required` defaults to false). Absent when the relationship declares none.
    */
-  edgeFields?: { name: string; type: string; required: boolean }[];
+  edgeFields?: { name: string; type: string; required: boolean; restrictedTo?: string }[];
   /** Mirrors the descriptor's `readOnly`: the generic writers never write it. */
   readOnly?: true;
   /**

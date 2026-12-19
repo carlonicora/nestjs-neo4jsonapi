@@ -20,6 +20,13 @@ export const updateRelationshipQuery = (params: {
    * was filtered out.
    */
   companyScoped?: boolean;
+  /**
+   * Edge keys guarded by a module (`restrictedTo`). Each is written as
+   * `CASE WHEN '<k>' IN keys(map[id]) THEN map[id].k ELSE rel.k END`: an item that does not
+   * carry the key keeps the stored value, an explicit `null` clears it. Applies to the
+   * resolver form of `relationshipProperties` only.
+   */
+  restrictedKeys?: string[];
 }): string => {
   // COLLISION FIX: Use alias when node and param names collide
   const paramAlias = params.node.toLowerCase() === params.param.toLowerCase() ? `${params.param}_ids` : params.param;
@@ -54,14 +61,17 @@ export const updateRelationshipQuery = (params: {
         params.queryParams[propertiesMapParam] = propertiesMap;
       }
 
-      // Build SET clause that accesses the map
-      const firstId = params.values?.[0];
-      if (firstId) {
-        const sampleProps = resolver(firstId);
-        relationshipProps = Object.keys(sampleProps)
-          .map((key) => `rel.${key} = $${propertiesMapParam}[id].${key}`)
-          .join(", ");
-      }
+      // Build SET clause that accesses the map: the union of the keys of every item, so a
+      // key only a later item carries is still written.
+      const keys = [...new Set(Object.values(propertiesMap).flatMap((props) => Object.keys(props ?? {})))];
+      const restricted = new Set(params.restrictedKeys ?? []);
+      relationshipProps = keys
+        .map((key) =>
+          restricted.has(key)
+            ? `rel.${key} = CASE WHEN '${key}' IN keys($${propertiesMapParam}[id]) THEN $${propertiesMapParam}[id].${key} ELSE rel.${key} END`
+            : `rel.${key} = $${propertiesMapParam}[id].${key}`,
+        )
+        .join(", ");
     } else {
       // Original behavior for static array
       relationshipProps = params.relationshipProperties

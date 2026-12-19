@@ -1649,6 +1649,11 @@ export abstract class AbstractRepository<
     await this.afterRecordWrite(this.writtenRelationships("create").map(([, rel]) => rel.relationship));
   }
 
+  /** Names of a relationship's edge fields marked `restrictedTo`. */
+  protected restrictedEdgeKeys(rel: RelationshipDef): string[] {
+    return (rel.fields ?? []).filter((field) => field.restrictedTo).map((field) => field.name);
+  }
+
   /**
    * Update an existing entity (full update - all fields are set)
    * Uses descriptor.fieldNames for properties
@@ -1672,8 +1677,13 @@ export abstract class AbstractRepository<
     // Build SET assignments for all fields with proper Cypher type casting.
     // Immutable fields are server-managed (worker / dedicated Cypher / clone) and
     // must never be overwritten by a full update — exclude them from the SET clause.
+    // A restricted field (`restrictedTo`) the params do not carry keeps its stored value:
+    // the write was stripped for a user who may not update it.
     const setAssignments = fieldNames
       .filter((fieldName) => !fields[fieldName as keyof typeof fields]?.immutable)
+      .filter(
+        (fieldName) => !(fields[fieldName as keyof typeof fields]?.restrictedTo && params[fieldName] === undefined),
+      )
       .map((fieldName) => {
         const fieldDef = fields[fieldName as keyof typeof fields];
         const fieldType = fieldDef?.type;
@@ -1753,6 +1763,7 @@ export abstract class AbstractRepository<
         values: paramValue ? (Array.isArray(paramValue) ? paramValue : [paramValue]) : [],
         relationshipProperties,
         queryParams: query.queryParams,
+        restrictedKeys: this.restrictedEdgeKeys(rel),
       });
     }
 
@@ -1873,6 +1884,7 @@ export abstract class AbstractRepository<
         values: paramValue ? (Array.isArray(paramValue) ? paramValue : [paramValue]) : [],
         relationshipProperties,
         queryParams: query.queryParams,
+        restrictedKeys: this.restrictedEdgeKeys(rel),
       });
     }
 
@@ -1884,7 +1896,12 @@ export abstract class AbstractRepository<
       const edgePropsUpdate = params[`${name}EdgePropsUpdate`];
       if (edgePropsUpdate && rel.fields && rel.fields.length > 0) {
         query.queryParams[`${name}EdgePropsMap`] = edgePropsUpdate;
-        const edgePropsFields = rel.fields.map((f) => `rel.${f.name} = $${name}EdgePropsMap[relatedId].${f.name}`);
+        // A restricted edge field the item does not carry keeps its stored value.
+        const edgePropsFields = rel.fields.map((f) =>
+          f.restrictedTo
+            ? `rel.${f.name} = CASE WHEN '${f.name}' IN keys($${name}EdgePropsMap[relatedId]) THEN $${name}EdgePropsMap[relatedId].${f.name} ELSE rel.${f.name} END`
+            : `rel.${f.name} = $${name}EdgePropsMap[relatedId].${f.name}`,
+        );
         query.query += `
           WITH ${nodeName}
           UNWIND keys($${name}EdgePropsMap) AS relatedId
@@ -2000,7 +2017,12 @@ export abstract class AbstractRepository<
     // Build SET clause for edge properties if the relationship has fields
     let setClause = "";
     if (rel.fields && rel.fields.length > 0) {
-      const fieldSets = rel.fields.map((f) => `r.${f.name} = item.edgeProps.${f.name}`);
+      // A restricted edge field the item does not carry keeps its stored value.
+      const fieldSets = rel.fields.map((f) =>
+        f.restrictedTo
+          ? `r.${f.name} = CASE WHEN '${f.name}' IN keys(item.edgeProps) THEN item.edgeProps.${f.name} ELSE r.${f.name} END`
+          : `r.${f.name} = item.edgeProps.${f.name}`,
+      );
       setClause = `SET ${fieldSets.join(", ")}, r.createdAt = COALESCE(r.createdAt, datetime()), r.updatedAt = datetime()`;
     } else {
       setClause = `SET r.createdAt = COALESCE(r.createdAt, datetime()), r.updatedAt = datetime()`;

@@ -190,6 +190,7 @@ export class ReadEntityTool {
           // Read per call: the registry sets it after building the tools.
           preserveMentions: ctx.preserveMentions === true,
           mentionRunHash: ctx.mentionRunHash,
+          userModuleIds: ctx.userModuleIds,
         });
 
         // Detail fields (chat.detailFields): values the type's service supplies on a

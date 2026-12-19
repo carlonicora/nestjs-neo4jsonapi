@@ -52,7 +52,7 @@ export interface DescriptorSource {
     isCompanyScoped: boolean;
     /** Tenant rule of an unscoped descriptor (see EntitySchemaInput.tenancy). */
     tenancy?: EntityTenancy;
-    fields: Record<string, { type: string; description?: string; kind?: FieldKind }>;
+    fields: Record<string, { type: string; description?: string; kind?: FieldKind; restrictedTo?: string }>;
     relationships: Record<
       string,
       {
@@ -67,7 +67,7 @@ export interface DescriptorSource {
         /** Set when the value is filled from CLS instead of the DTO. */
         contextKey?: string;
         /** Values stored on the edge (edge properties). */
-        fields?: { name: string; type: string; required?: boolean }[];
+        fields?: { name: string; type: string; required?: boolean; restrictedTo?: string }[];
         /** Never written by the generic descriptor-driven paths. */
         readOnly?: boolean;
       }
@@ -180,6 +180,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
           filterable: FILTERABLE_TYPES.has(def.type),
           sortable: SORTABLE_TYPES.has(def.type),
           ...(def.kind ? { kind: def.kind } : {}),
+          ...(def.restrictedTo ? { restrictedTo: def.restrictedTo } : {}),
         }));
 
       if (d.chat?.list) {
@@ -222,6 +223,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
                   name: field.name,
                   type: field.type,
                   required: field.required === true,
+                  ...(field.restrictedTo ? { restrictedTo: field.restrictedTo } : {}),
                 })),
               }
             : {}),
@@ -670,8 +672,11 @@ export class GraphCatalogService implements OnApplicationBootstrap {
 
   private renderModule(moduleId: string, list: CatalogEntity[]): string {
     const entityBlocks = list.map((e) => {
-      const fieldLines = e.fields.length
-        ? e.fields
+      // Restricted fields never reach the shared module text: it is the same for
+      // every user of the module. A holder sees them through getEntityDetail.
+      const shownFields = e.fields.filter((f) => !f.restrictedTo);
+      const fieldLines = shownFields.length
+        ? shownFields
             .map((f) => {
               const kindMarker = renderFieldKindMarker(f.kind);
               return `    - ${f.name} (${f.type}${kindMarker}${f.sortable ? ", sortable" : ""}${f.filterable ? ", filterable" : ""})`;
@@ -816,6 +821,32 @@ export class GraphCatalogService implements OnApplicationBootstrap {
     const e = this.entities.get(type);
     if (!e) return null;
     if (!userModuleIds.includes(e.moduleId)) return null;
-    return e;
+    return this.visibleTo(e, userModuleIds);
+  }
+
+  /**
+   * The entity as a user holding `userModuleIds` may see it: fields and edge fields
+   * whose `restrictedTo` module the user does not hold are dropped, and so are their
+   * names in `list` and `writableFields`. Returns the stored entity itself when
+   * nothing is dropped.
+   */
+  private visibleTo(entity: CatalogEntity, userModuleIds: string[]): CatalogEntity {
+    const hidden = (f: { restrictedTo?: string }) => !!f.restrictedTo && !userModuleIds.includes(f.restrictedTo);
+    const hiddenFields = new Set(entity.fields.filter(hidden).map((f) => f.name));
+    const touchesEdges = entity.relationships.some((r) => r.edgeFields?.some(hidden));
+    if (!hiddenFields.size && !touchesEdges) return entity;
+
+    const shown = (name: string) => !hiddenFields.has(name);
+    return {
+      ...entity,
+      fields: entity.fields.filter((f) => shown(f.name)),
+      relationships: touchesEdges
+        ? entity.relationships.map((r) =>
+            r.edgeFields?.some(hidden) ? { ...r, edgeFields: r.edgeFields.filter((f) => !hidden(f)) } : r,
+          )
+        : entity.relationships,
+      ...(entity.list ? { list: entity.list.filter(shown) } : {}),
+      ...(entity.writableFields ? { writableFields: entity.writableFields.filter(shown) } : {}),
+    };
   }
 }

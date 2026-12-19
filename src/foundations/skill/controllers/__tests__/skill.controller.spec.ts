@@ -48,6 +48,7 @@ describe("Skill controllers", () => {
   const skillService = {
     find: vi.fn().mockResolvedValue(doc),
     findById: vi.fn().mockResolvedValue(doc),
+    restrictWrites: vi.fn(async (data: any) => data),
     createFromDTO: vi.fn().mockResolvedValue(doc),
     putFromDTO: vi.fn().mockResolvedValue(doc),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -68,6 +69,7 @@ describe("Skill controllers", () => {
   const skillAdminService = {
     find: vi.fn().mockResolvedValue(doc),
     findById: vi.fn().mockResolvedValue(doc),
+    restrictWrites: vi.fn(async (data: any) => data),
     createFromDTO: vi.fn().mockResolvedValue(doc),
     putFromDTO: vi.fn().mockResolvedValue(doc),
     delete: vi.fn().mockResolvedValue(undefined),
@@ -97,6 +99,8 @@ describe("Skill controllers", () => {
     expect(service[method]).toHaveBeenCalledWith(...args);
     for (const target of [skillService, skillAdminService] as Record<string, any>[]) {
       for (const [name, fn] of Object.entries(target)) {
+        // restrictWrites is the CRUD handler stripping restricted fields, not a service operation.
+        if (name === "restrictWrites") continue;
         if (!(target === service && name === method)) expect(fn).not.toHaveBeenCalled();
       }
     }

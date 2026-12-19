@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional, OnApplicationBootstrap } from "@nestjs/co
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { RedisLockService } from "../../../core/redis/services/redis.lock.service";
+import { CacheService } from "../../../core/cache/services/cache.service";
 import { SystemRoles } from "../../../common/constants/system.roles";
 import { PERMISSIONS_ENFORCE, RBAC_MATRIX_TOKEN } from "../rbac.tokens";
 import { MODULE_USER_PATHS_TOKEN } from "../rbac.constants";
@@ -46,6 +47,7 @@ export class RbacReconcilerService implements OnApplicationBootstrap {
     @Optional() private readonly redisLock?: RedisLockService,
     @Optional() @Inject(MODULE_USER_PATHS_TOKEN) private readonly moduleUserPaths?: Record<string, readonly string[]>,
     @Optional() private readonly permissionRepository?: RbacPermissionRepository,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   /**
@@ -144,6 +146,9 @@ export class RbacReconcilerService implements OnApplicationBootstrap {
     this.logger.log(
       `RBAC reconcile: ${diff.defaultsChanged} defaults changed, ${diff.edgesUpserted} edges upserted, ${diff.edgesRemoved} edges removed`,
     );
+
+    // A changed grant changes what every user may read: cached responses are dropped at once.
+    if (diff.defaultsChanged + diff.edgesUpserted + diff.edgesRemoved > 0) await this.cacheService?.clearAll();
   }
 
   private async preflight(): Promise<void> {

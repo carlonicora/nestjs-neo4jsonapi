@@ -130,7 +130,10 @@ describe("HandbookThreadController — delegation", () => {
   });
 
   it("renames through the CRUD handler", async () => {
-    const service = { patchFromDTO: vi.fn(async () => ({ data: {} })) };
+    const service = {
+      patchFromDTO: vi.fn(async () => ({ data: {} })),
+      restrictWrites: vi.fn(async (data: any) => data),
+    };
     const controller = makeController(service);
     const reply = makeReply();
     const body = {
