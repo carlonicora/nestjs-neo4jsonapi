@@ -23,6 +23,7 @@ export type AiConnection = Entity & {
   apiVersion?: string;
   googleCredentialsBase64?: string;
   allowFallbacks?: boolean;
+  omitTemperature?: boolean;
   reasoningEffort?: string;
   maxOutputTokens?: number;
   dimensions?: number;
@@ -77,6 +78,7 @@ export const AiConnectionDescriptor = defineEntity<AiConnection>()({
     apiVersion: { type: "string", excludeFromSearch: true },
     googleCredentialsBase64: { type: "string", excludeFromSearch: true, serialise: false },
     allowFallbacks: { type: "boolean" },
+    omitTemperature: { type: "boolean" },
     reasoningEffort: { type: "string", excludeFromSearch: true },
     maxOutputTokens: { type: "number" },
     dimensions: { type: "number" },

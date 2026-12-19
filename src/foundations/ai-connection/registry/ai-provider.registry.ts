@@ -45,6 +45,9 @@ const REASONING_EFFORT_FIELD: AiProviderFieldDescriptor = {
 
 const MAX_OUTPUT_TOKENS_FIELD: AiProviderFieldDescriptor = { field: "maxOutputTokens", kind: "number" };
 
+/** Leave `temperature` out of every request, for endpoints that reject it. */
+const OMIT_TEMPERATURE_FIELD: AiProviderFieldDescriptor = { field: "omitTemperature", kind: "boolean", default: false };
+
 /**
  * Per-connection cost overrides for token-billed modalities. A DB connection
  * carries its own rates so token-usage costing reflects the connection that
@@ -71,6 +74,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "allowFallbacks", kind: "boolean", default: true },
       REASONING_EFFORT_FIELD,
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
@@ -82,6 +86,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "apiVersion", kind: "text", required: true },
       REASONING_EFFORT_FIELD,
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
@@ -91,6 +96,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "region", kind: "text", required: true },
       { field: "googleCredentialsBase64", kind: "secret", required: true },
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
@@ -101,6 +107,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "url", kind: "text", required: true },
       REASONING_EFFORT_FIELD,
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
@@ -111,6 +118,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "url", kind: "text", default: "https://api.venice.ai/api/v1" },
       REASONING_EFFORT_FIELD,
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
@@ -119,11 +127,12 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "model", kind: "text", required: true },
       { field: "url", kind: "text", default: "http://localhost:11434/v1" },
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
   {
     provider: "llamacpp",
-    fields: [{ field: "url", kind: "text", default: "http://localhost:8033/v1" }],
+    fields: [{ field: "url", kind: "text", default: "http://localhost:8033/v1" }, OMIT_TEMPERATURE_FIELD],
   },
   {
     provider: "custom",
@@ -133,6 +142,7 @@ const CHAT_PROVIDERS: AiProviderDescriptor[] = [
       { field: "apiKey", kind: "secret" },
       REASONING_EFFORT_FIELD,
       MAX_OUTPUT_TOKENS_FIELD,
+      OMIT_TEMPERATURE_FIELD,
     ],
   },
 ];

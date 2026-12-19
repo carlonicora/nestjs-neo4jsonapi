@@ -17,6 +17,7 @@ describe("createBaseConfig — AI tiers", () => {
     "AI_CACHED_INPUT_COST_PER_1M_TOKENS",
     "AI_MAX_OUTPUT_TOKENS",
     "AI_ALLOW_FALLBACKS",
+    "AI_OMIT_TEMPERATURE",
     "AI_GOOGLE_CREDENTIALS_BASE64",
   ];
   const suffixed = (s: string) => AI_KEYS.map((k) => `${k}${s}`);
@@ -203,6 +204,20 @@ describe("createBaseConfig — AI tiers", () => {
       expect(tier.region).toBe("coreweave/fp8");
       expect(tier.allowFallbacks).toBe(false);
     }
+  });
+
+  it("resolves AI_OMIT_TEMPERATURE per model, like the pin", () => {
+    process.env.AI_PROVIDER = "openrouter";
+    process.env.AI_MODEL = "normal-model";
+    process.env.AI_OMIT_TEMPERATURE = "true";
+    process.env.AI_MODEL_LITE = "lite-model";
+
+    const cfg = createBaseConfig().ai;
+
+    expect(cfg.ai.omitTemperature).toBe(true);
+    // Large runs the base model, so it inherits; lite overrides the model, so it does not.
+    expect(cfg.aiLarge.omitTemperature).toBe(true);
+    expect(cfg.aiLite.omitTemperature).toBe(false);
   });
 
   it("does NOT inherit the base pin into a tier that switches provider", () => {

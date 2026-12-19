@@ -538,6 +538,89 @@ describe("unsupportedParamFetch", () => {
 });
 
 /**
+ * OpenRouter's refusal to disable reasoning on a Mistral endpoint — verbatim
+ * 2026-12-19. No `param`, numeric `code`: the parameter must be inferred.
+ */
+const reasoningMandatory = () =>
+  new Response(
+    JSON.stringify({
+      error: {
+        message: "Reasoning is mandatory for this endpoint and cannot be disabled.",
+        code: 400,
+        metadata: { provider_name: null },
+      },
+    }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
+
+describe("mandatory-reasoning refusals (no param named)", () => {
+  it("retries reasoning_effort none as minimal", async () => {
+    const inner = fakeFetch([reasoningMandatory(), ok()]);
+    const res = await unsupportedParamFetch("openrouter|x|m", inner.fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "none", model: "m" }),
+    } as any);
+
+    expect(res.status).toBe(200);
+    expect(inner.bodies[1]).toEqual({ reasoning_effort: "minimal", model: "m" });
+  });
+
+  it("repairs the nested reasoning.effort path too", async () => {
+    const inner = fakeFetch([reasoningMandatory(), ok()]);
+    await unsupportedParamFetch("openrouter|x|m", inner.fn)("u", {
+      body: JSON.stringify({ reasoning: { effort: "none" } }),
+    } as any);
+
+    expect(inner.bodies[1]).toEqual({ reasoning: { effort: "minimal" } });
+  });
+
+  it("remembers the substitution so later none calls go straight out as minimal", async () => {
+    await unsupportedParamFetch("openrouter|x|m", fakeFetch([reasoningMandatory(), ok()]).fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "none" }),
+    } as any);
+
+    const second = fakeFetch([ok()]);
+    await unsupportedParamFetch("openrouter|x|m", second.fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "none" }),
+    } as any);
+
+    expect(second.calls).toHaveBeenCalledTimes(1);
+    expect(second.bodies[0]).toEqual({ reasoning_effort: "minimal" });
+  });
+
+  it("leaves other efforts alone on the same deployment", async () => {
+    await unsupportedParamFetch("openrouter|x|m", fakeFetch([reasoningMandatory(), ok()]).fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "none" }),
+    } as any);
+
+    const second = fakeFetch([ok()]);
+    await unsupportedParamFetch("openrouter|x|m", second.fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "high" }),
+    } as any);
+
+    expect(second.bodies[0]).toEqual({ reasoning_effort: "high" });
+  });
+
+  it("hands the 400 back when the request did not disable reasoning", async () => {
+    const inner = fakeFetch([reasoningMandatory()]);
+    const res = await unsupportedParamFetch("openrouter|x|m", inner.fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "low" }),
+    } as any);
+
+    expect(res.status).toBe(400);
+    expect(inner.calls).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not change how a coded reasoning_effort none rejection is handled", async () => {
+    const inner = fakeFetch([rejection("reasoning_effort", "unsupported_value"), ok()]);
+    await unsupportedParamFetch("azure|a|m", inner.fn)("u", {
+      body: JSON.stringify({ reasoning_effort: "none" }),
+    } as any);
+
+    expect(inner.bodies[1].reasoning_effort).toBeUndefined();
+  });
+});
+
+/**
  * `error.param` in a 400 response is attacker-influenced input — the provider
  * chose the string, and the middleware trusted it blindly. A naive `key in
  * node` walk follows the PROTOTYPE chain (`"constructor" in {}` is true), so a

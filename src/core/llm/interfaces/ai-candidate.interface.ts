@@ -36,6 +36,8 @@ export interface ResolvedAiCandidate {
   apiVersion?: string;
   googleCredentialsBase64?: string;
   allowFallbacks?: boolean;
+  /** Leave `temperature` out of requests (see AiTierConfig.omitTemperature). */
+  omitTemperature?: boolean;
   reasoningEffort?: string;
   maxOutputTokens?: number;
   dimensions?: number;

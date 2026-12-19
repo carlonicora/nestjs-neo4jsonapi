@@ -96,6 +96,9 @@ const buildAiTier = (suffix: string): AiTierConfig => {
     ...(maxOutputTokens ? { maxOutputTokens: parseInt(maxOutputTokens, 10) } : {}),
     reasoningEffort: env("AI_REASONING_EFFORT"),
     allowFallbacks,
+    // Per-MODEL like the pin: an endpoint that rejects `temperature` is a
+    // property of the model, so a tier overriding the model does not inherit it.
+    omitTemperature: routing("AI_OMIT_TEMPERATURE").toLowerCase() === "true",
     googleCredentialsBase64: env("AI_GOOGLE_CREDENTIALS_BASE64"),
   };
 };

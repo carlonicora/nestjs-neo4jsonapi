@@ -93,6 +93,37 @@ const PROSE_REJECTIONS: ReadonlyArray<{ pattern: RegExp; requiresParam?: string 
   { pattern: /^unsupported parameter\b/i },
 ];
 
+/**
+ * A rejection that names NO parameter: the endpoint refuses to turn reasoning
+ * off. OpenRouter answers a Mistral endpoint (mistralai/mistral-5-nano, pinned
+ * to mistral/zdr) sent `reasoning_effort: "none"` with this, verbatim on
+ * 2026-12-19, with no `param` and a numeric `code`:
+ *
+ *   { error: { message: "Reasoning is mandatory for this endpoint and cannot be disabled.",
+ *              code: 400, metadata: { provider_name: null } } }
+ *
+ * Probed the same day: `none` and `reasoning.enabled: false` are refused;
+ * `minimal`, `low` and an absent effort are accepted. So the parameter is
+ * inferred from the body (whichever effort path carries `"none"`) and the value
+ * is substituted with the lowest effort that still reasons, preserving the
+ * caller's "as little thinking as possible" instead of reverting to default.
+ */
+const REASONING_MANDATORY = /\breasoning is mandatory\b/i;
+const REASONING_EFFORT_PATHS = ["reasoning_effort", "reasoning.effort"];
+const REASONING_MANDATORY_SUBSTITUTE: Readonly<Record<string, unknown>> = { [JSON.stringify("none")]: "minimal" };
+
+/** The effort path a mandatory-reasoning rejection is blaming, or undefined
+ *  when the message is anything else or the request did not disable reasoning. */
+function inferMandatoryReasoningParam(message: unknown, bodyStr: string): string | undefined {
+  if (typeof message !== "string" || !REASONING_MANDATORY.test(message)) return undefined;
+  try {
+    const body = JSON.parse(bodyStr);
+    return REASONING_EFFORT_PATHS.find((path) => hasPath(body, path) && readPath(body, path) === "none");
+  } catch {
+    return undefined;
+  }
+}
+
 /** What the provider refused, and how widely that refusal generalises. */
 interface Verdict {
   /** Rename target when the parameter has a documented successor, else null (drop). */
@@ -113,7 +144,19 @@ interface Verdict {
    * how a deliberate `AI_REASONING_EFFORT_LARGE=high` would silently stop working.
    */
   requiresParam?: string;
+  /**
+   * Value substitutions this verdict carries itself (valueKey → replacement),
+   * consulted before `VALUE_SUCCESSORS`. Set by a rejection whose substitute is
+   * specific to that rejection, not to the parameter everywhere — see
+   * `REASONING_MANDATORY`.
+   */
+  substitutes?: Readonly<Record<string, unknown>>;
 }
+
+/** The replacement for a refused value: the verdict's own first, then the
+ *  parameter-wide generation rename. */
+const substituteFor = (param: string, verdict: Verdict, value: unknown): unknown =>
+  verdict.substitutes?.[valueKey(value)] ?? VALUE_SUCCESSORS[param]?.[valueKey(value)];
 
 /** Canonical key for a parameter value, so `"none"` and `0.2` compare reliably. */
 const valueKey = (value: unknown): string => JSON.stringify(value ?? null);
@@ -257,7 +300,7 @@ function applyLearned(bodyStr: string, modelKey: string): string {
       // thinking the caller deliberately asked for.
       if (verdict.requiresParam && !(verdict.requiresParam in body)) continue;
 
-      const substitute = verdict.values ? VALUE_SUCCESSORS[param]?.[valueKey(value)] : undefined;
+      const substitute = verdict.values ? substituteFor(param, verdict, value) : undefined;
       // Substitute only toward a value this deployment has not ALSO refused —
       // otherwise the pair would ping-pong until MAX_REPAIRS with no progress.
       if (substitute !== undefined && !verdict.values!.has(valueKey(substitute))) {
@@ -297,6 +340,7 @@ function rememberVerdict(modelKey: string, param: string, verdict: Verdict): voi
     // Keep the broader verdict.
   } else if (existing.values && verdict.values) {
     for (const value of verdict.values) existing.values.add(value);
+    if (verdict.substitutes) existing.substitutes = { ...existing.substitutes, ...verdict.substitutes };
   } else if (existing.requiresParam && verdict.requiresParam && existing.requiresParam !== verdict.requiresParam) {
     // Two different conditions both refuse it → the parameter is refused broadly.
     verdicts.set(param, { successor: verdict.successor });
@@ -323,8 +367,24 @@ function readVerdict(
   } catch {
     return undefined;
   }
-  if (typeof param !== "string" || !param) return undefined;
 
+  if (typeof param === "string" && param) return readValueVerdict(param, code, message, bodyStr, undefined);
+
+  // No parameter named: only a mandatory-reasoning refusal is repaired, by
+  // inferring the effort path from the request (see REASONING_MANDATORY).
+  const inferred = inferMandatoryReasoningParam(message, bodyStr);
+  if (!inferred) return undefined;
+  return readValueVerdict(inferred, "unsupported_value", message, bodyStr, REASONING_MANDATORY_SUBSTITUTE);
+}
+
+/** The rest of `readVerdict`, once the rejected parameter is known. */
+function readValueVerdict(
+  param: string,
+  code: unknown,
+  message: unknown,
+  bodyStr: string,
+  substitutes: Verdict["substitutes"],
+): { param: string; verdict: Verdict; rejectedValue: unknown } | undefined {
   // Prose fallback for providers that name the parameter but send no code. Only a
   // capability statement qualifies. A CONDITIONAL entry (`requiresParam` set) also
   // requires the request to carry the parameter the message blames the clash on;
@@ -372,7 +432,7 @@ function readVerdict(
     rejectedValue,
     verdict:
       code === "unsupported_value"
-        ? { successor, values: new Set([valueKey(rejectedValue)]) }
+        ? { successor, values: new Set([valueKey(rejectedValue)]), ...(substitutes ? { substitutes } : {}) }
         : requiresParam
           ? { successor, requiresParam }
           : { successor },
@@ -430,7 +490,7 @@ export function unsupportedParamFetch(modelKey: string, inner?: typeof fetch): t
       // rather than a renamed PARAMETER (PARAM_SUCCESSORS) — check that first, so a
       // substitution is never logged as a drop.
       const substitute = mergedVerdict.values
-        ? VALUE_SUCCESSORS[verdict.param]?.[valueKey(verdict.rejectedValue)]
+        ? substituteFor(verdict.param, mergedVerdict, verdict.rejectedValue)
         : undefined;
       const action =
         substitute !== undefined && !mergedVerdict.values!.has(valueKey(substitute))

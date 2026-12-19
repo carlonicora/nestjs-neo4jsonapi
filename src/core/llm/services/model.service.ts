@@ -183,7 +183,7 @@ export function toGeminiThinkingLevel(effort: ReasoningEffort): GeminiThinkingLe
 
 interface LLMParameters {
   apiKey: string;
-  temperature: number;
+  temperature?: number;
   model: string;
   configuration: {
     baseURL: string;
@@ -540,6 +540,7 @@ export class ModelService implements OnModuleInit {
           apiVersion: tier?.apiVersion,
           googleCredentialsBase64: tier?.googleCredentialsBase64,
           allowFallbacks: tier?.allowFallbacks,
+          omitTemperature: tier?.omitTemperature,
           reasoningEffort: tier?.reasoningEffort,
           maxOutputTokens: tier?.maxOutputTokens,
           inputCostPer1MTokens: tier?.inputCostPer1MTokens,
@@ -577,6 +578,7 @@ export class ModelService implements OnModuleInit {
         apiVersion: candidate.apiVersion,
         googleCredentialsBase64: candidate.googleCredentialsBase64,
         allowFallbacks: candidate.allowFallbacks,
+        omitTemperature: candidate.omitTemperature,
         reasoningEffort: candidate.reasoningEffort,
         maxOutputTokens: candidate.maxOutputTokens,
         inputCostPer1MTokens: candidate.inputCostPer1MTokens,
@@ -690,7 +692,7 @@ export class ModelService implements OnModuleInit {
       cfg.provider,
       cfg.instance ?? cfg.url,
       cfg.model,
-      temperature,
+      cfg.omitTemperature ? "no-temperature" : temperature,
       maxOutputTokens ?? "",
       params?.frequencyPenalty ?? "",
       resolvedReasoningEffort ?? "",
@@ -849,6 +851,8 @@ export class ModelService implements OnModuleInit {
       url: string;
       region?: string;
       allowFallbacks?: boolean;
+      /** Leave `temperature` out of the request (the endpoint does not accept it). */
+      omitTemperature?: boolean;
       instance?: string;
       /**
        * IGNORED by the `case "azure"` branch below — it speaks the GA v1
@@ -890,7 +894,9 @@ export class ModelService implements OnModuleInit {
       maxRetries?: number;
     },
   ): BaseChatModel {
-    const { temperature, maxOutputTokens, frequencyPenalty } = opts;
+    const { maxOutputTokens, frequencyPenalty } = opts;
+    // Undefined is dropped from the serialised body, so no branch below sends it.
+    const temperature = cfg.omitTemperature ? undefined : opts.temperature;
     // Every model this factory builds is bounded, including the vision/audio
     // tiers that never pass an explicit budget — an unbounded request is the
     // silent-stall bug, whatever the modality.

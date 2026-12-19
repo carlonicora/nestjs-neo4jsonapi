@@ -264,6 +264,20 @@ describe("ModelService.getLLM openrouter escalating pin", () => {
   });
 });
 
+describe("ModelService.getLLM omitTemperature", () => {
+  it("leaves temperature out of the request when the tier omits it", () => {
+    const svc = makeService({ ai: tier({ omitTemperature: true }), aiLite: tier(), aiLarge: tier() });
+    const llm = svc.getLLM({ temperature: 0.7 }) as any;
+    expect(llm.invocationParams({}).temperature).toBeUndefined();
+  });
+
+  it("sends temperature when the tier does not omit it", () => {
+    const svc = makeService({ ai: tier(), aiLite: tier(), aiLarge: tier() });
+    const llm = svc.getLLM({ temperature: 0.7 }) as any;
+    expect(llm.invocationParams({}).temperature).toBe(0.7);
+  });
+});
+
 // === TASK 4: validateAiUrl ================================================
 describe("validateAiUrl", () => {
   const ENV_KEY = "AI_URL_ALLOWLIST";

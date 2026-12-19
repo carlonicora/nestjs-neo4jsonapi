@@ -65,6 +65,7 @@ export function toCandidate(connection: AiConnection, decrypt: (value: string) =
       ? decrypt(connection.googleCredentialsBase64)
       : undefined,
     allowFallbacks: connection.allowFallbacks,
+    omitTemperature: connection.omitTemperature,
     reasoningEffort: connection.reasoningEffort,
     maxOutputTokens: connection.maxOutputTokens,
     dimensions: connection.dimensions,
@@ -352,6 +353,7 @@ export class AiConnectionResolverService implements OnModuleInit, OnModuleDestro
       apiVersion: asString(block.apiVersion),
       googleCredentialsBase64: asString(block.googleCredentialsBase64),
       allowFallbacks: asBoolean(block.allowFallbacks),
+      omitTemperature: asBoolean(block.omitTemperature),
       reasoningEffort: asString(block.reasoningEffort),
       maxOutputTokens: asNumber(block.maxOutputTokens),
       dimensions: asNumber(block.dimensions),

@@ -84,6 +84,13 @@ export interface AiTierConfig {
    * rather than silently rerouting. Set per tier via `AI_ALLOW_FALLBACKS{suffix}`.
    */
   allowFallbacks?: boolean;
+  /**
+   * Leave `temperature` out of every request for this tier. For endpoints that
+   * do not accept it: OpenRouter sends `require_parameters: true` with a pin, so
+   * an unsupported `temperature` filters out every endpoint (404). Per-MODEL, so
+   * it inherits like `region`. Set per tier via `AI_OMIT_TEMPERATURE{suffix}=true`.
+   */
+  omitTemperature?: boolean;
   /** Base64-encoded GCP service account JSON for Google Vertex AI */
   googleCredentialsBase64?: string;
 }

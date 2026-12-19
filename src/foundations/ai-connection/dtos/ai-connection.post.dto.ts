@@ -46,6 +46,7 @@ export class AiConnectionPostAttributesDTO {
   @IsOptional() @IsString() apiVersion?: string;
   @IsOptional() @IsString() googleCredentialsBase64?: string;
   @IsOptional() @IsBoolean() allowFallbacks?: boolean;
+  @IsOptional() @IsBoolean() omitTemperature?: boolean;
   @IsOptional() @IsString() reasoningEffort?: string;
   @IsOptional() @IsNumber() maxOutputTokens?: number;
   @IsOptional() @IsNumber() dimensions?: number;
