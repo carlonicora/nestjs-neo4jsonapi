@@ -1,3 +1,9 @@
+## [8.56.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.55.0...v8.56.0) (2026-12-19)
+
+### 🚀 Features
+
+* **entity:** an entity field or relationship edge field can declare restrictedTo with a module id; a user without Read on that module gets no value for it in any JSON:API response, included resource, edge meta, audit history entry or assistant and MCP view, and a user without Update has it dropped from create, put, patch and relationship writes, where a put or edge write that leaves it out keeps the stored value and an explicit null clears it; audit history no longer records restricted values; a role change clears that user's response cache, and an RBAC reconcile that changes a grant clears every cached response; services expose restrictWrites, so a hand-written service mock used with the CRUD or relationship handlers needs it ([b4643cc](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/b4643ccb29f3af1744c511afbc076fdae821f084))
+
 ## [8.55.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.54.1...v8.55.0) (2026-12-19)
 
 ### 🚀 Features
