@@ -1,3 +1,9 @@
+## [8.58.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.57.0...v8.58.0) (2026-12-20)
+
+### 🚀 Features
+
+* **repository:** buildDefaultMatch takes an optional skipRule with a reason, for a read that must see every record of the company whatever the caller may read, such as document numbering; the record rule is replaced by an rbac:exempt marker carrying the reason and the company match stays ([6579be4](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/6579be41ebfcfae88c2ad4d33d58b503fc50bc90))
+
 ## [8.57.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.56.0...v8.57.0) (2026-12-20)
 
 ### 🚀 Features
