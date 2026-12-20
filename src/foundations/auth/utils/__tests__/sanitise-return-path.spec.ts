@@ -7,7 +7,7 @@ describe("sanitiseReturnPath", () => {
   });
 
   it.each([
-    "/campaigns",
+    "/projects",
     "/settings?section=a b",
     undefined,
     "",

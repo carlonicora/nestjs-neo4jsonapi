@@ -37,7 +37,7 @@ describe("DiscordConnectIntentStore", () => {
     createdAt: "2026-11-07T10:00:00.000Z",
     browserKeyHash: "hash-1",
     launched: true,
-    discord: { id: "d-1", username: "player", avatar: null },
+    discord: { id: "d-1", username: "member", avatar: null },
   };
 
   let store: DiscordConnectIntentStore;
@@ -100,7 +100,7 @@ describe("DiscordConnectIntentStore", () => {
   });
 
   describe("attachDiscord", () => {
-    const discord = { id: "d-1", username: "player", avatar: null };
+    const discord = { id: "d-1", username: "member", avatar: null };
 
     it("runs one eval with the intent key, the confirmation key and a 120 s cap, true once", async () => {
       mockRedisInstance.eval.mockResolvedValueOnce(1);

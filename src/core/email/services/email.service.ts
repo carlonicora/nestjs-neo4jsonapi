@@ -168,7 +168,7 @@ export class EmailService {
   /**
    * Send an already-rendered HTML email through the configured platform
    * provider. No template loading, no Handlebars: callers that render their
-   * own body (a360ai's client mailer wraps the studio's layout around the
+   * own body (e.g. a mailer that wraps its own layout around the
    * notification body) use this so the fallback path shares the exact
    * Brevo / SendGrid / SMTP transports that `sendEmail` uses.
    */

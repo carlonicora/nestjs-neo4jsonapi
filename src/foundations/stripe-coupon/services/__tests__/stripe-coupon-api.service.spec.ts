@@ -35,7 +35,7 @@ describe("StripeCouponApiService", () => {
       stripe.coupons.create.mockResolvedValue({ id: "co_1" } as any);
 
       await service.createCoupon({
-        name: "Founding GM",
+        name: "Founding Customer",
         discount: { discountType: "percent_off", percentOff: 20 },
         duration: { duration: "forever" },
         maxRedemptions: 50,
@@ -44,7 +44,7 @@ describe("StripeCouponApiService", () => {
       });
 
       expect(stripe.coupons.create).toHaveBeenCalledWith({
-        name: "Founding GM",
+        name: "Founding Customer",
         percent_off: 20,
         duration: "forever",
         max_redemptions: 50,

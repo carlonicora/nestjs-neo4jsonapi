@@ -14,7 +14,7 @@ import { SynthesisNodeService } from "../synthesis.node.service";
  * category and the caller's entity.
  */
 describe("DRIFT — inherited usage attribution", () => {
-  modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as never);
+  modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as never);
 
   let llmService: { call: ReturnType<typeof vi.fn> };
   let configService: { get: ReturnType<typeof vi.fn> };
@@ -72,8 +72,8 @@ describe("DRIFT — inherited usage attribution", () => {
       tokens: { input: 0, output: 0 },
       // The caller's attribution, seeded by DriftSearchService.search.
       tokenUsageType: TokenUsageType.Responder,
-      scopeId: "campaign-1",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeLabel: "Project",
       ...overrides,
     }) as DriftContextState;
 
@@ -124,18 +124,18 @@ describe("DRIFT — inherited usage attribution", () => {
         for (const [args] of llmService.call.mock.calls) {
           expect(args).toMatchObject({
             tokenUsageType: TokenUsageType.Responder,
-            relationshipId: "campaign-1",
-            relationshipType: "Campaign",
+            relationshipId: "project-1",
+            relationshipType: "Project",
           });
         }
       });
 
       it("translates a bare JSON:API scopeType into its Neo4j label", async () => {
-        await node.run(createState({ scopeLabel: undefined, scopeType: "campaigns" }));
+        await node.run(createState({ scopeLabel: undefined, scopeType: "projects" }));
 
         expect(llmService.call).toHaveBeenCalled();
         for (const [args] of llmService.call.mock.calls) {
-          expect(args.relationshipType).toBe("Campaign");
+          expect(args.relationshipType).toBe("Project");
         }
       });
 
@@ -182,7 +182,7 @@ describe("DRIFT — inherited usage attribution", () => {
 
       expect(embedderService.vectoriseText).toHaveBeenCalledWith(
         expect.objectContaining({
-          attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+          attribution: { relationshipId: "project-1", relationshipType: "Project" },
         }),
       );
     });

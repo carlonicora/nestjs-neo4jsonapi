@@ -1048,7 +1048,7 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
   }
 
   /**
-   * Find all platform administrators (Only35 owners)
+   * Find all platform administrators (the platform owners)
    * These users have the Administrator role and receive internal payment notifications.
    */
   async findPlatformAdministrators(): Promise<User[]> {

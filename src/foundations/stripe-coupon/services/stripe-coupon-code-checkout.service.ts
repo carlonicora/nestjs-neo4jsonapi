@@ -16,7 +16,7 @@ import { StripeCouponApiService } from "./stripe-coupon-api.service";
 
 /**
  * Checkout-side reads and writes on stored coupon codes: which code applies itself at a
- * GM's first payment, whether Stripe has run out of places, and keeping our counts current.
+ * customer's first payment, whether Stripe has run out of places, and keeping our counts current.
  */
 @Injectable()
 export class StripeCouponCodeCheckoutService extends AbstractService<
@@ -41,7 +41,7 @@ export class StripeCouponCodeCheckoutService extends AbstractService<
 
   /**
    * The automatic code, when it applies to this company paying this price for the first time.
-   * Returns null whenever any rule fails: the GM then pays the normal price, with no error.
+   * Returns null whenever any rule fails: the customer then pays the normal price, with no error.
    */
   async findAutomaticForPrice(params: { companyId: string; priceId: string }): Promise<StripeCouponCode | null> {
     const code = await this.stripeCouponCodeRepository.findAutomatic();
@@ -54,7 +54,7 @@ export class StripeCouponCodeCheckoutService extends AbstractService<
     if (coupon.redeemBy && new Date(coupon.redeemBy).getTime() <= now.getTime()) return null;
     if (code.expiresAt && new Date(code.expiresAt).getTime() <= now.getTime()) return null;
 
-    // Stripe treats a trial's €0 invoice as a past transaction, so a trial GM would be refused.
+    // Stripe treats a trial's €0 invoice as a past transaction, so a trial customer would be refused.
     if (code.firstTimeTransaction) return null;
 
     const left = placesLeft(code, coupon);

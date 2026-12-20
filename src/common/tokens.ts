@@ -48,7 +48,7 @@ export interface AuthContextHookInterface {
  * token in ITS module (`{ provide: TokenUsageService, useExisting:
  * ExtendedTokenUsageService }`) does NOT change what `LLMService` gets — Nest
  * resolves per injector context — so package-side LLM calls silently bypassed
- * the app's billing logic (a360ai: no `pages` written, no allowance deducted).
+ * the app's billing logic (e.g. no usage written, no allowance deducted).
  *
  * Binding this token in a `@Global()` application module redirects those writes
  * to the app's implementation. When no provider is registered, `LLMService`

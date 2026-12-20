@@ -7,7 +7,7 @@ import { DiscordConnectionService } from "../discord-connection.service";
 
 describe("DiscordConnectionService", () => {
   it("findById returns the repository document", async () => {
-    const record = { id: "u-1", connected: true, discordName: "player" };
+    const record = { id: "u-1", connected: true, discordName: "member" };
     const repository = {
       findCurrent: vi.fn().mockResolvedValue(record),
     } as unknown as Mocked<DiscordConnectionRepository>;

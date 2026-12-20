@@ -23,17 +23,17 @@ describe("ContextualiserContextFactoryService — caller attribution", () => {
   it("copies every attribution field onto the initial state", () => {
     const state = create({
       tokenUsageType: "responder",
-      scopeId: "campaign-1",
-      scopeType: "campaigns",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeType: "projects",
+      scopeLabel: "Project",
       assistantId: "assistant-1",
     });
 
     expect(state).toMatchObject({
       tokenUsageType: "responder",
-      scopeId: "campaign-1",
-      scopeType: "campaigns",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeType: "projects",
+      scopeLabel: "Project",
       assistantId: "assistant-1",
     });
   });

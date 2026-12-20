@@ -12,8 +12,8 @@ import {
  * overriding anything.
  *
  * The Graph Creator's field descriptions became overridable so that an app
- * extracting invented fiction is not told, inline with the field it is filling,
- * that "player" is an example of something NOT to extract. That change is only
+ * from a different domain is not told, inline with the field it is filling,
+ * that one of its own core nouns is an example of something NOT to extract. That change is only
  * safe if a consumer which supplies NO overrides gets byte-identical prompts to
  * the ones it got before — the extraction it has already run, and the graph it
  * has already built, depend on those exact strings.

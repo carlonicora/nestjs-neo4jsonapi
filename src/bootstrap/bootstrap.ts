@@ -103,7 +103,7 @@ async function bootstrapAPI(AppModule: any, modeConfig: AppModeConfig, options: 
   // Stream the raw body of PUT /s3/objects/:token to the route (MUST be before route registration)
   setupS3ObjectUploadStreaming(app);
 
-  // Register security headers via @fastify/helmet (opt-in; default off — neural-erp unchanged)
+  // Register security headers via @fastify/helmet (opt-in; default off — existing apps unchanged)
   if (options.security?.helmet) {
     await app.register(require("@fastify/helmet"), options.security.helmet);
   }
@@ -124,7 +124,7 @@ async function bootstrapAPI(AppModule: any, modeConfig: AppModeConfig, options: 
   setupFastifyLoggingHook(app, loggingService);
 
   // Global exception filters — HttpExceptionFilter catches all; ThrottlerExceptionFilter
-  // catches ThrottlerException specifically (benign for neural-erp: fires only on rate-limit hits)
+  // catches ThrottlerException specifically (benign by default: fires only on rate-limit hits)
   app.useGlobalFilters(new HttpExceptionFilter(loggingService), new ThrottlerExceptionFilter());
 
   // Global validation pipe
@@ -182,7 +182,7 @@ async function bootstrapWorker(AppModule: any, modeConfig: AppModeConfig, option
   console.info("Worker process started");
   loggingService.log("Worker process started");
 
-  // Opt-in worker health-check HTTP server (default off — neural-erp unchanged)
+  // Opt-in worker health-check HTTP server (default off — existing apps unchanged)
   let healthServer: any;
   const healthPort = options.worker?.healthCheckPort;
   if (healthPort) {

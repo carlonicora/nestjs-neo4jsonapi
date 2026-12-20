@@ -386,7 +386,7 @@ describe("CompanyService", () => {
     });
 
     // The direction that was actually broken: upgrading back to an AI plan left
-    // the GM staring at an AI-free product.
+    // the owner staring at an AI-free product.
     it("broadcasts company:subscription_updated when AI is switched ON", async () => {
       mockRepository.findByCompanyId.mockResolvedValue({ id: MOCK_COMPANY_ID, aiEnabled: false } as Company);
 

@@ -15,8 +15,8 @@ const readEntitySchema = z.object({
 
 describe("toolCallSignature", () => {
   it("is insensitive to key order — models re-emit the same call with keys shuffled", () => {
-    const a = toolCallSignature("read_entity", { id: "npc-1", include: ["goals"] });
-    const b = toolCallSignature("read_entity", { include: ["goals"], id: "npc-1" });
+    const a = toolCallSignature("read_entity", { id: "article-1", include: ["goals"] });
+    const b = toolCallSignature("read_entity", { include: ["goals"], id: "article-1" });
     expect(a).toBe(b);
   });
 
@@ -27,8 +27,8 @@ describe("toolCallSignature", () => {
   });
 
   it("preserves array order, which is meaningful", () => {
-    const a = toolCallSignature("read_entity", { include: ["goals", "factions"] });
-    const b = toolCallSignature("read_entity", { include: ["factions", "goals"] });
+    const a = toolCallSignature("read_entity", { include: ["goals", "tags"] });
+    const b = toolCallSignature("read_entity", { include: ["tags", "goals"] });
     expect(a).not.toBe(b);
   });
 
@@ -48,7 +48,7 @@ describe("describeToolInputRejection", () => {
     const message = describeToolInputRejection({
       toolName: "read_entity",
       schema: readEntitySchema,
-      args: { id: "npc-1", include: ["factions"] },
+      args: { id: "article-1", include: ["tags"] },
     });
 
     expect(message).toContain('Missing required argument "type"');
@@ -63,7 +63,7 @@ describe("describeToolInputRejection", () => {
     const message = describeToolInputRejection({
       toolName: "read_entity",
       schema: readEntitySchema,
-      args: { type: 42, id: "npc-1" },
+      args: { type: 42, id: "article-1" },
     });
 
     expect(message).toContain('Invalid argument "type"');
@@ -74,7 +74,7 @@ describe("describeToolInputRejection", () => {
     const message = describeToolInputRejection({
       toolName: "search_entities",
       schema: z.object({ type: z.string() }).strict(),
-      args: { type: "npcs", nope: 1 },
+      args: { type: "articles", nope: 1 },
     });
 
     expect(message).toContain('Unexpected argument "nope"');
@@ -85,7 +85,7 @@ describe("describeToolInputRejection", () => {
       describeToolInputRejection({
         toolName: "read_entity",
         schema: readEntitySchema,
-        args: { type: "npcs", id: "npc-1" },
+        args: { type: "articles", id: "article-1" },
       }),
     ).toBeNull();
   });

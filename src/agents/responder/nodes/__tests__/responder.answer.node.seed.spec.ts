@@ -23,9 +23,9 @@ const buildState = (overrides: Record<string, unknown> = {}) =>
     contentType: undefined,
     seedContexts: [
       {
-        title: "CAMPAIGN TIMELINE — KEY EVENTS",
+        title: "PROJECT TIMELINE — KEY EVENTS",
         content: "- [2026-01-01] The heist — the crew robbed the vault",
-        references: [{ type: "events", id: "evt-1", reason: "key event on the campaign timeline" }],
+        references: [{ type: "events", id: "evt-1", reason: "key event on the project timeline" }],
       },
     ],
     tokens: undefined,
@@ -45,9 +45,9 @@ describe("ResponderAnswerNodeService seed contexts", () => {
     const state = await service.execute({ state: buildState() });
 
     const inputParams = (call.mock.calls[0][0] as any).inputParams;
-    expect(inputParams.seedSection).toContain("--- CAMPAIGN TIMELINE — KEY EVENTS ---");
+    expect(inputParams.seedSection).toContain("--- PROJECT TIMELINE — KEY EVENTS ---");
     expect(inputParams.seedSection).toContain("- [2026-01-01] The heist — the crew robbed the vault");
-    expect(inputParams.seedSection).toContain("[ref:0] events — key event on the campaign timeline");
+    expect(inputParams.seedSection).toContain("[ref:0] events — key event on the project timeline");
     expect(state.references).toEqual([{ type: "events", id: "evt-1", relevance: 90, reason: "grounded" }]);
     expect(state.finalAnswer?.hasAnswer).toBe(true);
   });

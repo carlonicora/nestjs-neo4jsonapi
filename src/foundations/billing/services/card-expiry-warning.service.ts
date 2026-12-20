@@ -13,7 +13,7 @@ import { StripeWebhookNotificationService } from "../../stripe-webhook/services/
 const WARNING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Warns a GM about a week before renewal when the card on file expires before the renewal date.
+ * Warns a customer about a week before renewal when the card on file expires before the renewal date.
  *
  * Worker cron only: the repository finder reads across every company. Each subscription is
  * checked once per renewal (`cardExpiryCheckedFor` stores the `currentPeriodEnd` it ran for).

@@ -901,7 +901,7 @@ export class AuthService extends AbstractService<Auth, typeof AuthDescriptor.rel
         }
       }
 
-      // A pass sign-up gets no trial and no USER_ACTIVATED_EVENT (no GM email automations).
+      // A pass sign-up gets no trial and no USER_ACTIVATED_EVENT (no customer email automations).
       // Queue trial creation (async, non-blocking) - see activateAccount()
       if (this.trialQueueService && !pending.pass && this.authConfig.trialOnActivation !== false) {
         await this.trialQueueService.queueTrialCreation({

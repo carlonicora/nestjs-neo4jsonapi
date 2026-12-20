@@ -55,7 +55,7 @@ export interface BillingModuleConfig {
   };
   /** Per-email switches. Default: every email on. */
   emails?: Partial<Record<BillingEmailKey, boolean>>;
-  /** Keep full access while Stripe retries a failed renewal, for GMs who have paid before. Default on. */
+  /** Keep full access while Stripe retries a failed renewal, for customers who have paid before. Default on. */
   failedCardGrace?: boolean;
   /** Days between a subscription ending and the company's deletion date. Default 30. */
   deletion?: { afterSubscriptionEndedDays?: number };

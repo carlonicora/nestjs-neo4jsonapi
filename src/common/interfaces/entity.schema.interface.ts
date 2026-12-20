@@ -266,8 +266,8 @@ export interface RelationshipDef {
   /**
    * If true, the generic writers (create / put / patch / addToRelationship) check only that each
    * target of THIS relationship exists, instead of requiring it to belong to the caller's company.
-   * For edges that legitimately cross tenants (e.g. a player's character, in the player's
-   * company, joining a campaign owned by the GM's company). Default: false.
+   * For edges that legitimately cross tenants (e.g. a member's article, in the member's
+   * company, joining a project owned by the owner's company). Default: false.
    */
   crossCompany?: true;
   /**
@@ -300,9 +300,9 @@ export interface RelationshipDef {
    * Dot-paths, relative to THIS relationship's TARGET descriptor, to also fetch
    * and nest in the response. Each segment must be a relationship key on the
    * descriptor at that level. Finite by construction → no cycle risk.
-   *   include: ["npc"]          // 3rd level: turn.npc
-   *   include: ["npc", "user"]  // turn.npc + turn.user
-   *   include: ["npc.faction"]  // 4th level: turn.npc.faction
+   *   include: ["author"]            // 3rd level: comment.author
+   *   include: ["author", "user"]    // comment.author + comment.user
+   *   include: ["author.project"]    // 4th level: comment.author.project
    * Not allowed together with edge `fields` on the same relationship, unless the
    * relationship declares `readAs: "list"`.
    */
@@ -433,7 +433,7 @@ export interface EntitySchemaInput<T, R extends Record<string, RelationshipDef> 
     /** Stage-1 (list) field names, emitted in declaration order. Others go to availableOnRead. */
     list?: string[];
     /**
-     * Campaign/tenant-style scoping. Either "self" (this entity IS the scope
+     * Project/tenant-style scoping. Either "self" (this entity IS the scope
      * root), the key of a relationship on THIS descriptor pointing one hop
      * closer to the root, or an inline {@link ChatScopeHop} for a scope path
      * that is not a descriptor relationship. The catalog walks the chain at boot.
@@ -575,7 +575,7 @@ export interface EntityDescriptor<T, R extends Record<string, RelationshipDef> =
     /** Stage-1 (list) field names, emitted in declaration order. Others go to availableOnRead. */
     list?: string[];
     /**
-     * Campaign/tenant-style scoping. Either "self" (this entity IS the scope
+     * Project/tenant-style scoping. Either "self" (this entity IS the scope
      * root), the key of a relationship on THIS descriptor pointing one hop
      * closer to the root, or an inline {@link ChatScopeHop} for a scope path
      * that is not a descriptor relationship. The catalog walks the chain at boot.

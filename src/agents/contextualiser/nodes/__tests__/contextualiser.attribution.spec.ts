@@ -17,7 +17,7 @@ import { RationalNodeService } from "../rational.node.service";
  * `USED_FOR` edge expects a Neo4j label.
  */
 describe("contextualiser — inherited usage attribution", () => {
-  modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as never);
+  modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as never);
 
   let llmService: { call: ReturnType<typeof vi.fn> };
   let configService: { get: ReturnType<typeof vi.fn> };
@@ -74,8 +74,8 @@ describe("contextualiser — inherited usage attribution", () => {
       tokens: { input: 0, output: 0 },
       // The caller's attribution, seeded by ContextualiserService.run.
       tokenUsageType: TokenUsageType.Responder,
-      scopeId: "campaign-1",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeLabel: "Project",
       ...overrides,
     }) as ContextualiserContextState;
 
@@ -145,18 +145,18 @@ describe("contextualiser — inherited usage attribution", () => {
         for (const [args] of llmService.call.mock.calls) {
           expect(args).toMatchObject({
             tokenUsageType: TokenUsageType.Responder,
-            relationshipId: "campaign-1",
-            relationshipType: "Campaign",
+            relationshipId: "project-1",
+            relationshipType: "Project",
           });
         }
       });
 
       it("translates a bare JSON:API scopeType into its Neo4j label", async () => {
-        await node.run(createState({ scopeLabel: undefined, scopeType: "campaigns" }));
+        await node.run(createState({ scopeLabel: undefined, scopeType: "projects" }));
 
         expect(llmService.call).toHaveBeenCalled();
         for (const [args] of llmService.call.mock.calls) {
-          expect(args.relationshipType).toBe("Campaign");
+          expect(args.relationshipType).toBe("Project");
         }
       });
 
@@ -196,12 +196,12 @@ describe("contextualiser — inherited usage attribution", () => {
       findChunkNeighbors: vi.fn().mockResolvedValue([]),
     };
     await new ChunkVectorNodeService(chunkRepository as never, embedderService as never).execute({
-      state: createState({ contentId: "content-1", contentType: "campaigns" }) as never,
+      state: createState({ contentId: "content-1", contentType: "projects" }) as never,
     });
 
     expect(chunkRepository.findPotentialChunks).toHaveBeenCalledWith(
       expect.objectContaining({
-        attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+        attribution: { relationshipId: "project-1", relationshipType: "Project" },
       }),
     );
   });

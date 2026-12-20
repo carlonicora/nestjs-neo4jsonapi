@@ -6,11 +6,11 @@ import { EvalQuestionSet } from "../retrieval-eval.types";
 
 const set: EvalQuestionSet = {
   version: 1,
-  product: "a360ai",
+  product: "my-app",
   questions: [
     {
       id: "loc-01",
-      corpus: "a360ai/P10",
+      corpus: "my-app/P10",
       question: "Termini di diffida?",
       mustRetrieve: ["quindici (15) giorni"],
       rubric: "Must state the fifteen-day cure period.",
@@ -69,7 +69,7 @@ describe("EndToEndSweepService", () => {
     const summary = await service.run({ set, companyId: "c", userId: "u" });
 
     expect(summary.mode).toBe("end-to-end");
-    expect(summary.product).toBe("a360ai");
+    expect(summary.product).toBe("my-app");
     expect(summary.model).toBe("gpt-5.6-luna");
     expect(summary.results[0].evidenceRetrieved).toBe(1);
     expect(summary.results[0].evidenceCited).toBe(1);
@@ -85,7 +85,7 @@ describe("EndToEndSweepService", () => {
   it("asks the responder one real turn per question, scope included", async () => {
     const scoped: EvalQuestionSet = {
       ...set,
-      questions: [{ ...set.questions[0], scopeId: "s1", scopeType: "campaigns" }],
+      questions: [{ ...set.questions[0], scopeId: "s1", scopeType: "projects" }],
     };
     const responder = { run: vi.fn().mockResolvedValue(responderResponse) };
     const service = new EndToEndSweepService(
@@ -106,7 +106,7 @@ describe("EndToEndSweepService", () => {
       dataLimits: {},
       question: "Termini di diffida?",
       scopeId: "s1",
-      scopeType: "campaigns",
+      scopeType: "projects",
       messages: [{ type: AgentMessageType.User, content: "Termini di diffida?" }],
     });
   });

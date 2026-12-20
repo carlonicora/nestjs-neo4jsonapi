@@ -12,9 +12,9 @@ const logger = new Logger("UsageAttribution");
  * Cost attribution for one assistant LLM call, in the exact shape
  * `LLMService.call` / `LLMService.callStep` accept.
  *
- * The agents carry their run scope as a JSON:API TYPE (`"campaigns"`), but a
+ * The agents carry their run scope as a JSON:API TYPE (`"projects"`), but a
  * TokenUsage record's `USED_FOR` edge is matched on the Neo4j LABEL
- * (`"Campaign"`). Passing the type through verbatim writes a record whose edge
+ * (`"Project"`). Passing the type through verbatim writes a record whose edge
  * matches nothing — it looks attributed and silently bills against no entity.
  * The registry is the only mapping that stays correct as entities are added, so
  * every assistant call site goes through this one translation.
@@ -26,7 +26,7 @@ export interface ScopeAttribution {
 }
 
 /**
- * JSON:API type ("campaigns") to Neo4j label ("Campaign"); undefined when the
+ * JSON:API type ("projects") to Neo4j label ("Project"); undefined when the
  * type is absent or unregistered.
  *
  * A MISS IS LOUD. An unresolvable type would otherwise leave `relationshipType`
@@ -52,7 +52,7 @@ export function resolveScopeLabel(scopeType?: string): string | undefined {
  * params so no site can apply half of it.
  *
  * Precedence:
- *  1. the run's SCOPE ROOT (a campaign) — the most useful unit of spend, used
+ *  1. the run's SCOPE ROOT (a project) — the most useful unit of spend, used
  *     whenever the turn has one AND its label is known. `scopeLabel` is the
  *     label the caller already resolved (the catalog carries `rootLabel`
  *     alongside `rootType`); the registry lookup is the fallback for callers
@@ -109,9 +109,9 @@ export interface CallerAttributionState {
   tokenUsageType?: string;
   /** Id of the caller's scope-root node. Absent = the caller ran unscoped. */
   scopeId?: string;
-  /** JSON:API type of that scope root, e.g. "campaigns". */
+  /** JSON:API type of that scope root, e.g. "projects". */
   scopeType?: string;
-  /** Neo4j label of that scope root, e.g. "Campaign". */
+  /** Neo4j label of that scope root, e.g. "Project". */
   scopeLabel?: string;
   /** Id of the caller's `Assistant` (thread) node — the unscoped fallback. */
   assistantId?: string;
@@ -197,7 +197,7 @@ export function buildInheritedAttribution(state?: CallerAttributionState): Scope
  * than writing one whose `USED_FOR` edge matches nothing.
  *
  * `entityIdentifier` is whatever the call site happens to hold: a Neo4j LABEL
- * ("Npc"), a JSON:API type ("npcs"), or a nodeName. `modelRegistry.resolveModel`
+ * ("Article"), a JSON:API type ("articles"), or a nodeName. `modelRegistry.resolveModel`
  * accepts all three and yields the label the `USED_FOR` edge is matched on —
  * the same translation `resolveScopeLabel` performs for LLM calls.
  *
@@ -211,7 +211,7 @@ export function buildInheritedAttribution(state?: CallerAttributionState): Scope
  *
  * IT IS NOT SAFE AT THE QUERY-TIME CALL SITES. `GraphSearchService.tierSemantic`
  * passes `scopeType` — always a JSON:API type — and `buildRetrievalAttribution`
- * passes `contentType`, which is whichever of the two the caller set (narr8 sets
+ * passes `contentType`, which is whichever of the two the caller set (a consumer app may set
  * a JSON:API type; the contextualiser's own chunk-vector node compares it
  * against the LABEL "Conversation"). Either way an UNRESOLVED value is written
  * verbatim into `MATCH (relEntity:${relationshipType} {id: $relationshipId})`

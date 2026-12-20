@@ -18,11 +18,11 @@ describe("mcp config block", () => {
     }
   });
 
-  it("defaults: disabled, serverName neural-erp, empty promotedEntities", () => {
+  it("defaults: disabled, serverName nestjs-neo4jsonapi, empty promotedEntities", () => {
     const cfg = createBaseConfig();
     expect(cfg.mcp).toEqual({
       enabled: false,
-      serverName: "neural-erp",
+      serverName: "nestjs-neo4jsonapi",
       instructions: undefined,
       promotedEntities: [],
     });

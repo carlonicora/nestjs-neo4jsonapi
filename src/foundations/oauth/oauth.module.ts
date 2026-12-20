@@ -85,7 +85,7 @@ import { OAuthRefreshTokenModel } from "./entities/oauth.refresh.token.model";
   // No UserModule / CompanyModule import: OAuth uses no provider from either
   // (only their entity types and metas), and importing them mounts the package
   // UserController / CompanyController. An app that replaces those foundations
-  // with its own controllers (a360ai's Extended* modules) then crashes at boot
+  // with its own controllers (e.g. Extended* modules) then crashes at boot
   // with FST_ERR_DUPLICATED_ROUTE on GET /users.
   imports: [JwtModule],
 })

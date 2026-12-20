@@ -229,8 +229,8 @@ describe("LLMCallDumper", () => {
           metadata: {
             nodeName: "graph",
             agentName: "responder",
-            gameId: "game-abc",
-            roundId: "round-xyz",
+            projectId: "project-abc",
+            articleId: "article-xyz",
             userId: "user-123",
           } as any,
           model: "m",
@@ -243,7 +243,7 @@ describe("LLMCallDumper", () => {
           history: [{ role: "user", content: SECRET_HISTORY }],
           tools: [],
           outputSchemaName: "S",
-          metadata: { gameId: "game-abc", roundId: "round-xyz", userId: "user-123" },
+          metadata: { projectId: "project-abc", articleId: "article-xyz", userId: "user-123" },
         } as any);
         session.startIteration("final-structured", [{ _getType: () => "system", content: "S" }]);
         session.recordResponse({ content: SECRET_MESSAGE, tokenUsage: { input: 1, output: 2 } });
@@ -287,12 +287,12 @@ describe("LLMCallDumper", () => {
         const tmp = path.join(process.cwd(), `.tmp-dumper-keep-${Date.now()}`);
         process.env.ASSISTANT_DUMP_LLM_CALLS_DIR = tmp;
         process.env.ASSISTANT_DUMP_LLM_REDACT = "true";
-        process.env.ASSISTANT_DUMP_LLM_KEEP_FIELDS = "metadata.gameId,metadata.roundId";
+        process.env.ASSISTANT_DUMP_LLM_KEEP_FIELDS = "metadata.projectId,metadata.articleId";
 
         const { json } = await writeDump(tmp);
 
-        expect(json.inputs.metadata.gameId).toBe("game-abc");
-        expect(json.inputs.metadata.roundId).toBe("round-xyz");
+        expect(json.inputs.metadata.projectId).toBe("project-abc");
+        expect(json.inputs.metadata.articleId).toBe("article-xyz");
         // userId not in keep-list -> redacted
         expect(json.inputs.metadata.userId).toBe("[REDACTED]");
         // userMessage still redacted regardless of keep-list
@@ -345,7 +345,7 @@ describe("LLMCallDumper", () => {
 
   describe("websocket emit (flag on)", () => {
     function makeStartParams() {
-      return { model: "m", provider: "p", metadata: { nodeName: "direct", agentName: "game" } };
+      return { model: "m", provider: "p", metadata: { nodeName: "direct", agentName: "assistant" } };
     }
 
     it("emits a reply-focused llm:dump to the resolved user on close", () => {
@@ -372,7 +372,7 @@ describe("LLMCallDumper", () => {
       expect(sent[0]).toMatchObject({ uid: "user-1", ev: "llm:dump" });
       expect(sent[0].data).toMatchObject({
         nodeName: "direct",
-        agentName: "game",
+        agentName: "assistant",
         finalStatus: "success",
         totalTokens: { input: 3, output: 4 },
         reply: { content: "", toolCalls: [{ name: "direct_scene", args: { lead: "Mara" } }] },

@@ -11,7 +11,7 @@ import type { ToolCallRecord } from "../../../graph/tools/tool.factory";
  * by the provider, so EVERY call — not just the first — must carry attribution.
  */
 describe("GraphNodeService — usage attribution", () => {
-  modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+  modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
 
   const state = {
     companyId: "c",
@@ -19,8 +19,8 @@ describe("GraphNodeService — usage attribution", () => {
     userModuleIds: ["m-1"],
     question: "What can you tell me about Fabio?",
     chatHistory: [],
-    scopeId: "campaign-1",
-    scopeType: "campaigns",
+    scopeId: "project-1",
+    scopeType: "projects",
   } as any;
 
   /** Stub tool whose invocation writes `record` into the node's recorder, like ToolFactory.capture. */
@@ -53,8 +53,8 @@ describe("GraphNodeService — usage attribution", () => {
 
   const expectedAttribution = {
     tokenUsageType: "responder",
-    relationshipId: "campaign-1",
-    relationshipType: "Campaign",
+    relationshipId: "project-1",
+    relationshipType: "Project",
   };
 
   it("attributes the first call and the zero-tool-call retry", async () => {

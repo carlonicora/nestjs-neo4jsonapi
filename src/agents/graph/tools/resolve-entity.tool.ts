@@ -50,7 +50,7 @@ export class ResolveEntityTool {
         // scopeId/scopeType are load-bearing: without them GraphSearchService
         // skips its scope predicate entirely and name resolution ranks
         // candidates from every scope root in the company, leaking names and
-        // types across campaigns even though read/traverse would refuse them.
+        // types across projects even though read/traverse would refuse them.
         this.search.resolveEntity({
           text: input.text,
           companyId: ctx.companyId,

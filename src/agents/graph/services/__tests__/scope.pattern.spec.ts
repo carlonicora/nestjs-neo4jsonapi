@@ -6,8 +6,8 @@ const partyTo = {
   dtoKey: "",
   cypherLabel: "PARTY_TO",
   cypherDirection: "out",
-  targetLabel: "Campaign",
-  targetType: "campaigns",
+  targetLabel: "Project",
+  targetType: "projects",
   inline: true,
 };
 const memberContact = {
@@ -20,21 +20,21 @@ const memberContact = {
   inline: true,
 };
 const memberOf = {
-  key: "campaign",
-  dtoKey: "campaign",
+  key: "project",
+  dtoKey: "project",
   cypherLabel: "MEMBER_OF",
   cypherDirection: "out",
-  targetLabel: "Campaign",
-  targetType: "campaigns",
+  targetLabel: "Project",
+  targetType: "projects",
 };
 
 const multi = {
-  rootType: "campaigns",
-  rootLabel: "Campaign",
+  rootType: "projects",
+  rootLabel: "Project",
   path: [partyTo],
   alternativePaths: [[memberContact, memberOf]],
 } as any;
-const single = { rootType: "campaigns", rootLabel: "Campaign", path: [partyTo] } as any;
+const single = { rootType: "projects", rootLabel: "Project", path: [partyTo] } as any;
 
 describe("scope.pattern", () => {
   it("scopePaths lists path first, then the alternatives", () => {
@@ -44,25 +44,25 @@ describe("scope.pattern", () => {
 
   it("buildScopePattern walks the given path", () => {
     expect(buildScopePattern({ scope: multi, path: multi.alternativePaths[0], alias: "n", paramName: "id" })).toBe(
-      "(n)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Campaign { id: $id })",
+      "(n)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Project { id: $id })",
     );
   });
 
   it("buildScopePattern walks scope.path when no path is given", () => {
     expect(buildScopePattern({ scope: multi, alias: "n", paramName: "id" })).toBe(
-      "(n)-[:PARTY_TO]->(:Campaign { id: $id })",
+      "(n)-[:PARTY_TO]->(:Project { id: $id })",
     );
   });
 
   it("buildScopeExists keeps the single-path form", () => {
     expect(buildScopeExists({ scope: single, alias: "n", paramName: "id" })).toBe(
-      "EXISTS { MATCH (n)-[:PARTY_TO]->(:Campaign { id: $id }) }",
+      "EXISTS { MATCH (n)-[:PARTY_TO]->(:Project { id: $id }) }",
     );
   });
 
   it("buildScopeExists ORs one EXISTS per path", () => {
     expect(buildScopeExists({ scope: multi, alias: "n", paramName: "id" })).toBe(
-      "(EXISTS { MATCH (n)-[:PARTY_TO]->(:Campaign { id: $id }) } OR EXISTS { MATCH (n)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Campaign { id: $id }) })",
+      "(EXISTS { MATCH (n)-[:PARTY_TO]->(:Project { id: $id }) } OR EXISTS { MATCH (n)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Project { id: $id }) })",
     );
   });
 });

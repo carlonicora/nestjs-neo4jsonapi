@@ -286,7 +286,7 @@ describe("KeyConceptService", () => {
   // Embedding cost attribution (Task 8): the service only FORWARDS what
   // ChunkService.generateGraph supplies — it never invents an attribution.
   describe("embedding cost attribution", () => {
-    const ATTRIBUTION = { relationshipId: "npc-1", relationshipType: "Npc" };
+    const ATTRIBUTION = { relationshipId: "article-1", relationshipType: "Article" };
 
     it("forwards the ingestion attribution to createOrphanKeyConcepts", async () => {
       keyConceptRepository.findKeyConceptsByValues.mockResolvedValue([]);

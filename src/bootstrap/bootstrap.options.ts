@@ -298,7 +298,7 @@ export interface BootstrapOptions {
   /**
    * Optional custom SecurityService subclass to inject into the package engine.
    * The subclass must extend the package SecurityService.
-   * Default undefined uses the base SecurityService (neural-erp behavior unchanged).
+   * Default undefined uses the base SecurityService (existing behavior unchanged).
    */
   securityService?: Type<SecurityService>;
   /** Optional app source-scoping provider for AI retrieval (chunk/atomicfact/keyconcept). */
@@ -313,7 +313,7 @@ export interface BootstrapOptions {
   foundations?: {
     /**
      * Foundation module classes to exclude from registration.
-     * Default [] keeps all modules registered (neural-erp behavior unchanged).
+     * Default [] keeps all modules registered (existing behavior unchanged).
      */
     exclude?: Type<any>[];
     /**
@@ -343,7 +343,7 @@ export interface BootstrapOptions {
 
   /**
    * Worker mode configuration.
-   * Default undefined — no health server started (neural-erp behavior unchanged).
+   * Default undefined — no health server started (existing behavior unchanged).
    */
   worker?: {
     /**
@@ -355,7 +355,7 @@ export interface BootstrapOptions {
 
   /**
    * Security headers configuration for API mode.
-   * Default undefined — no helmet registered (neural-erp behavior unchanged).
+   * Default undefined — no helmet registered (existing behavior unchanged).
    */
   security?: {
     /**

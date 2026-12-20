@@ -265,7 +265,7 @@ describe("OperatorService", () => {
 
   describe("usage attribution", () => {
     beforeEach(() => {
-      modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+      modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
     });
 
     const completeOneTurn = async (scope: { scopeId?: string; scopeType?: string; assistantId?: string }) => {
@@ -280,12 +280,12 @@ describe("OperatorService", () => {
     };
 
     it("bills both the agent step and the finalise call to the run's scope root", async () => {
-      await completeOneTurn({ scopeId: "campaign-1", scopeType: "campaigns" });
+      await completeOneTurn({ scopeId: "project-1", scopeType: "projects" });
 
       const expected = {
         tokenUsageType: "operator",
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+        relationshipId: "project-1",
+        relationshipType: "Project",
       };
       expect(callStep).toHaveBeenCalledWith(expect.objectContaining(expected));
       expect(llmCall).toHaveBeenCalledWith(expect.objectContaining(expected));
@@ -413,7 +413,7 @@ describe("OperatorService", () => {
 
     it("turns a rejected call into a tool error instead of asking the user to approve it", async () => {
       const { executions, present, validate } = buildValidatedTool(
-        'Field "tldr" on npcs is not writable. Writable fields: [name, description].',
+        'Field "tldr" on articles is not writable. Writable fields: [name, description].',
       );
       callStep.mockResolvedValueOnce({
         message: aiMessageWithToolCall("operator_validated_action", { note: "x" }),
@@ -480,7 +480,7 @@ describe("OperatorService", () => {
           destructive: true,
           summarise: () => "Create a record",
           present: async (args: Record<string, unknown>) => ({
-            type: "npcs",
+            type: "articles",
             attributes: { ...(args.fields as Record<string, unknown>) },
             editable: { name: "text", description: "richtext" },
           }),
@@ -632,13 +632,13 @@ describe("OperatorService", () => {
     };
 
     it("carries the error an approved tool returned instead of writing", async () => {
-      buildRefusingTool(JSON.stringify({ error: 'A npcs record with id "ghost" was not found.' }));
+      buildRefusingTool(JSON.stringify({ error: 'A articles record with id "ghost" was not found.' }));
 
       const result = await approveOne("assistant-1:msg-refused");
 
       expect(result.kind).toBe("completed");
       if (result.kind === "completed") {
-        expect(result.actionError).toBe('A npcs record with id "ghost" was not found.');
+        expect(result.actionError).toBe('A articles record with id "ghost" was not found.');
       }
     });
 
@@ -646,7 +646,7 @@ describe("OperatorService", () => {
       // The approved write refuses, the model reacts by proposing ANOTHER
       // destructive call, so the resume comes back pending instead of completed.
       // Reading the error only off `completed` marked the refused action executed.
-      const refused = 'A npcs record with id "ghost" was not found.';
+      const refused = 'A articles record with id "ghost" was not found.';
       const secondTool = new DynamicStructuredTool({
         name: "operator_second_action",
         description: "Test-only second destructive action.",
@@ -694,7 +694,7 @@ describe("OperatorService", () => {
     });
 
     it("leaves actionError unset when the approved tool succeeded", async () => {
-      buildRefusingTool(JSON.stringify({ id: "npc-1", created: true }));
+      buildRefusingTool(JSON.stringify({ id: "article-1", created: true }));
 
       const result = await approveOne("assistant-1:msg-written");
 
@@ -1012,17 +1012,17 @@ describe("OperatorService", () => {
       companyId: baseParams.companyId,
       userId: baseParams.userId,
       userModuleIds: baseParams.userModuleIds,
-      scopeId: "campaign-1",
-      scopeType: "campaigns",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeType: "projects",
+      scopeLabel: "Project",
       assistantId: "assistant-1",
     });
 
     const resumeCtx = registryBuild.mock.calls[1][0];
     expect(resumeCtx).toMatchObject({
-      scopeId: "campaign-1",
-      scopeType: "campaigns",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeType: "projects",
+      scopeLabel: "Project",
       assistantId: "assistant-1",
     });
   });
@@ -1104,19 +1104,24 @@ describe("OperatorService", () => {
     });
 
     it("finalise strips a mention link whose id is not in any tool result", async () => {
-      modelRegistry.register({ nodeName: "npc", labelName: "Npc", type: "npcs" } as any);
-      const readNpc = new DynamicStructuredTool({
-        name: "read_npc",
-        description: "Read-only tool returning one npc record.",
+      modelRegistry.register({ nodeName: "article", labelName: "Article", type: "articles" } as any);
+      const readArticle = new DynamicStructuredTool({
+        name: "read_article",
+        description: "Read-only tool returning one article record.",
         schema: z.object({}),
-        func: async () => JSON.stringify({ type: "npcs", id: "npc-1", name: "Aldo" }),
+        func: async () => JSON.stringify({ type: "articles", id: "article-1", name: "Aldo" }),
       });
-      registryBuild.mockImplementationOnce(() => [{ tool: readNpc, destructive: false }]);
+      registryBuild.mockImplementationOnce(() => [{ tool: readArticle, destructive: false }]);
 
       callStep
-        .mockResolvedValueOnce({ message: aiMessageWithToolCall("read_npc", {}), tokenUsage: { input: 1, output: 1 } })
         .mockResolvedValueOnce({
-          message: new AIMessage("Ask [Aldo](mention://npcs/npc-1) or [Ghost](mention://npcs/npc-999)."),
+          message: aiMessageWithToolCall("read_article", {}),
+          tokenUsage: { input: 1, output: 1 },
+        })
+        .mockResolvedValueOnce({
+          message: new AIMessage(
+            "Ask [Aldo](mention://articles/article-1) or [Ghost](mention://articles/article-999).",
+          ),
           tokenUsage: { input: 1, output: 1 },
         });
       llmCall.mockResolvedValueOnce({ questions: [], tokenUsage: { input: 1, output: 1 } });
@@ -1125,15 +1130,15 @@ describe("OperatorService", () => {
 
       expect(result.kind).toBe("completed");
       if (result.kind === "completed") {
-        expect(result.answer).toBe("Ask [Aldo](mention://npcs/npc-1) or Ghost.");
+        expect(result.answer).toBe("Ask [Aldo](mention://articles/article-1) or Ghost.");
       }
       // The questions call gets the sanitised answer.
-      expect(llmCall.mock.calls[0][0].inputParams.answer).toBe("Ask [Aldo](mention://npcs/npc-1) or Ghost.");
+      expect(llmCall.mock.calls[0][0].inputParams.answer).toBe("Ask [Aldo](mention://articles/article-1) or Ghost.");
     });
 
     it("the fallback answer is sanitised too", async () => {
       callStep.mockResolvedValueOnce({ message: new AIMessage(""), tokenUsage: { input: 1, output: 1 } });
-      finalise("Ask [Ghost](mention://npcs/npc-999).");
+      finalise("Ask [Ghost](mention://articles/article-999).");
 
       const result = await service.run({ ...baseParams, inlineEntityLinks: true });
 
@@ -1258,8 +1263,8 @@ describe("OperatorService", () => {
         companyId: "c",
         userId: "u",
         userModuleIds: ["mod-1"],
-        scopeId: "camp-1",
-        scopeType: "campaigns",
+        scopeId: "proj-1",
+        scopeType: "projects",
       });
 
       expect(readToolCalls).toHaveBeenCalledWith("a:m");
@@ -1270,8 +1275,8 @@ describe("OperatorService", () => {
           companyId: "c",
           userId: "u",
           userModuleIds: ["mod-1"],
-          scopeId: "camp-1",
-          scopeType: "campaigns",
+          scopeId: "proj-1",
+          scopeType: "projects",
         }),
       });
     });

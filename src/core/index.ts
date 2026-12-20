@@ -35,7 +35,6 @@ export { ModelManagerService } from "./model-manager/model-manager.service";
 export { getModelLoader } from "./model-manager/model-loader";
 export * from "./blocknote";
 export * from "./migrator";
-export * from "./debug";
 
 // JSON:API module (exports JsonApiCursorInterface)
 export * from "./jsonapi";

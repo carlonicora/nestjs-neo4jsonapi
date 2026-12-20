@@ -459,8 +459,6 @@ describe("createBaseConfig — env reads centralised from services", () => {
     "CACHE_VERSION",
     "LOG_LEVEL",
     "CONSOLE_ENABLED",
-    "DEBUG_LOGGING_ENABLED",
-    "DEBUG_LOG_PATH",
     "AI_URL_ALLOWLIST",
     "ASSISTANT_DUMP_LLM_CALLS",
     "ASSISTANT_DUMP_LLM_CALLS_DIR",
@@ -545,18 +543,6 @@ describe("createBaseConfig — env reads centralised from services", () => {
       expect(createBaseConfig().logging.consoleEnabled).toBe(false);
       process.env.CONSOLE_ENABLED = "true";
       expect(createBaseConfig().logging.consoleEnabled).toBe(true);
-    });
-
-    it("reads the debug round-logger switches", () => {
-      const off = createBaseConfig().logging.debug;
-      expect(off.enabled).toBe(false);
-      expect(off.basePath).toBe("./logs");
-
-      process.env.DEBUG_LOGGING_ENABLED = "true";
-      process.env.DEBUG_LOG_PATH = "./test-logs";
-      const on = createBaseConfig().logging.debug;
-      expect(on.enabled).toBe(true);
-      expect(on.basePath).toBe("./test-logs");
     });
   });
 

@@ -22,9 +22,9 @@ describe("signup-source", () => {
 
   describe("parseSignupSourceParam", () => {
     it("parses a JSON source", () => {
-      expect(parseSignupSourceParam('{"sourceUtmSource":"reddit","sourceUtmCampaign":"r_rpg"}')).toEqual({
+      expect(parseSignupSourceParam('{"sourceUtmSource":"reddit","sourceUtmCampaign":"spring_launch"}')).toEqual({
         sourceUtmSource: "reddit",
-        sourceUtmCampaign: "r_rpg",
+        sourceUtmCampaign: "spring_launch",
       });
     });
 

@@ -1,21 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { defineEntity, MAX_INCLUDE_DEPTH } from "../define-entity";
 
-const npcMeta = { type: "npcs", endpoint: "npcs", nodeName: "npc", labelName: "Npc" };
-const turnMeta = { type: "turns", endpoint: "turns", nodeName: "turn", labelName: "Turn" };
+const authorMeta = { type: "authors", endpoint: "authors", nodeName: "author", labelName: "Author" };
+const remarkMeta = { type: "remarks", endpoint: "remarks", nodeName: "remark", labelName: "Remark" };
 
-type Turn = { id: string };
+type Remark = { id: string };
 
-const buildTurn = (relOverrides: Record<string, any> = {}) =>
-  defineEntity<Turn>()({
-    ...turnMeta,
+const buildRemark = (relOverrides: Record<string, any> = {}) =>
+  defineEntity<Remark>()({
+    ...remarkMeta,
     isCompanyScoped: false,
     fields: {},
     relationships: {
-      npc: {
-        model: npcMeta,
+      author: {
+        model: authorMeta,
         direction: "out",
-        relationship: "PLAYED_BY",
+        relationship: "AUTHORED_BY",
         cardinality: "one",
         required: false,
         ...relOverrides,
@@ -25,13 +25,13 @@ const buildTurn = (relOverrides: Record<string, any> = {}) =>
 
 describe("defineEntity — enriched RelationshipInfo", () => {
   it("populates direction/relationship/cardinality/required on singleChildrenRelationships", () => {
-    const descriptor = buildTurn();
-    const npc = descriptor.model.singleChildrenRelationships!.find((r) => r.relationshipName === "npc");
-    expect(npc).toMatchObject({
-      nodeName: "npc",
-      relationshipName: "npc",
+    const descriptor = buildRemark();
+    const author = descriptor.model.singleChildrenRelationships!.find((r) => r.relationshipName === "author");
+    expect(author).toMatchObject({
+      nodeName: "author",
+      relationshipName: "author",
       direction: "out",
-      relationship: "PLAYED_BY",
+      relationship: "AUTHORED_BY",
       cardinality: "one",
       required: false,
     });
@@ -41,31 +41,43 @@ describe("defineEntity — enriched RelationshipInfo", () => {
 describe("defineEntity — include validation", () => {
   it("accepts a valid include path and preserves it on the descriptor", () => {
     const descriptor = defineEntity<{ id: string }>()({
-      type: "rounds",
-      endpoint: "rounds",
-      nodeName: "round",
-      labelName: "Round",
+      type: "articles",
+      endpoint: "articles",
+      nodeName: "article",
+      labelName: "Article",
       isCompanyScoped: false,
       fields: {},
       relationships: {
-        turns: { model: turnMeta, direction: "in", relationship: "PART_OF", cardinality: "many", include: ["npc"] },
+        remarks: {
+          model: remarkMeta,
+          direction: "in",
+          relationship: "PART_OF",
+          cardinality: "many",
+          include: ["author"],
+        },
       },
     });
-    expect(descriptor.relationships.turns.include).toEqual(["npc"]);
+    expect(descriptor.relationships.remarks.include).toEqual(["author"]);
   });
 
   it("throws when an include path is deeper than MAX_INCLUDE_DEPTH", () => {
     const tooDeep = Array.from({ length: MAX_INCLUDE_DEPTH + 1 }, () => "x").join(".");
     expect(() =>
       defineEntity<{ id: string }>()({
-        type: "rounds",
-        endpoint: "rounds",
-        nodeName: "round",
-        labelName: "Round",
+        type: "articles",
+        endpoint: "articles",
+        nodeName: "article",
+        labelName: "Article",
         isCompanyScoped: false,
         fields: {},
         relationships: {
-          turns: { model: turnMeta, direction: "in", relationship: "PART_OF", cardinality: "many", include: [tooDeep] },
+          remarks: {
+            model: remarkMeta,
+            direction: "in",
+            relationship: "PART_OF",
+            cardinality: "many",
+            include: [tooDeep],
+          },
         },
       }),
     ).toThrow(/MAX_INCLUDE_DEPTH/);
@@ -74,20 +86,20 @@ describe("defineEntity — include validation", () => {
   it("throws when include is declared on a relationship that also has edge fields", () => {
     expect(() =>
       defineEntity<{ id: string }>()({
-        type: "rounds",
-        endpoint: "rounds",
-        nodeName: "round",
-        labelName: "Round",
+        type: "articles",
+        endpoint: "articles",
+        nodeName: "article",
+        labelName: "Article",
         isCompanyScoped: false,
         fields: {},
         relationships: {
-          turns: {
-            model: turnMeta,
+          remarks: {
+            model: remarkMeta,
             direction: "in",
             relationship: "PART_OF",
             cardinality: "many",
             fields: [{ name: "position", type: "number" }],
-            include: ["npc"],
+            include: ["author"],
           },
         },
       }),
@@ -98,46 +110,58 @@ describe("defineEntity — include validation", () => {
 describe("defineEntity — externalSource", () => {
   it("propagates externalSource onto RelationshipInfo (one and many)", () => {
     const descriptor = defineEntity<{ id: string }>()({
-      type: "rounds",
-      endpoint: "rounds",
-      nodeName: "round",
-      labelName: "Round",
+      type: "articles",
+      endpoint: "articles",
+      nodeName: "article",
+      labelName: "Article",
       isCompanyScoped: false,
       fields: {},
       relationships: {
-        npc: { model: npcMeta, direction: "out", relationship: "PLAYED_BY", cardinality: "one", externalSource: true },
-        turns: { model: turnMeta, direction: "in", relationship: "PART_OF", cardinality: "many", externalSource: true },
+        author: {
+          model: authorMeta,
+          direction: "out",
+          relationship: "AUTHORED_BY",
+          cardinality: "one",
+          externalSource: true,
+        },
+        remarks: {
+          model: remarkMeta,
+          direction: "in",
+          relationship: "PART_OF",
+          cardinality: "many",
+          externalSource: true,
+        },
       },
     });
-    expect(descriptor.model.singleChildrenRelationships!.find((r) => r.relationshipName === "npc")).toMatchObject({
+    expect(descriptor.model.singleChildrenRelationships!.find((r) => r.relationshipName === "author")).toMatchObject({
       externalSource: true,
     });
-    expect(descriptor.model.childrenRelationships!.find((r) => r.relationshipName === "turns")).toMatchObject({
+    expect(descriptor.model.childrenRelationships!.find((r) => r.relationshipName === "remarks")).toMatchObject({
       externalSource: true,
     });
   });
 
   it("leaves externalSource undefined by default", () => {
-    const npc = buildTurn().model.singleChildrenRelationships!.find((r) => r.relationshipName === "npc");
-    expect(npc!.externalSource).toBeUndefined();
+    const author = buildRemark().model.singleChildrenRelationships!.find((r) => r.relationshipName === "author");
+    expect(author!.externalSource).toBeUndefined();
   });
 
   it("throws when externalSource is combined with include", () => {
     expect(() =>
       defineEntity<{ id: string }>()({
-        type: "rounds",
-        endpoint: "rounds",
-        nodeName: "round",
-        labelName: "Round",
+        type: "articles",
+        endpoint: "articles",
+        nodeName: "article",
+        labelName: "Article",
         isCompanyScoped: false,
         fields: {},
         relationships: {
-          turns: {
-            model: turnMeta,
+          remarks: {
+            model: remarkMeta,
             direction: "in",
             relationship: "PART_OF",
             cardinality: "many",
-            include: ["npc"],
+            include: ["author"],
             externalSource: true,
           },
         },
@@ -147,41 +171,49 @@ describe("defineEntity — externalSource", () => {
 });
 
 describe("defineEntity — readAs", () => {
-  const round = (turns: Record<string, unknown>) =>
+  const article = (remarks: Record<string, unknown>) =>
     defineEntity<{ id: string }>()({
-      type: "rounds",
-      endpoint: "rounds",
-      nodeName: "round",
-      labelName: "Round",
+      type: "articles",
+      endpoint: "articles",
+      nodeName: "article",
+      labelName: "Article",
       isCompanyScoped: false,
       fields: {},
       relationships: {
-        turns: { model: turnMeta, direction: "in", relationship: "PART_OF", cardinality: "many", ...turns } as any,
+        remarks: {
+          model: remarkMeta,
+          direction: "in",
+          relationship: "PART_OF",
+          cardinality: "many",
+          ...remarks,
+        } as any,
       },
     });
 
   it('accepts include together with edge fields when the relationship declares readAs: "list"', () => {
-    const descriptor = round({ fields: [{ name: "position", type: "number" }], include: ["npc"], readAs: "list" });
-    expect(descriptor.relationships.turns.include).toEqual(["npc"]);
-    expect(descriptor.relationships.turns.fields).toEqual([{ name: "position", type: "number" }]);
+    const descriptor = article({ fields: [{ name: "position", type: "number" }], include: ["author"], readAs: "list" });
+    expect(descriptor.relationships.remarks.include).toEqual(["author"]);
+    expect(descriptor.relationships.remarks.fields).toEqual([{ name: "position", type: "number" }]);
   });
 
   it('still throws on include with edge fields under readAs: "rows", and names the opt-in', () => {
-    expect(() => round({ fields: [{ name: "position", type: "number" }], include: ["npc"], readAs: "rows" })).toThrow(
-      /not supported \(v1\)\. Declare readAs: "list"/,
-    );
+    expect(() =>
+      article({ fields: [{ name: "position", type: "number" }], include: ["author"], readAs: "rows" }),
+    ).toThrow(/not supported \(v1\)\. Declare readAs: "list"/);
   });
 
   it('throws when readAs: "list" is declared on a cardinality "one" relationship', () => {
-    expect(() => round({ cardinality: "one", readAs: "list" })).toThrow(
-      /relationship "turns" declares readAs: "list"; it is only supported on a cardinality "many" relationship/,
+    expect(() => article({ cardinality: "one", readAs: "list" })).toThrow(
+      /relationship "remarks" declares readAs: "list"; it is only supported on a cardinality "many" relationship/,
     );
   });
 
   it("carries readAs onto RelationshipInfo only when declared", () => {
-    const listed = round({ readAs: "list" }).model.childrenRelationships!.find((r) => r.relationshipName === "turns");
+    const listed = article({ readAs: "list" }).model.childrenRelationships!.find(
+      (r) => r.relationshipName === "remarks",
+    );
     expect(listed!.readAs).toBe("list");
-    const plain = round({}).model.childrenRelationships!.find((r) => r.relationshipName === "turns");
+    const plain = article({}).model.childrenRelationships!.find((r) => r.relationshipName === "remarks");
     expect(plain).not.toHaveProperty("readAs");
   });
 });

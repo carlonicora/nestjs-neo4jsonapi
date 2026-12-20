@@ -48,13 +48,16 @@ import {
   toolCallSignature,
 } from "./tool-error-feedback";
 
+/** Provider name, and providerOptions key, for an OpenAI-compatible endpoint whose config names no provider. */
+const DEFAULT_OPENAI_COMPATIBLE_PROVIDER = "openai-compatible";
+
 // LangSmith tracing for the Vercel AI SDK streaming path. `wrapAISDK` wraps the
 // SDK functions; when LangSmith tracing is disabled (no LANGSMITH_TRACING /
 // LANGSMITH_API_KEY) it is a pure passthrough — no behaviour change, no overhead.
 // The LangChain / LangGraph path (call/extractViaTool/_invokeOriginal via
 // `.invoke(...)`) is already traced natively via the same env vars and the
 // `metadata` we forward in configOptions; this closes the streaming gap so
-// `narrate` and structured streaming also appear in the trace tree.
+// text streaming and structured streaming also appear in the trace tree.
 const { streamText, streamObject } = wrapAISDK(ai);
 
 // Re-export for the existing test import path.
@@ -459,11 +462,11 @@ export class LLMService {
   /**
    * Runs one provider call under a WATCHDOG and an ABSOLUTE DEADLINE.
    *
-   * Why this exists (game e51493e4 r002, 2026-07-26): a plotter request was
+   * Why this exists: a request was
    * accepted by the provider and never answered. Nothing in the stack could
    * interrupt it — no timeout was configured anywhere, the dump file is only
    * written when the call closes, and the callers' retry/fallback wrappers catch
-   * ERRORS, not promises that never settle. The round froze for 639 seconds with
+   * ERRORS, not promises that never settle. The caller froze for 639 seconds with
    * no log, no dump and no error, and only unfroze because the OpenAI SDK's own
    * 600s default finally fired. Three such stalls are on record (547s, 514s,
    * 639s) across two tiers and two models, so this is a property of talking to a
@@ -954,6 +957,44 @@ export class LLMService {
     });
 
     return formattedPairs.join("\n\n");
+  }
+
+  /**
+   * Replaces every `{key}` placeholder in `text` with the matching `inputParams` value
+   * (strings as-is, anything else JSON-stringified), the way ChatPromptTemplate fills
+   * `call()`'s instructions. Used by the paths that send messages without a template.
+   */
+  private _substitutePlaceholders(text: string, inputParams: Record<string, any>): string {
+    let result = text;
+    for (const [key, value] of Object.entries(inputParams)) {
+      const placeholder = `{${key}}`;
+      if (!result.includes(placeholder)) continue;
+      const formatted = typeof value === "string" ? value : JSON.stringify(value);
+      result = result.split(placeholder).join(formatted);
+    }
+    return result;
+  }
+
+  /**
+   * Builds the user message for a path that sends messages directly (no ChatPromptTemplate),
+   * with the same text `call()` delivers to the model:
+   * - `instructions` given: `{key}` placeholders are filled from `inputParams`;
+   * - otherwise: the schema-guided rendering of `inputParams` ("key (describe): value"), with
+   *   the template brace escaping (`{{`/`}}`) undone, since no template will undo it here.
+   */
+  private _composeDirectInstructions(params: {
+    instructions?: string;
+    inputParams?: Record<string, any>;
+    inputSchema?: ZodType;
+  }): string {
+    if (params.instructions !== undefined) {
+      return params.inputParams
+        ? this._substitutePlaceholders(params.instructions, params.inputParams)
+        : params.instructions;
+    }
+    return this._generateSchemaGuidedInstructions(params.inputParams ?? {}, params.inputSchema)
+      .replace(/{{/g, "{")
+      .replace(/}}/g, "}");
   }
 
   /**
@@ -2089,12 +2130,7 @@ export class LLMService {
     let finalInstructions =
       params.instructions || this._generateSchemaGuidedInstructions(params.inputParams, params.inputSchema);
     if (params.instructions && params.inputParams) {
-      for (const [key, value] of Object.entries(params.inputParams)) {
-        const placeholder = `{${key}}`;
-        if (!finalInstructions.includes(placeholder)) continue;
-        const formatted = typeof value === "string" ? value : JSON.stringify(value);
-        finalInstructions = finalInstructions.split(placeholder).join(formatted);
-      }
+      finalInstructions = this._substitutePlaceholders(finalInstructions, params.inputParams);
     }
 
     const system = params.systemPrompts.join("\n\n");
@@ -2108,14 +2144,14 @@ export class LLMService {
       outputSchemaName: (params.outputSchema as any)?.constructor?.name ?? "outputSchema",
     });
 
-    // Map narr8 provider → Vercel AI SDK provider adapter. v1 supports
+    // Map the configured provider → Vercel AI SDK provider adapter. v1 supports
     // OpenAI-compatible providers only; extend with new `@ai-sdk/*` packages
-    // (e.g. `@ai-sdk/google-vertex`, `@ai-sdk/azure`) when narr8 starts using
+    // (e.g. `@ai-sdk/google-vertex`, `@ai-sdk/azure`) when a consumer app starts using
     // a non-OpenAI-compat path with streamCall.
     const openaiCompatProviders = new Set(["llamacpp", "local", "openrouter", "requesty"]);
     if (!openaiCompatProviders.has(aiConfig.provider) && aiConfig.url) {
       // If the configured `url` exists, treat as OpenAI-compatible by default —
-      // most narr8 setups route through an OpenAI-compatible endpoint even for
+      // most setups route through an OpenAI-compatible endpoint even for
       // azure/vertex via custom URLs.
     } else if (!openaiCompatProviders.has(aiConfig.provider)) {
       session.close({
@@ -2140,7 +2176,7 @@ export class LLMService {
     // rather than constrained decoding.
     const strictJsonSchema = isStrictStructuredOutputCompatible(convertZodToDraftJsonSchema(params.outputSchema));
 
-    const providerOptionsKey = aiConfig.provider || "narr8";
+    const providerOptionsKey = aiConfig.provider || DEFAULT_OPENAI_COMPATIBLE_PROVIDER;
     const provider = createOpenAICompatible({
       name: providerOptionsKey,
       apiKey: aiConfig.apiKey,
@@ -2422,11 +2458,11 @@ export class LLMService {
     }
 
     const provider = createOpenAICompatible({
-      name: aiConfig.provider || "narr8",
+      name: aiConfig.provider || DEFAULT_OPENAI_COMPATIBLE_PROVIDER,
       apiKey: aiConfig.apiKey,
       baseURL: aiConfig.url,
-      // Pin OpenRouter routing on the streaming path too (see streamCall). The
-      // narrator runs here; an unpinned stream can be misrouted to a moderating
+      // Pin OpenRouter routing on the streaming path too (see streamCall). Creative
+      // generation runs here; an unpinned stream can be misrouted to a moderating
       // provider that refuses explicit content mid-stream.
       ...(aiConfig.provider === "openrouter" && aiConfig.region
         ? { fetch: openRouterEscalatingFetch(aiConfig.region, aiConfig.allowFallbacks ?? true) }
@@ -2594,7 +2630,17 @@ export class LLMService {
    */
   async extractViaTool<T>(params: {
     systemPrompts: string[];
-    prompt: string;
+    /**
+     * The user message. Optional when `inputParams` is given: then the message is the
+     * schema-guided rendering of `inputParams` ("key (describe): value" blocks, in key order),
+     * exactly as `call()` renders them. When both are given, `{key}` placeholders in `prompt`
+     * are filled from `inputParams`, as `call()` does with `instructions`.
+     */
+    prompt?: string;
+    /** Optional Zod schema whose field describes label each `inputParams` value (see `call()`). */
+    inputSchema?: ZodType;
+    /** Optional structured input, rendered into the user message (see `prompt`). */
+    inputParams?: Record<string, any>;
     tool: { name: string; description: string; schema: ZodType<T> };
     modelWeight?: ModelWeight;
     metadata?: Record<string, any>;
@@ -2608,8 +2654,8 @@ export class LLMService {
     maxOutputTokens?: number;
     frequencyPenalty?: number;
     /** Sampling temperature. Defaults to getLLM's 0.2 (near-greedy, good for
-     * deterministic extraction). Raise it for creative generation (e.g. game
-     * creation) where greedy decoding collapses onto the model's prior names. */
+     * deterministic extraction). Raise it for creative generation (e.g. article
+     * drafting) where greedy decoding collapses onto the model's prior names. */
     temperature?: number;
     /** Opt-in Redis caching keyed on generic params (modelWeight/temperature/
      * systemPrompts/prompt). A hit returns early WITHOUT invoking the provider,
@@ -2620,9 +2666,19 @@ export class LLMService {
     /** true = never append the response-language line. Default: false. */
     skipResponseLanguage?: boolean;
   }): Promise<T> {
+    if (params.prompt === undefined && params.inputParams === undefined) {
+      throw new Error("extractViaTool: pass a prompt, inputParams, or both");
+    }
     const extractSystemPrompts = await this.withResponseLanguage(params.systemPrompts, params.skipResponseLanguage);
     if (extractSystemPrompts !== params.systemPrompts) params = { ...params, systemPrompts: extractSystemPrompts };
     const modelWeight = params.modelWeight ?? ModelWeight.Normal;
+    // The user message the model reads: the prompt as given, or the structured input rendered
+    // the way call() renders it.
+    const prompt = this._composeDirectInstructions({
+      instructions: params.prompt,
+      inputParams: params.inputParams,
+      inputSchema: params.inputSchema,
+    });
 
     // Cache lookup BEFORE provider invocation. A hit returns the stored payload
     // immediately — no provider call, no token persistence (a hit is free).
@@ -2632,7 +2688,7 @@ export class LLMService {
         modelWeight,
         temperature: params.temperature,
         systemPrompts: params.systemPrompts,
-        prompt: params.prompt,
+        prompt,
       });
       const hit = await this.cache.get<T>(cacheKey);
       if (hit !== null) return hit;
@@ -2649,8 +2705,8 @@ export class LLMService {
 
     session.recordInputs({
       systemPrompts: params.systemPrompts,
-      instructions: params.prompt,
-      inputParams: {},
+      instructions: prompt,
+      inputParams: params.inputParams ?? {},
       history: [],
       tools: [{ name: params.tool.name, description: params.tool.description, schema: params.tool.schema }],
       outputSchemaName: params.tool.name,
@@ -2681,7 +2737,7 @@ export class LLMService {
       });
       const bound = model.bindTools!([tool], { tool_choice: params.tool.name });
       const systemPrompt = params.systemPrompts.join("\n\n");
-      const baseMessages = [new SystemMessage(systemPrompt), new HumanMessage(params.prompt)];
+      const baseMessages = [new SystemMessage(systemPrompt), new HumanMessage(prompt)];
       session.startIteration("final-structured", []);
 
       // Diagnostic for the no-tool-call path: dump exactly what the provider

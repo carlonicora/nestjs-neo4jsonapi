@@ -172,8 +172,8 @@ export class HandbookIngestService {
     }
 
     // Sections come from the files, never from the index. A README's `##`
-    // headings are prose sections as often as they are directories — a360's own
-    // index carries `Reading orders`, `Conventions`, `Checking the handbook`,
+    // headings are prose sections as often as they are directories — a handbook
+    // index can carry `Reading orders`, `Conventions`, `Checking the handbook`,
     // `Adding a page`, `Where to look` and `Gaps and drift` — so accepting
     // arbitrary headings would print six empty junk sections on the contents
     // page. A section IS a directory of pages; the index only describes one,
@@ -431,8 +431,8 @@ export class HandbookIngestService {
    * blank, nor a list item, nor inside a fenced code block, and stops at the
    * first blank line or list item after that.
    *
-   * Fenced blocks are stepped over whole: a section that opens with one — the
-   * a360 handbook's own `## Checking the handbook` does — must be summarised by
+   * Fenced blocks are stepped over whole: a section that opens with one — a
+   * `## Checking the handbook` section can — must be summarised by
    * its prose, not by a fence or by the command inside it.
    */
   private blurbOf(lines: string[]): string | undefined {

@@ -38,7 +38,7 @@ export interface ContentOwnerMatchPattern {
    * the default incoming direction (`(content)<-[:…]-(owner)`).
    *
    * Needed when the owner edge points different ways for different underlying
-   * labels — e.g. a360ai's Email rows, where the edge is
+   * labels — e.g. Email rows, where the edge is
    * `(email)-[:FROM]->(user)` while every other content type is
    * `(user)-[:PUBLISHED]->(content)`.
    */
@@ -51,7 +51,7 @@ export interface ContentOwnerMatchPattern {
  *
  * @example
  * ```typescript
- * // a360ai: expose the proceeding a memo belongs to as meta.proceedingId
+ * // expose the proceeding a memo belongs to as meta.proceedingId
  * {
  *   key: "proceedingId",
  *   optionalMatch: "OPTIONAL MATCH (memoProceeding:Proceeding)-[:HAS_MEMO]->(content)",
@@ -114,7 +114,7 @@ export interface ContentMetaFieldExtension {
  *
  * @example
  * ```typescript
- * // a360ai's configuration — every non-default knob in one place
+ * // an app's configuration — every non-default knob in one place
  * const contentExtension: ContentExtensionConfig = {
  *   additionalRelationships: [],
  *   ownerMatchPattern: { relationships: ["PUBLISHED", "FROM"], undirected: true },
@@ -139,7 +139,7 @@ export interface ContentExtensionConfig {
    * Default (omitted): `MATCH (content)<-[:PUBLISHED]-(content_owner:User)` —
    * byte-identical to the pre-config behaviour.
    *
-   * a360ai: `{ relationships: ["PUBLISHED", "FROM"], undirected: true }`.
+   * Example: `{ relationships: ["PUBLISHED", "FROM"], undirected: true }`.
    */
   ownerMatchPattern?: ContentOwnerMatchPattern;
 
@@ -151,7 +151,7 @@ export interface ContentExtensionConfig {
    * Default (omitted / false): no tldr filter — every content record is
    * returned, exactly as before.
    *
-   * a360ai: `true` (Content is a view over AI-summarised records only).
+   * Example: `true` when Content is a view over AI-summarised records only.
    */
   requireTldr?: boolean;
 
@@ -160,7 +160,7 @@ export interface ContentExtensionConfig {
    *
    * Default (omitted): no extra clauses and no extra meta keys.
    *
-   * a360ai: the `proceedingId` entry documented on
+   * Example: the `proceedingId` entry documented on
    * {@link ContentMetaFieldExtension}.
    */
   metaFields?: ContentMetaFieldExtension[];
@@ -171,8 +171,8 @@ export interface ContentExtensionConfig {
    * Default (omitted / true): the `author` relationship is part of the wire and
    * of the Cypher RETURN, as it has always been.
    *
-   * a360ai: `false` — a360ai content has no author distinct from the owner and
-   * its wire contract pins relationships to `["owner"]`.
+   * Example: `false` when content has no author distinct from the owner and
+   * the wire contract pins relationships to `["owner"]`.
    */
   serialiseAuthor?: boolean;
 
@@ -195,7 +195,7 @@ export interface ContentExtensionConfig {
    * Default (omitted): no access predicate. Every company record of the
    * configured content types is returned, exactly as before.
    *
-   * a360ai: the Document and Memo access rules.
+   * Example: one access rule per guarded label, e.g. Document and Memo.
    */
   accessPredicates?: Record<string, string>;
 }

@@ -22,16 +22,16 @@ import { ConfigS3EncryptionInterface } from "../../../config/interfaces/config.s
  * in the decrypt keyring so rotation never strands old objects.
  */
 
-export const S3_ENCRYPTION_METADATA_KEY = "a360enc";
+export const S3_ENCRYPTION_METADATA_KEY = "njaenc";
 export const S3_ENCRYPTION_METADATA_VALUE = "esdk-1";
-export const S3_ENCRYPTION_CONTEXT = { a360: "s3", v: "1" } as const;
+export const S3_ENCRYPTION_CONTEXT = { nja: "s3", v: "1" } as const;
 export const S3_OBJECT_TOKEN_TTL_SECONDS = 3600;
 
-const KEY_NAMESPACE = "a360ai";
+const KEY_NAMESPACE = "nestjs-neo4jsonapi";
 const FRAME_LENGTH = 65536;
 const SUITE_ID = AlgorithmSuiteIdentifier.ALG_AES256_GCM_IV12_TAG16_HKDF_SHA512_COMMIT_KEY;
-const SIGNING_KEY_INFO = "a360ai/s3-url-signing";
-const FALLBACK_SIGNING_KEY_INFO = "a360ai/s3-url-signing/jwt";
+const SIGNING_KEY_INFO = "nestjs-neo4jsonapi/s3-url-signing";
+const FALLBACK_SIGNING_KEY_INFO = "nestjs-neo4jsonapi/s3-url-signing/jwt";
 /** A raw AES keyring's provider info is the key name followed by tag length (4), IV length (4) and IV (12). */
 const RAW_AES_PROVIDER_INFO_SUFFIX_BYTES = 20;
 

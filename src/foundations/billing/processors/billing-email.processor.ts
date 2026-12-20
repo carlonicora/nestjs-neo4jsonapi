@@ -15,8 +15,7 @@ import {
 import { BillingEmailJobData, billingEmailJobNameSet, LIBRARY_BILLING_EMAIL_JOBS } from "./billing-email.jobs";
 
 /**
- * BillingEmailProcessor — the library billing email sender, lifted from only35's
- * `EmailProcessor`. Consumes `QueueId.EMAIL` and renders the job's template.
+ * BillingEmailProcessor — the library billing email sender. Consumes `QueueId.EMAIL` and renders the job's template.
  *
  * Registered by `BillingModule` on worker instances only, and only when
  * `billing.emailSender.enabled` is true: apps that consume the email queue with

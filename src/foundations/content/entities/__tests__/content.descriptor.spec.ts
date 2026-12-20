@@ -63,47 +63,47 @@ describe("ContentDescriptor", () => {
     });
   });
 
-  describe("with the a360ai configuration", () => {
-    const A360_CONFIG: ContentExtensionConfig = {
+  describe("with a custom owner-edge configuration", () => {
+    const OWNER_EDGE_CONFIG: ContentExtensionConfig = {
       additionalRelationships: [],
       ownerMatchPattern: { relationships: ["PUBLISHED", "FROM"], undirected: true },
       requireTldr: true,
       metaFields: [
         {
-          key: "proceedingId",
-          optionalMatch: "OPTIONAL MATCH (memoProceeding:Proceeding)-[:HAS_MEMO]->(content)",
-          returnAlias: "memoProceeding.id",
+          key: "folderId",
+          optionalMatch: "OPTIONAL MATCH (noteFolder:Folder)-[:HAS_NOTE]->(content)",
+          returnAlias: "noteFolder.id",
         },
       ],
       serialiseAuthor: false,
     };
 
-    const descriptor = buildContentDescriptor(A360_CONFIG);
+    const descriptor = buildContentDescriptor(OWNER_EDGE_CONFIG);
 
-    it("should pin the a360ai attributes", () => {
+    it("should pin the custom configuration's attributes", () => {
       expect(attributeKeys(descriptor)).toEqual(["abstract", "name", "tldr"]);
     });
 
-    it("should pin the a360ai meta (including proceedingId)", () => {
-      expect(metaKeys(descriptor)).toEqual(["aiStatus", "contentType", "proceedingId", "relevance"]);
+    it("should pin the custom configuration's meta (including folderId)", () => {
+      expect(metaKeys(descriptor)).toEqual(["aiStatus", "contentType", "folderId", "relevance"]);
     });
 
-    it("should pin the a360ai relationships (owner only)", () => {
+    it("should pin the custom configuration's relationships (owner only)", () => {
       expect(Object.keys(descriptor.relationships)).toEqual(["owner"]);
       expect(descriptor.model.singleChildrenTokens).toEqual(["company", "owner"]);
     });
 
     it("should read the meta field from its RETURN alias", () => {
-      const compute = (descriptor.computed as any).proceedingId.compute;
-      const proceedingId = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+      const compute = (descriptor.computed as any).folderId.compute;
+      const folderId = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 
       expect(
         compute({
           data: {},
-          record: { has: (key: string) => key === "proceedingId", get: () => proceedingId },
+          record: { has: (key: string) => key === "folderId", get: () => folderId },
           entityFactory: {},
         }),
-      ).toBe(proceedingId);
+      ).toBe(folderId);
       expect(compute({ data: {}, record: { has: () => false }, entityFactory: {} })).toBeUndefined();
       expect(compute({ data: {}, record: { has: () => true, get: () => null }, entityFactory: {} })).toBeUndefined();
     });

@@ -16,7 +16,7 @@ export class SecurityModule {
    *
    * When securityService is provided, the DI token SecurityService resolves
    * to that subclass (e.g. corpus's SecurityService that overrides userHasAccess).
-   * When omitted, the default SecurityService is used (neural-erp behavior unchanged).
+   * When omitted, the default SecurityService is used (existing behavior unchanged).
    *
    * @param securityService - Optional custom SecurityService subclass
    */

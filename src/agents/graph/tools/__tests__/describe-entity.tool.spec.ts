@@ -307,16 +307,16 @@ describe("DescribeEntityTool", () => {
   it("marks every field with stage when the entity declares chat.list", async () => {
     const listCatalog = {
       getEntityDetail: (_type: string, _mods: string[]) => ({
-        type: "npcs",
+        type: "articles",
         moduleId: "11111111-1111-1111-1111-111111111111",
-        description: "A non-player character.",
+        description: "A published article.",
         fields: [
           { name: "name", type: "string", description: "Display name.", filterable: true, sortable: true },
           { name: "notes", type: "string", description: "Internal notes.", filterable: false, sortable: false },
         ],
         relationships: [],
-        nodeName: "npc",
-        labelName: "Npc",
+        nodeName: "article",
+        labelName: "Article",
         list: ["name"],
       }),
     } as any;
@@ -333,7 +333,7 @@ describe("DescribeEntityTool", () => {
     };
 
     const listTool = new DescribeEntityTool(listFactory);
-    const out: any = listTool.buildDescription("npcs", {
+    const out: any = listTool.buildDescription("articles", {
       companyId: "c",
       userId: "u",
       userModuleIds: ["11111111-1111-1111-1111-111111111111"],
@@ -361,19 +361,19 @@ describe("DescribeEntityTool", () => {
     // The model fills whatever describe_entity shows it, so a writable entity has
     // to say which fields and relationships it may actually set — otherwise the
     // refusal only lands after the user approved the action.
-    const npc = (writableOverrides: Record<string, unknown>) => ({
-      type: "npcs",
+    const article = (writableOverrides: Record<string, unknown>) => ({
+      type: "articles",
       moduleId: "11111111-1111-1111-1111-111111111111",
-      description: "A non-player character.",
+      description: "A published article.",
       fields: [
         { name: "name", type: "string", description: "Name.", filterable: true, sortable: true },
         { name: "tldr", type: "string", description: "Generated one-liner.", filterable: false, sortable: false },
       ],
       relationships: [
         {
-          name: "campaign",
-          sourceType: "npcs",
-          targetType: "campaigns",
+          name: "project",
+          sourceType: "articles",
+          targetType: "projects",
           cardinality: "one",
           description: "Scope.",
           cypherDirection: "out",
@@ -381,21 +381,21 @@ describe("DescribeEntityTool", () => {
           isReverse: false,
         },
         {
-          name: "scenes",
-          sourceType: "npcs",
-          targetType: "scenes",
+          name: "issues",
+          sourceType: "articles",
+          targetType: "issues",
           cardinality: "many",
-          description: "Scenes this npc appears in.",
+          description: "Issues this article appears in.",
           cypherDirection: "out",
           cypherLabel: "APPEARS_IN",
           isReverse: false,
         },
         {
-          name: "clues",
-          sourceType: "npcs",
-          targetType: "clues",
+          name: "tags",
+          sourceType: "articles",
+          targetType: "tags",
           cardinality: "many",
-          description: "Clues carried by this npc.",
+          description: "Tags carried by this article.",
           cypherDirection: "in",
           cypherLabel: "CARRIED_BY",
           isReverse: true,
@@ -403,7 +403,7 @@ describe("DescribeEntityTool", () => {
         },
         {
           name: "related",
-          sourceType: "npcs",
+          sourceType: "articles",
           targetType: "*",
           cardinality: "many",
           description: "Records linked to this one.",
@@ -413,18 +413,18 @@ describe("DescribeEntityTool", () => {
           polymorphic: true,
         },
       ],
-      nodeName: "npc",
-      labelName: "Npc",
+      nodeName: "article",
+      labelName: "Article",
       scope: {
-        rootType: "campaigns",
-        rootLabel: "Campaign",
+        rootType: "projects",
+        rootLabel: "Project",
         path: [
           {
-            key: "campaign",
+            key: "project",
             cypherLabel: "PART_OF",
             cypherDirection: "out",
-            targetLabel: "Campaign",
-            targetType: "campaigns",
+            targetLabel: "Project",
+            targetType: "projects",
           },
         ],
       },
@@ -432,9 +432,9 @@ describe("DescribeEntityTool", () => {
       ...writableOverrides,
     });
 
-    const describeNpc = async (writableOverrides: Record<string, unknown>) => {
+    const describeArticle = async (writableOverrides: Record<string, unknown>) => {
       const writableFactory: any = {
-        resolveEntity: () => npc(writableOverrides),
+        resolveEntity: () => article(writableOverrides),
         resolveService: () => undefined,
         capture: async (_r: any, fn: any, rec: any[]) => {
           const v = await fn();
@@ -442,7 +442,7 @@ describe("DescribeEntityTool", () => {
           return v;
         },
       };
-      return new DescribeEntityTool(writableFactory).buildDescription("npcs", {
+      return new DescribeEntityTool(writableFactory).buildDescription("articles", {
         companyId: "c",
         userId: "u",
         userModuleIds: ["11111111-1111-1111-1111-111111111111"],
@@ -453,23 +453,23 @@ describe("DescribeEntityTool", () => {
       Object.fromEntries(entries.map((entry: any) => [entry.name, entry.writable])) as Record<string, unknown>;
 
     it("marks every described field writable for the legacy chat.writable: true", async () => {
-      const out = await describeNpc({});
+      const out = await describeArticle({});
       expect(flags(out.fields)).toEqual({ name: true, tldr: true });
     });
 
     it("marks only the listed fields writable for the allow-list form", async () => {
-      const out = await describeNpc({ writableFields: ["name"], writableRelationships: [] });
+      const out = await describeArticle({ writableFields: ["name"], writableRelationships: [] });
       expect(flags(out.fields)).toEqual({ name: true, tldr: false });
     });
 
     it("never marks the scope, reverse or polymorphic relationships writable", async () => {
-      const out = await describeNpc({});
-      expect(flags(out.relationships)).toEqual({ campaign: false, scenes: true, clues: false, related: false });
+      const out = await describeArticle({});
+      expect(flags(out.relationships)).toEqual({ project: false, issues: true, tags: false, related: false });
     });
 
     it("marks only the listed relationships writable for the allow-list form", async () => {
-      const out = await describeNpc({ writableFields: ["name"], writableRelationships: [] });
-      expect(flags(out.relationships)).toEqual({ campaign: false, scenes: false, clues: false, related: false });
+      const out = await describeArticle({ writableFields: ["name"], writableRelationships: [] });
+      expect(flags(out.relationships)).toEqual({ project: false, issues: false, tags: false, related: false });
     });
 
     it("omits the flag entirely for a read-only entity", async () => {
@@ -482,33 +482,33 @@ describe("DescribeEntityTool", () => {
       for (const relationship of out.relationships) expect(relationship).not.toHaveProperty("writable");
     });
 
-    /** Two extra forward relationships: a to-one `location` and a `tension` carrying an edge field. */
+    /** Two extra forward relationships: a to-one `location` and a `highlight` carrying an edge field. */
     const extraRelationships = [
       {
         name: "location",
-        sourceType: "npcs",
+        sourceType: "articles",
         targetType: "locations",
         cardinality: "one",
-        description: "Where this npc is.",
+        description: "Where this article is filed.",
         cypherDirection: "out",
         cypherLabel: "AT",
         isReverse: false,
       },
       {
-        name: "tension",
-        sourceType: "npcs",
-        targetType: "scenes",
+        name: "highlight",
+        sourceType: "articles",
+        targetType: "issues",
         cardinality: "many",
-        description: "Scenes this npc adds tension to.",
+        description: "Issues this article is highlighted in.",
         cypherDirection: "out",
-        cypherLabel: "TENSION_IN",
+        cypherLabel: "HIGHLIGHTED_IN",
         isReverse: false,
-        edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+        edgeFields: [{ name: "highlightDescription", type: "string", required: true }],
       },
     ];
 
     const withRelationships = (overrides: Record<string, unknown>, relatedExtra: Record<string, unknown> = {}) => {
-      const base: any = npc(overrides);
+      const base: any = article(overrides);
       return {
         ...base,
         relationships: [
@@ -524,8 +524,8 @@ describe("DescribeEntityTool", () => {
           {
             linksOnly: true,
             writableFields: [],
-            writableRelationships: ["scenes", "location", "tension"],
-            singleRelationships: ["scenes"],
+            writableRelationships: ["issues", "location", "highlight"],
+            singleRelationships: ["issues"],
           },
           { createOnly: true },
         ) as any,
@@ -533,11 +533,11 @@ describe("DescribeEntityTool", () => {
       );
       const byName = Object.fromEntries(out.relationships.map((r: any) => [r.name, r]));
       expect(out.linksOnly).toBe(true);
-      expect(byName.scenes.single).toBe(true);
+      expect(byName.issues.single).toBe(true);
       expect(byName.location.single).toBe(true);
-      expect(byName.tension).not.toHaveProperty("single");
-      expect(byName.tension.edgeFields).toEqual([{ name: "tensionDescription", type: "string", required: true }]);
-      expect(byName.campaign).not.toHaveProperty("single");
+      expect(byName.highlight).not.toHaveProperty("single");
+      expect(byName.highlight.edgeFields).toEqual([{ name: "highlightDescription", type: "string", required: true }]);
+      expect(byName.project).not.toHaveProperty("single");
       expect(byName.related).toMatchObject({ writable: true, createOnly: true });
 
       // A non-writable type still offers the create-only related, and nothing else.
@@ -547,8 +547,8 @@ describe("DescribeEntityTool", () => {
       );
       const readOnlyByName = Object.fromEntries(readOnly.relationships.map((r: any) => [r.name, r]));
       expect(readOnlyByName.related).toMatchObject({ writable: true, createOnly: true });
-      expect(readOnlyByName.scenes).not.toHaveProperty("writable");
-      expect(readOnlyByName.tension).not.toHaveProperty("edgeFields");
+      expect(readOnlyByName.issues).not.toHaveProperty("writable");
+      expect(readOnlyByName.highlight).not.toHaveProperty("edgeFields");
       expect(readOnly).not.toHaveProperty("linksOnly");
     });
 
@@ -559,8 +559,8 @@ describe("DescribeEntityTool", () => {
       );
       const stringOps = ["eq", "ne", "in", "like", "isNull", "isNotNull"];
       expect(out).toStrictEqual({
-        type: "npcs",
-        description: "A non-player character.",
+        type: "articles",
+        description: "A published article.",
         fields: [
           {
             name: "name",
@@ -582,19 +582,19 @@ describe("DescribeEntityTool", () => {
           },
         ],
         relationships: [
-          { name: "campaign", targetType: "campaigns", cardinality: "one", description: "Scope.", writable: false },
+          { name: "project", targetType: "projects", cardinality: "one", description: "Scope.", writable: false },
           {
-            name: "scenes",
-            targetType: "scenes",
+            name: "issues",
+            targetType: "issues",
             cardinality: "many",
-            description: "Scenes this npc appears in.",
+            description: "Issues this article appears in.",
             writable: false,
           },
           {
-            name: "clues",
-            targetType: "clues",
+            name: "tags",
+            targetType: "tags",
             cardinality: "many",
-            description: "Clues carried by this npc.",
+            description: "Tags carried by this article.",
             writable: false,
           },
           {
@@ -608,14 +608,14 @@ describe("DescribeEntityTool", () => {
             name: "location",
             targetType: "locations",
             cardinality: "one",
-            description: "Where this npc is.",
+            description: "Where this article is filed.",
             writable: true,
           },
           {
-            name: "tension",
-            targetType: "scenes",
+            name: "highlight",
+            targetType: "issues",
             cardinality: "many",
-            description: "Scenes this npc adds tension to.",
+            description: "Issues this article is highlighted in.",
             writable: false,
           },
         ],
@@ -712,9 +712,9 @@ describe("DescribeEntityTool", () => {
 describe("DescribeEntityTool — richtext fields", () => {
   const richtextCatalog = {
     getEntityDetail: () => ({
-      type: "npcs",
+      type: "articles",
       moduleId: "11111111-1111-1111-1111-111111111111",
-      description: "An npc.",
+      description: "An article.",
       fields: [
         { name: "name", type: "string", description: "Display name.", filterable: true, sortable: true },
         {
@@ -735,8 +735,8 @@ describe("DescribeEntityTool — richtext fields", () => {
         },
       ],
       relationships: [],
-      nodeName: "npc",
-      labelName: "Npc",
+      nodeName: "article",
+      labelName: "Article",
     }),
   } as any;
 
@@ -751,7 +751,7 @@ describe("DescribeEntityTool — richtext fields", () => {
   };
 
   it('marks a richtext field format: "markdown" and leaves every other kind alone', async () => {
-    const out: any = new DescribeEntityTool(factory).buildDescription("npcs", {
+    const out: any = new DescribeEntityTool(factory).buildDescription("articles", {
       companyId: "c",
       userId: "u",
       userModuleIds: ["11111111-1111-1111-1111-111111111111"],

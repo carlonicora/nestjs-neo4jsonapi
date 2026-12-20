@@ -19,7 +19,7 @@ const buildCoupon = (overrides: Partial<StripeCoupon> = {}): StripeCoupon =>
     id: "coupon_1",
     type: "stripe-coupons",
     stripeCouponId: "co_1",
-    name: "Founding GM",
+    name: "Founding Customer",
     discountType: "percent_off",
     percentOff: 20,
     duration: "forever",

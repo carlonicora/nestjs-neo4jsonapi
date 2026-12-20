@@ -395,10 +395,6 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
       // file transport to "trace", so the default belongs at the call site.
       level: process.env.LOG_LEVEL || "",
       consoleEnabled: process.env.CONSOLE_ENABLED === "true",
-      debug: {
-        enabled: process.env.DEBUG_LOGGING_ENABLED === "true",
-        basePath: process.env.DEBUG_LOG_PATH || "./logs",
-      },
       loki: {
         enabled: process.env.LOKI_ENABLED === "true",
         host: process.env.LOKI_HOST || "http://localhost:3100",
@@ -630,7 +626,7 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
     },
     mcp: {
       enabled: process.env.MCP_ENABLED === "true",
-      serverName: process.env.MCP_SERVER_NAME || "neural-erp",
+      serverName: process.env.MCP_SERVER_NAME || "nestjs-neo4jsonapi",
       instructions: process.env.MCP_INSTRUCTIONS || undefined,
       promotedEntities: (process.env.MCP_PROMOTED_ENTITIES || "")
         .split(",")

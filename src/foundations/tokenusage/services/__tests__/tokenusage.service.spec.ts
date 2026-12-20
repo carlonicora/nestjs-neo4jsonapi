@@ -139,7 +139,7 @@ describe("TokenUsageService", () => {
    */
   const DISABLED_CREDITS: ConfigCreditsInterface = { creditCost: 0, minCreditsPerRecord: 0.1 };
 
-  /** a360ai production values: € per credit 0.004, floor 0.1 credits per record. */
+  /** Sample production values: € per credit 0.004, floor 0.1 credits per record. */
   const CREDITS_ENABLED: ConfigCreditsInterface = { creditCost: 0.004, minCreditsPerRecord: 0.1 };
 
   const createMockConfigService = (
@@ -857,16 +857,16 @@ describe("TokenUsageService", () => {
    * recomputed at 4dp — see task-12-report.md for the before/after values.
    */
   describe("recordTokenUsage (credits)", () => {
-    // a360ai production rates for the pinned cases: € 0.1 / 1M input,
+    // Sample production rates for the pinned cases: € 0.1 / 1M input,
     // € 0.4 / 1M output; creditCost € 0.004, minCreditsPerRecord 0.1.
-    const A360_RATES = {
+    const PRODUCTION_RATES = {
       inputCostPer1MTokens: 0.1,
       outputCostPer1MTokens: 0.4,
       credits: CREDITS_ENABLED,
     };
 
     it("charges credits proportionally to true cost (migration pin: 9.5084)", async () => {
-      const { service: svc, repository } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, repository } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 285_159, output: 23_794 },
@@ -882,7 +882,7 @@ describe("TokenUsageService", () => {
     });
 
     it("floors a tiny call at minCreditsPerRecord (migration pin: 0.1)", async () => {
-      const { service: svc, repository } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, repository } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 1_000, output: 200 },
@@ -898,7 +898,7 @@ describe("TokenUsageService", () => {
     });
 
     it("rounds to 4 decimals (migration pin: 3.25)", async () => {
-      const { service: svc, repository } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, repository } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 90_000, output: 10_000 },
@@ -978,7 +978,7 @@ describe("TokenUsageService", () => {
     });
 
     it("skips the floor when applyMinimum is false", async () => {
-      const { service: svc, repository } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, repository } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 1_000, output: 200 },
@@ -994,7 +994,7 @@ describe("TokenUsageService", () => {
     });
 
     it("uses costOverride verbatim instead of computeCost when provided", async () => {
-      const { service: svc, repository } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, repository } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 285_159, output: 23_794 },
@@ -1011,8 +1011,8 @@ describe("TokenUsageService", () => {
     });
 
     it("records credits 0 and still records cost when creditCost is 0/absent", async () => {
-      const disabled = await buildServiceWithRates({ ...A360_RATES, credits: DISABLED_CREDITS });
-      const absent = await buildServiceWithRates({ ...A360_RATES, credits: undefined });
+      const disabled = await buildServiceWithRates({ ...PRODUCTION_RATES, credits: DISABLED_CREDITS });
+      const absent = await buildServiceWithRates({ ...PRODUCTION_RATES, credits: undefined });
 
       for (const built of [disabled, absent]) {
         await built.service.recordTokenUsage({
@@ -1029,7 +1029,7 @@ describe("TokenUsageService", () => {
     });
 
     it("emits tokenusage.recorded with { input, output, cost, credits }", async () => {
-      const { service: svc, eventEmitter: emitter } = await buildServiceWithRates(A360_RATES);
+      const { service: svc, eventEmitter: emitter } = await buildServiceWithRates(PRODUCTION_RATES);
 
       await svc.recordTokenUsage({
         tokens: { input: 90_000, output: 10_000 },

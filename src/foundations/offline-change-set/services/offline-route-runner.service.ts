@@ -102,7 +102,7 @@ export class OfflineRouteRunner {
   }
 
   /**
-   * `npcs/n1`, `/npcs/n1` or an absolute URL → `/npcs/n1` (query string kept), with dot segments
+   * `articles/a1`, `/articles/a1` or an absolute URL → `/articles/a1` (query string kept), with dot segments
    * resolved the way the router resolves them, so the route checked is the route that runs.
    * `undefined` (refused) for a path that climbs above the root, or that carries an encoded dot
    * or separator (`%2e`, `%2f`, `%5c`), which a later decode could turn into another path.

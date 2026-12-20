@@ -712,17 +712,17 @@ describe("LLMService", () => {
         outputSchema,
         systemPrompts: ["You are a helpful assistant"],
         tokenUsageType: "custom_node",
-        relationshipId: "round-1",
-        relationshipType: "Round",
-        metadata: { nodeName: "narrator", agentName: "narrator" },
+        relationshipId: "article-1",
+        relationshipType: "Article",
+        metadata: { nodeName: "writer", agentName: "writer" },
       });
 
       expect(recordTokenUsageMock).toHaveBeenCalledTimes(1);
       const arg = recordTokenUsageMock.mock.calls[0][0];
       expect(arg.tokens).toEqual({ input: 100, output: 50, cached: 0 });
       expect(arg.type).toBe("custom_node");
-      expect(arg.relationshipId).toBe("round-1");
-      expect(arg.relationshipType).toBe("Round");
+      expect(arg.relationshipId).toBe("article-1");
+      expect(arg.relationshipType).toBe("Article");
     });
 
     it("call() defaults the type to TextGeneration when none is given", async () => {
@@ -730,8 +730,8 @@ describe("LLMService", () => {
         inputParams: { message: "Hello" },
         outputSchema,
         systemPrompts: ["You are a helpful assistant"],
-        relationshipId: "round-1",
-        relationshipType: "Round",
+        relationshipId: "article-1",
+        relationshipType: "Article",
       });
 
       expect(recordTokenUsageMock).toHaveBeenCalledTimes(1);
@@ -755,8 +755,8 @@ describe("LLMService", () => {
         inputParams: { message: "Hello" },
         outputSchema,
         systemPrompts: ["You are a helpful assistant"],
-        relationshipId: "round-1",
-        relationshipType: "Round",
+        relationshipId: "article-1",
+        relationshipType: "Article",
       });
 
       expect(result.response).toBe("test response");
@@ -766,7 +766,7 @@ describe("LLMService", () => {
   // The seam that lets an application own the write path. `LLMModule` imports the
   // package `TokenUsageModule`, so `tokenUsageService` is ALWAYS the package
   // implementation no matter what an app aliases in its own module — an app that
-  // subclasses it (a360ai: writes `pages`, deducts the company allowance) needs
+  // subclasses it (e.g. one that writes `pages`, deducts the company allowance) needs
   // this token to be reached at all.
   describe("token usage recorder seam (TOKEN_USAGE_RECORDER)", () => {
     const outputSchema = z.object({ response: z.string() });
@@ -866,7 +866,7 @@ describe("LLMService", () => {
         tool: { name: "extract", description: "d", schema: toolSchema },
         tokenUsageType: "custom_extract",
         relationshipId: "g1",
-        relationshipType: "Game",
+        relationshipType: "Document",
         metadata: { nodeName: "extractor", agentName: "extractor" },
       });
 
@@ -900,8 +900,8 @@ describe("LLMService", () => {
         prompt: "go",
         tokenUsageType: "custom_narrate",
         relationshipId: "r7",
-        relationshipType: "Round",
-        metadata: { nodeName: "narrator", agentName: "narrator" },
+        relationshipType: "Article",
+        metadata: { nodeName: "writer", agentName: "writer" },
       });
 
       await result;
@@ -913,7 +913,7 @@ describe("LLMService", () => {
       expect(arg.tokens).toEqual({ input: 30, output: 12, cached: 0 });
       expect(arg.type).toBe("custom_narrate");
       expect(arg.relationshipId).toBe("r7");
-      expect(arg.relationshipType).toBe("Round");
+      expect(arg.relationshipType).toBe("Article");
     });
 
     it("logs a WARN (does not swallow) when the underlying result rejects", async () => {
@@ -962,7 +962,7 @@ describe("LLMService", () => {
           .fn()
           .mockResolvedValueOnce({
             content: "",
-            tool_calls: [{ id: "c1", name: "lookup", args: { id: "npc-1" } }],
+            tool_calls: [{ id: "c1", name: "lookup", args: { id: "article-1" } }],
             usage_metadata: { input_tokens: 100_000, output_tokens: 500 },
           })
           .mockResolvedValueOnce({
@@ -1135,7 +1135,7 @@ describe("LLMService", () => {
         systemPrompts: ["sys"],
         tokenUsageType: "custom_stream",
         relationshipId: "r7",
-        relationshipType: "Round",
+        relationshipType: "Article",
       });
 
       await expect(result).rejects.toThrow(/stream blew up/);
@@ -1164,7 +1164,7 @@ describe("LLMService", () => {
         prompt: "go",
         tokenUsageType: "custom_narrate",
         relationshipId: "r7",
-        relationshipType: "Round",
+        relationshipType: "Article",
       });
 
       await expect(result).rejects.toThrow(/upstream boom/);
@@ -1194,7 +1194,7 @@ describe("LLMService", () => {
           outputSchema,
           systemPrompts: ["sys"],
           relationshipId: "r7",
-          relationshipType: "Round",
+          relationshipType: "Article",
         });
         const settled = expect(result).rejects.toThrow(/stream blew up/);
 
@@ -1228,7 +1228,7 @@ describe("LLMService", () => {
           systemPrompts: ["sys"],
           prompt: "go",
           relationshipId: "r7",
-          relationshipType: "Round",
+          relationshipType: "Article",
         });
         const settled = expect(result).rejects.toThrow(/upstream boom/);
 
@@ -1264,7 +1264,7 @@ describe("LLMService", () => {
           tool: { name: "extract", description: "d", schema: z.object({ value: z.string() }) },
           tokenUsageType: "custom_extract",
           relationshipId: "g1",
-          relationshipType: "Game",
+          relationshipType: "Document",
         }),
       ).rejects.toThrow(/did not call the tool/);
 
@@ -1383,8 +1383,8 @@ describe("LLMService", () => {
         outputSchema: z.object({ response: z.string() }),
         systemPrompts: ["sys"],
         tokenUsageType: "responder",
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
 
       expect(recordTokenUsageMock).toHaveBeenCalledTimes(1);
@@ -1399,8 +1399,8 @@ describe("LLMService", () => {
         outputSchema: z.object({ response: z.string() }),
         systemPrompts: ["sys"],
         tokenUsageType: "responder",
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
 
       expect(recordTokenUsageMock).toHaveBeenCalledTimes(1);
@@ -1670,7 +1670,7 @@ describe("LLMService", () => {
         systemPrompts: ["sys"],
         tokenUsageType: "custom_stream",
         relationshipId: "r7",
-        relationshipType: "Round",
+        relationshipType: "Article",
       });
       const error = await refusalOf(result);
 
@@ -1698,7 +1698,7 @@ describe("LLMService", () => {
         prompt: "go",
         tokenUsageType: "custom_narrate",
         relationshipId: "r7",
-        relationshipType: "Round",
+        relationshipType: "Article",
       });
       const error = await refusalOf(result);
 

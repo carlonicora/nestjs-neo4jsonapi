@@ -99,7 +99,7 @@ describe("AuthDiscordService — connect", () => {
     vi.spyOn(service, "exchangeCodeForToken").mockResolvedValue("access-token");
     vi.spyOn(service, "fetchUserDetails").mockResolvedValue({
       id: "d-1",
-      username: "player",
+      username: "member",
       email: "p@example.com",
       avatar: "https://cdn.discordapp.com/avatars/d-1/a.png",
     });
@@ -291,7 +291,7 @@ describe("AuthDiscordService — connect", () => {
       expect(call.code).toBe(CODE);
       expect(call.discord).toEqual({
         id: "d-1",
-        username: "player",
+        username: "member",
         avatar: "https://cdn.discordapp.com/avatars/d-1/a.png",
       });
       expect(call.confirmToken).toMatch(UUID);
@@ -340,7 +340,7 @@ describe("AuthDiscordService — connect", () => {
         user: { id: "u-1", avatar: currentAvatar },
       } as any);
       await service.handleDiscordLogin({
-        userDetails: { id: "d-1", username: "player", email: "p@example.com", avatar: discordAvatar },
+        userDetails: { id: "d-1", username: "member", email: "p@example.com", avatar: discordAvatar },
       });
     };
 

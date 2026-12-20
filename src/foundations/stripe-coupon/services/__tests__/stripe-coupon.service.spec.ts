@@ -15,7 +15,7 @@ const couponData = (attributes: Record<string, unknown> = {}, firstCode: Record<
     type: "stripe-coupons",
     id: "coupon-1",
     attributes: {
-      name: "Founding GM",
+      name: "Founding Customer",
       discountType: "percent_off",
       percentOff: 20,
       duration: "forever",
@@ -86,7 +86,7 @@ describe("StripeCouponService", () => {
       expect(productRepository.findById).toHaveBeenCalledWith({ id: "p1" });
       expect(api.createCoupon).toHaveBeenCalledWith(
         expect.objectContaining({
-          name: "Founding GM",
+          name: "Founding Customer",
           discount: { discountType: "percent_off", percentOff: 20 },
           duration: { duration: "forever" },
           maxRedemptions: 50,

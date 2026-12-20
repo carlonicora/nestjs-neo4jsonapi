@@ -20,7 +20,7 @@ describe("CompanyDescriptor wire surface", () => {
 
   it("KEEPS isActiveSubscription on the wire", () => {
     // CONTRACT — do not "fix" this by excluding it. Sibling applications
-    // (neural-erp, phlow) read this attribute off the wire to drive their
+    // read this attribute off the wire to drive their
     // subscription banner (CommonSidebar.tsx). Applications that do not want it on
     // their own wire exclude it in their extension descriptor instead.
     expect(CompanyDescriptor.fields.isActiveSubscription?.excludeFromJsonApi).toBeUndefined();

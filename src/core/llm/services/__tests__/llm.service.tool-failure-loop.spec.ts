@@ -77,12 +77,12 @@ const readEntitySchema = z.object({
 });
 
 const MALFORMED_ARGS = [
-  { id: "npc-1", include: ["campaign", "factions"] },
+  { id: "article-1", include: ["project", "tags"] },
   // Same call, keys shuffled — this is what the model actually does.
-  { include: ["campaign", "factions"], id: "npc-1" },
-  { id: "npc-1", include: ["campaign", "factions"] },
-  { include: ["campaign", "factions"], id: "npc-1" },
-  { id: "npc-1", include: ["campaign", "factions"] },
+  { include: ["project", "tags"], id: "article-1" },
+  { id: "article-1", include: ["project", "tags"] },
+  { include: ["project", "tags"], id: "article-1" },
+  { id: "article-1", include: ["project", "tags"] },
 ];
 
 describe("LLMService tool loop — repeated schema rejections", () => {
@@ -196,10 +196,10 @@ describe("LLMService tool loop — repeated schema rejections", () => {
 
   it("counts repeats per call signature, so valid calls interleaved with bad ones do not trip it", async () => {
     const { service, bound, tool } = buildService([
-      { id: "npc-1" },
-      { type: "npcs", id: "npc-1" },
-      { id: "npc-1" },
-      { type: "npcs", id: "npc-1" },
+      { id: "article-1" },
+      { type: "articles", id: "article-1" },
+      { id: "article-1" },
+      { type: "articles", id: "article-1" },
     ]);
 
     await run(service, tool);

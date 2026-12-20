@@ -121,7 +121,7 @@ describe("AuthService", () => {
   // The waitlist entry behind a usable invite: Terms accepted, no marketing.
   const INVITE_ENTRY = {
     id: "entry-1",
-    email: "gm@example.com",
+    email: "owner@example.com",
     status: "invited",
     gdprConsent: true,
     gdprConsentAt: new Date("2026-10-01T10:00:00.000Z"),
@@ -1398,8 +1398,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "discord",
         providerUserId: "discord-123",
-        email: "player@example.com",
-        name: "Player",
+        email: "member@example.com",
+        name: "Member",
         createdAt: "2026-10-25T00:00:00Z",
         ...overrides,
       }) as PendingRegistration;
@@ -1505,7 +1505,7 @@ describe("AuthService", () => {
         new HttpException("This email already has an account. Sign in with it.", HttpStatus.CONFLICT),
       );
 
-      expect(userRepository.findByEmail).toHaveBeenCalledWith({ email: "player@example.com", includeDeleted: true });
+      expect(userRepository.findByEmail).toHaveBeenCalledWith({ email: "member@example.com", includeDeleted: true });
       expect(discordUserService.create).not.toHaveBeenCalled();
       expect(googleUserService.create).not.toHaveBeenCalled();
       expect(pendingRegistrationService.delete).not.toHaveBeenCalled();
@@ -1572,8 +1572,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "discord",
         providerUserId: "discord-123",
-        email: "player@example.com",
-        name: "Player",
+        email: "member@example.com",
+        name: "Member",
         avatar: "https://cdn.discordapp.com/a.png",
         pass: "code-1",
         createdAt: "2026-10-25T00:00:00Z",
@@ -1584,11 +1584,11 @@ describe("AuthService", () => {
 
       const result = await service.findPendingRegistration({ pendingId: "pending-123" });
 
-      expect(userRepository.findByEmail).toHaveBeenCalledWith({ email: "player@example.com", includeDeleted: true });
+      expect(userRepository.findByEmail).toHaveBeenCalledWith({ email: "member@example.com", includeDeleted: true });
       expect(jsonApiService.buildSingle).toHaveBeenCalledWith(PendingRegistrationDescriptor.model, {
         id: "pending-123",
-        name: "Player",
-        email: "player@example.com",
+        name: "Member",
+        email: "member@example.com",
         avatar: "https://cdn.discordapp.com/a.png",
         provider: "discord",
         hasPass: true,
@@ -1603,8 +1603,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "google",
         providerUserId: "google-123",
-        email: "gm@example.com",
-        name: "GM",
+        email: "owner@example.com",
+        name: "Owner",
         inviteCode: "invite-abc",
         createdAt: "2026-11-09T00:00:00Z",
         ...overrides,
@@ -1682,8 +1682,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "google",
         providerUserId: "google-123",
-        email: "gm@example.com",
-        name: "GM",
+        email: "owner@example.com",
+        name: "Owner",
         createdAt: "2026-10-25T00:00:00Z",
       });
       userRepository.findByEmail.mockResolvedValue(null as any);
@@ -1719,9 +1719,9 @@ describe("AuthService", () => {
         type: "auth",
         id: TEST_IDS.userId,
         attributes: {
-          email: "gm@example.com",
+          email: "owner@example.com",
           password: "password123",
-          name: "Game Master",
+          name: "Owner",
           termsAcceptedAt: "2026-10-21T00:00:00Z",
           ...attributes,
         },
@@ -1757,7 +1757,7 @@ describe("AuthService", () => {
         waitlistService.findUsableInvite.mockResolvedValue(INVITE_ENTRY);
 
         await expect(
-          service.register({ data: registerData({ email: " GM@Example.com ", inviteCode: "invite-abc" }) }),
+          service.register({ data: registerData({ email: " OWNER@Example.com ", inviteCode: "invite-abc" }) }),
         ).resolves.toBeUndefined();
 
         expect(userRepository.createUser).toHaveBeenCalled();
@@ -1790,7 +1790,7 @@ describe("AuthService", () => {
       it("invited user keeps the browser source when the entry has none", async () => {
         useRegistrationMode("waitlist");
         waitlistService.findUsableInvite.mockResolvedValue(INVITE_ENTRY);
-        waitlistService.markAsRegistered.mockResolvedValue({ id: "entry-1", email: "gm@example.com" } as any);
+        waitlistService.markAsRegistered.mockResolvedValue({ id: "entry-1", email: "owner@example.com" } as any);
 
         await service.register({ data: registerData({ inviteCode: "invite-abc", sourceRef: "x" }) });
 
@@ -1803,7 +1803,7 @@ describe("AuthService", () => {
       it("no source anywhere → setSignupSource not called", async () => {
         useRegistrationMode("waitlist");
         waitlistService.findUsableInvite.mockResolvedValue(INVITE_ENTRY);
-        waitlistService.markAsRegistered.mockResolvedValue({ id: "entry-1", email: "gm@example.com" } as any);
+        waitlistService.markAsRegistered.mockResolvedValue({ id: "entry-1", email: "owner@example.com" } as any);
 
         await service.register({ data: registerData({ inviteCode: "invite-abc" }) });
 
@@ -1966,8 +1966,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "google",
         providerUserId: "google-123",
-        email: "gm@example.com",
-        name: "Game Master",
+        email: "owner@example.com",
+        name: "Owner",
         inviteCode: "invite-abc",
         createdAt: "2026-10-21T00:00:00Z",
         ...overrides,
@@ -2011,14 +2011,14 @@ describe("AuthService", () => {
         waitlistService.markAsRegistered.mockResolvedValue({
           id: "entry-1",
           sourceUtmSource: "reddit",
-          sourceUtmCampaign: "r_rpg",
+          sourceUtmCampaign: "r_startups",
         } as any);
 
         await service.completeOAuthRegistration(oauthParams);
 
         expect(userRepository.setSignupSource).toHaveBeenCalledWith({
           userId: "mock-random-uuid",
-          source: { sourceUtmSource: "reddit", sourceUtmCampaign: "r_rpg" },
+          source: { sourceUtmSource: "reddit", sourceUtmCampaign: "r_startups" },
         });
       });
 
@@ -2289,8 +2289,8 @@ describe("AuthService", () => {
         id: "pending-123",
         provider: "google",
         providerUserId: "google-123",
-        email: "gm@example.com",
-        name: "GM",
+        email: "owner@example.com",
+        name: "Owner",
         inviteCode: "invite-abc",
         createdAt: "2026-11-09T00:00:00Z",
       });

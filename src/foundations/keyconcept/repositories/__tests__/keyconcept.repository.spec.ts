@@ -409,7 +409,7 @@ describe("KeyConceptRepository", () => {
   // from `ChunkService.generateGraph` — the entity whose ingestion caused the
   // spend. `relationshipType` is always the Neo4j LABEL.
   describe("embedding cost attribution", () => {
-    const ATTRIBUTION = { relationshipId: "npc-1", relationshipType: "Npc" };
+    const ATTRIBUTION = { relationshipId: "article-1", relationshipType: "Article" };
 
     it("bills one orphan-key-concept batch to the entity being ingested", async () => {
       neo4jService.executeInTransaction.mockResolvedValue(undefined);
@@ -459,12 +459,12 @@ describe("KeyConceptRepository", () => {
       await repository.findPotentialKeyConcepts({
         question: "test question",
         dataLimits: {},
-        attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+        attribution: { relationshipId: "project-1", relationshipType: "Project" },
       });
 
       expect(embedderService.vectoriseText).toHaveBeenCalledWith({
         text: "test question",
-        attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+        attribution: { relationshipId: "project-1", relationshipType: "Project" },
       });
     });
   });

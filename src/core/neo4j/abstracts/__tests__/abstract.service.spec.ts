@@ -177,6 +177,48 @@ describe("AbstractService - Audit Integration", () => {
       });
     });
 
+    it("passes only the id to the repository when no companion statements are built", async () => {
+      repository.findById.mockResolvedValue({ id: TEST_IDS.entityId, company: { id: TEST_IDS.companyId } });
+
+      await service.delete({ id: TEST_IDS.entityId });
+
+      expect(repository.delete).toHaveBeenCalledWith({ id: TEST_IDS.entityId });
+    });
+
+    it("passes the statements built by buildDeleteCompanionStatements to the repository delete", async () => {
+      const statements = [
+        { query: "MATCH (o:Owned {ownerId: $id}) DETACH DELETE o", params: { id: TEST_IDS.entityId } },
+      ];
+      const build = vi.fn().mockResolvedValue(statements);
+      class CompanionService extends TestService {
+        protected buildDeleteCompanionStatements(params: { id: string }) {
+          return build(params);
+        }
+      }
+      const companionService = new CompanionService(jsonApiService, repository, clsService, testModel, auditService);
+      repository.findById.mockResolvedValue({ id: TEST_IDS.entityId, company: { id: TEST_IDS.companyId } });
+
+      await companionService.delete({ id: TEST_IDS.entityId });
+
+      expect(build).toHaveBeenCalledWith({ id: TEST_IDS.entityId });
+      expect(repository.delete).toHaveBeenCalledWith({ id: TEST_IDS.entityId, companionStatements: statements });
+    });
+
+    it("does not build companion statements when the ownership check fails", async () => {
+      const build = vi.fn().mockResolvedValue([]);
+      class CompanionService extends TestService {
+        protected buildDeleteCompanionStatements(params: { id: string }) {
+          return build(params);
+        }
+      }
+      const companionService = new CompanionService(jsonApiService, repository, clsService, testModel, auditService);
+      repository.findById.mockResolvedValue({ id: TEST_IDS.entityId, company: { id: "other-company" } });
+
+      await expect(companionService.delete({ id: TEST_IDS.entityId })).rejects.toThrow(ForbiddenException);
+      expect(build).not.toHaveBeenCalled();
+      expect(repository.delete).not.toHaveBeenCalled();
+    });
+
     it("should still throw NotFoundException if entity not found", async () => {
       repository.findById.mockResolvedValue(null);
 
@@ -194,8 +236,8 @@ describe("AbstractService - Audit Integration", () => {
   });
 
   // Immutable fields are server-managed (set by a worker / dedicated Cypher), never
-  // by the client DTO. A PUT that omits them must NOT null them out. See game.intro /
-  // game.originPlot: editing a game's name was wiping its generated opening.
+  // by the client DTO. A PUT that omits them must NOT null them out. See article.intro /
+  // article.originSummary: editing an article's name was wiping its generated opening.
   describe("mapDTOToParams - immutable fields", () => {
     const immutableDescriptor = {
       fieldNames: ["name", "intro"],
@@ -535,7 +577,7 @@ describe("AbstractService - findByRelated", () => {
     const service = new TestService(jsonApiService, repository, clsService, testModel);
     const extraWhere = { clause: "test.flag = $extraFlag", params: { extraFlag: true } };
 
-    await service.findByRelated({ relationship: "campaign", id: "c-1", query: {}, extraWhere });
+    await service.findByRelated({ relationship: "project", id: "c-1", query: {}, extraWhere });
 
     expect(repository.findByRelated.mock.calls[0][0].extraWhere).toBe(extraWhere);
   });

@@ -208,19 +208,19 @@ describe("ReferralService", () => {
     });
 
     it("recordReferral writes while the feature is disabled", async () => {
-      await service.recordReferral({ referrerCompanyId: "gm", referredCompanyId: "player" });
+      await service.recordReferral({ referrerCompanyId: "owner", referredCompanyId: "member" });
 
       expect(mockReferralRepository.createReferralIfAbsent).toHaveBeenCalledTimes(1);
       expect(mockReferralRepository.createReferralIfAbsent).toHaveBeenCalledWith({
         id: expect.any(String),
-        referrerCompanyId: "gm",
-        referredCompanyId: "player",
+        referrerCompanyId: "owner",
+        referredCompanyId: "member",
         source: "direct",
       });
     });
 
     it("recordReferral writes a direct referral", async () => {
-      await service.recordReferral({ referrerCompanyId: "gm", referredCompanyId: "player" });
+      await service.recordReferral({ referrerCompanyId: "owner", referredCompanyId: "member" });
 
       expect(mockReferralRepository.createReferralIfAbsent).toHaveBeenCalledWith(
         expect.objectContaining({ source: "direct" }),

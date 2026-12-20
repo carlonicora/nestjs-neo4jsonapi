@@ -5,7 +5,7 @@ import { RoleId } from "../../../common/constants/system.roles";
 import { Roles } from "../../../common/decorators/roles.decorator";
 import { AdminJwtAuthGuard } from "../../../common/guards/jwt.auth.admin.guard";
 import { JwtAuthGuard } from "../../../common/guards/jwt.auth.guard";
-import { RBAC_MATRIX_TOKEN } from "../rbac.tokens";
+import { RBAC_IMPORT_LINES_TOKEN, RBAC_MATRIX_TOKEN } from "../rbac.tokens";
 import { MODULE_USER_PATHS_TOKEN } from "../rbac.constants";
 import type { PermToken, RbacMatrix } from "../dsl/types";
 import { serializeMatrixToTs } from "../serializer/matrix-to-ts";
@@ -90,8 +90,9 @@ interface RbacMatrixPutBody {
 /**
  * Dev-only endpoints for editing the rbac matrix.
  *
- * Registered ONLY when `devMode` is enabled on RbacModule.register (see
- * `apps/api/src/features/features.modules.ts`).
+ * Registered ONLY when `devMode` is enabled on RbacModule.register. The
+ * generated file's header is the app's `importLines`, also passed to
+ * RbacModule.register.
  *
  * Both endpoints speak JSON:API (single-resource envelopes) so the frontend
  * can consume them via the standard `callApi()` pipeline instead of a
@@ -105,6 +106,7 @@ export class RbacDevController {
     @Optional()
     @Inject(MODULE_USER_PATHS_TOKEN)
     private readonly moduleUserPaths: Record<string, readonly string[]> | null,
+    @Inject(RBAC_IMPORT_LINES_TOKEN) private readonly importLines: string[],
   ) {}
 
   @UseGuards(AdminJwtAuthGuard, JwtAuthGuard)
@@ -137,6 +139,7 @@ export class RbacDevController {
     const source = await serializeMatrixToTs(matrix, {
       roleNames,
       moduleNames,
+      importLines: this.importLines,
     });
 
     const outPath = resolveMatrixOutputPath({ outputPath, root: findMonorepoRoot(process.cwd()) });

@@ -245,7 +245,7 @@ describe("BillingEmailProcessor", () => {
     );
   });
 
-  it("deletion-warning → deletionWarning with only35's subject logic and resubscribeUrl", async () => {
+  it("deletion-warning → deletionWarning with its subject logic and resubscribeUrl", async () => {
     const { processor, emailService } = setup();
 
     await processor.process(

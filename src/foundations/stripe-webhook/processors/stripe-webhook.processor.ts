@@ -204,7 +204,7 @@ export class StripeWebhookProcessor extends WorkerHost {
             // The subscription should only be marked active when payment is confirmed (invoice.paid).
             // The TokenAllocationService.allocateTokensOnPayment handles setting isActiveSubscription=true.
 
-            // Failed-card grace: while Stripe retries a renewal, a GM who has paid before keeps access.
+            // Failed-card grace: while Stripe retries a renewal, a customer who has paid before keeps access.
             // A failed first payment after a trial has nothing to keep, so it still cuts off at once.
             let keepsAccess = false;
             if (subscription.status === "past_due" && this.config.failedCardGrace) {
@@ -230,13 +230,13 @@ export class StripeWebhookProcessor extends WorkerHost {
               wasTrialing && isNowActive && (priceAmount === 0 || priceAmount === null || priceAmount === undefined);
 
             // A subscription that was never paid granted nothing, so ending it takes nothing away:
-            // a first-payment attempt that expired unpaid, or one we cancelled because the GM retried.
+            // a first-payment attempt that expired unpaid, or one we cancelled because the customer retried.
             const neverPaid =
               subscription.status === "incomplete_expired" ||
               subscription.cancellation_details?.comment === STRIPE_UNPAID_ATTEMPT_CANCELLATION_COMMENT;
 
             // Another subscription of the company still grants access (a late or retried event
-            // about an old subscription must not switch off the one the GM pays for now)
+            // about an old subscription must not switch off the one the customer pays for now)
             const otherLiveSubscription = isEndState
               ? (
                   await this.subscriptionRepository.findByStripeCustomerId({ stripeCustomerId: stripeCustomer.id })

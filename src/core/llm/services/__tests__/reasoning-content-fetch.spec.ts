@@ -154,7 +154,7 @@ describe("reasoningContentFetch", () => {
   });
 
   /** The production failure this file's single-read rule exists for (2026-08-31,
-   *  game creation): the OpenAI SDK's request timeout fires WHILE the middleware
+   *  a long generation): the OpenAI SDK's request timeout fires WHILE the middleware
    *  is reading the body of a slow generation. A `clone()` tees the stream, so
    *  the failed read leaves the ORIGINAL disturbed; handing that back made the
    *  caller's `response.text()` throw undici's opaque "Body is unusable: Body has

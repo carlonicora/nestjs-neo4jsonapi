@@ -620,7 +620,7 @@ describe("S3Service", () => {
   describe("S3 encryption", () => {
     const PLAINTEXT = Buffer.from("hello world");
     const CIPHERTEXT = Buffer.from("ciphertext-bytes");
-    const FLAG = { a360enc: "esdk-1" };
+    const FLAG = { njaenc: "esdk-1" };
 
     const lastPutArgs = () => {
       const calls = vi.mocked(PutObjectCommand).mock.calls;
@@ -660,7 +660,7 @@ describe("S3Service", () => {
       });
 
       it.each(["uploadToS3", "uploadBufferWithKey"])(
-        "%s sends ciphertext with the a360enc flag when shouldEncrypt",
+        "%s sends ciphertext with the njaenc flag when shouldEncrypt",
         async (method) => {
           await (service as any)[method]({ buffer: PLAINTEXT, key: "docs/a.txt", contentType: "text/plain" });
 
@@ -730,7 +730,7 @@ describe("S3Service", () => {
         expect(putArgs.Metadata).toBeUndefined();
       });
 
-      it("the Azure branch writes ciphertext with the a360enc metadata", async () => {
+      it("the Azure branch writes ciphertext with the njaenc metadata", async () => {
         const { service: azureService } = await buildService(MOCK_AZURE_CONFIG);
 
         await azureService.uploadToAzureFromBuffer({ buffer: PLAINTEXT, key: "docs/a.txt", contentType: "text/plain" });

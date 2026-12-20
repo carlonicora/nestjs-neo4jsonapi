@@ -105,6 +105,12 @@ export interface Neo4jWriteTransaction {
 }
 
 /**
+ * One parameterised Cypher statement a caller hands to a write so it commits in the same
+ * transaction (for example `AbstractRepository.delete`'s `companionStatements`).
+ */
+export type TransactionStatement = { query: string; params?: Record<string, unknown> };
+
+/**
  * A driver value as a plain JS value, recursively: an Integer → number, a Date → `YYYY-MM-DD`,
  * a DateTime → ISO text in UTC with millisecond precision (the stored offset or zone, and anything
  * finer than a millisecond, are dropped), other temporal values → their ISO text. `column` is the

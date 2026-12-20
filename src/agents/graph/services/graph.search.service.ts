@@ -41,7 +41,7 @@ export interface RunSearchParams {
   limit: number;
   /** Id of the scope-root node the run is confined to. Absent = unscoped. */
   scopeId?: string;
-  /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+  /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
   scopeType?: string;
 }
 
@@ -62,7 +62,7 @@ export interface ResolveEntityParams {
   userModuleIds: string[];
   /** Id of the scope-root node the run is confined to. Absent = unscoped. */
   scopeId?: string;
-  /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+  /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
   scopeType?: string;
   /**
    * Catalog type names to search. When omitted, every visible type except the
@@ -677,8 +677,8 @@ export class GraphSearchService {
       return { matchMode: "semantic", items: [] };
     }
     // Query-time embedding: billed to the run's SCOPE ROOT, which `runSearch`
-    // already carries. `scopeType` is a JSON:API type ("campaigns") and the
-    // `USED_FOR` edge is matched on the label ("Campaign"), so it goes through
+    // already carries. `scopeType` is a JSON:API type ("projects") and the
+    // `USED_FOR` edge is matched on the label ("Project"), so it goes through
     // the registry. An unscoped run has no honest entity to name, and
     // `persistUsage` then records nothing.
     const queryEmbedding = await this.embedder.vectoriseText({

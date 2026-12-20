@@ -10,7 +10,7 @@ import { companyMeta } from "../../company";
  * Company-selection endpoints for company-scoped roles.
  *
  * Deliberately NOT part of AuthController: consumers subclass AuthController to
- * override individual auth flows (e.g. only35's AuthPersonController extends it
+ * override individual auth flows (e.g. an app's AuthPersonController extends it
  * with an empty @Controller() prefix), and NestJS re-registers every inherited
  * base route under the subclass prefix. A route added to AuthController therefore
  * leaks into subclasses — `@Get("companies")` under an empty prefix collides with

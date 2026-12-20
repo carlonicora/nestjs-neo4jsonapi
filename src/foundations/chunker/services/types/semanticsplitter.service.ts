@@ -158,8 +158,8 @@ export class SemanticSplitterService {
        * out of scope for this branch.
        *
        * DORMANT, NOT DEAD: this splitter only runs when `CHUNKER_STRATEGY` selects
-       * the semantic strategy. narr8 leaves it unset (→ `markdown-structural`), so
-       * no narr8 embedding spend goes unrecorded today — but it is one env var away.
+       * the semantic strategy. A consumer that leaves it unset (→ `markdown-structural`)
+       * has no embedding spend going unrecorded today — but it is one env var away.
        * Same applies to the two `embedDocuments` calls in `mergeSmallChunks` below.
        */
       const embeddings = this.modelService.getEmbedder();
@@ -361,7 +361,7 @@ export class SemanticSplitterService {
       // `generateAndAttachEmbeddings` above: the raw embedder is used directly
       // (bypassing `EmbedderService`, the only metered path) and no entity is in
       // scope to attribute the spend to. Dormant unless `CHUNKER_STRATEGY`
-      // selects the semantic splitter; narr8 leaves it unset.
+      // selects the semantic splitter; it is unset by default.
       const embeddings = this.modelService.getEmbedder();
       const chunkEmbeddings = await embeddings.embedDocuments(chunks);
 

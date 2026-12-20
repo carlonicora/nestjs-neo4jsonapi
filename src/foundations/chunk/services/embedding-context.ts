@@ -1,10 +1,10 @@
 /**
- * Default Italian temporal labels (the a360 fork's strings).
+ * Default Italian temporal labels.
  *
  * These are the defaults consumed by the chunk service's temporal-propagation
  * logic when an app does not configure `embeddingContext` templates. Apps that
- * extract dates (e.g. a360) keep the Italian wording; apps that do not extract
- * dates (neural-erp/phlow) never emit a temporal prefix at all, because their
+ * extract dates keep the Italian wording; apps that do not extract
+ * dates never emit a temporal prefix at all, because their
  * GraphCreator yields no dates and the temporal branch is skipped entirely.
  */
 export const DEFAULT_TEMPORAL_CONTEXT_LABEL = "Contesto temporale";

@@ -24,10 +24,10 @@ const buildSut = () => {
     userHasAccess: () => "",
   };
   const descriptor = {
-    model: { nodeName: "npc", type: "npcs", labelName: "Npc" },
+    model: { nodeName: "article", type: "articles", labelName: "Article" },
     relationships: {
-      campaign: {
-        model: { nodeName: "campaign", labelName: "Campaign", type: "campaigns" },
+      project: {
+        model: { nodeName: "project", labelName: "Project", type: "projects" },
         direction: "out",
         relationship: "BELONGS_TO",
         cardinality: "one",
@@ -37,8 +37,8 @@ const buildSut = () => {
     isCompanyScoped: true,
   };
   const repo: any = new TraversalTestRepo({ neo4j, securityService, descriptor });
-  repo.buildDefaultMatch = () => "MATCH (npc:Npc)";
-  repo.buildReturnStatement = () => "RETURN npc";
+  repo.buildDefaultMatch = () => "MATCH (article:Article)";
+  repo.buildReturnStatement = () => "RETURN article";
   return { repo, capturedRef };
 };
 
@@ -47,17 +47,17 @@ describe("AbstractRepository.findByRelated with updatedSince", () => {
     const { repo, capturedRef } = buildSut();
     const updatedSince = "2026-10-31T10:00:00.000Z";
 
-    await repo.findByRelated({ relationship: "campaign", id: "campaign-1", updatedSince });
+    await repo.findByRelated({ relationship: "project", id: "project-1", updatedSince });
 
-    expect(capturedRef.query.query).toContain("WHERE npc.updatedAt > datetime($filter_0)");
+    expect(capturedRef.query.query).toContain("WHERE article.updatedAt > datetime($filter_0)");
     expect(capturedRef.query.queryParams).toMatchObject({ filter_0: updatedSince });
   });
 
   it("without it the Cypher is unchanged", async () => {
     const first = buildSut();
-    await first.repo.findByRelated({ relationship: "campaign", id: "campaign-1" });
+    await first.repo.findByRelated({ relationship: "project", id: "project-1" });
     const second = buildSut();
-    await second.repo.findByRelated({ relationship: "campaign", id: "campaign-1", updatedSince: undefined });
+    await second.repo.findByRelated({ relationship: "project", id: "project-1", updatedSince: undefined });
 
     expect(first.capturedRef.query.query).not.toContain("updatedAt >");
     expect(first.capturedRef.query.query).not.toContain("datetime(");
@@ -69,12 +69,14 @@ describe("AbstractRepository.findByRelated with updatedSince", () => {
     const { repo, capturedRef } = buildSut();
 
     await repo.findByRelated({
-      relationship: "campaign",
-      id: "campaign-1",
+      relationship: "project",
+      id: "project-1",
       filters: [{ field: "status", op: "eq", value: "open" }],
       updatedSince: "2026-10-31T10:00:00.000Z",
     });
 
-    expect(capturedRef.query.query).toContain("WHERE npc.status = $filter_0 AND npc.updatedAt > datetime($filter_1)");
+    expect(capturedRef.query.query).toContain(
+      "WHERE article.status = $filter_0 AND article.updatedAt > datetime($filter_1)",
+    );
   });
 });

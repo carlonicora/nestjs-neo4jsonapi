@@ -224,10 +224,10 @@ describe("HowToRepository", () => {
       neo4jService.initQuery.mockReturnValue(queryObj);
       neo4jService.readOne.mockResolvedValue(MOCK_HOWTO);
 
-      const result = await repository.findPublishedByTypeAndSlug({ howToType: "how-to", slug: "add-an-npc" });
+      const result = await repository.findPublishedByTypeAndSlug({ howToType: "how-to", slug: "add-an-article" });
 
       expect(queryObj.queryParams.howToType).toBe("how-to");
-      expect(queryObj.queryParams.slug).toBe("add-an-npc");
+      expect(queryObj.queryParams.slug).toBe("add-an-article");
       expect(result).toEqual(MOCK_HOWTO);
     });
   });

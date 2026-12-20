@@ -18,7 +18,7 @@ export class RelatedEdgesService {
 
   /**
    * Ids and labels of every node linked to `id` by `cypherLabel`, in EITHER
-   * direction — a link recorded one way (a GM-drawn link) and the same pair
+   * direction — a link recorded one way (a user-drawn link) and the same pair
    * recorded the other way (a mention) are the same relationship to the model.
    * `DISTINCT` collapses a pair linked both ways into one row.
    *

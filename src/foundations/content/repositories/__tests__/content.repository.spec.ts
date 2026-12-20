@@ -430,15 +430,15 @@ describe("ContentRepository", () => {
   });
 
   describe("configuration seams (real ContentCypherService)", () => {
-    const A360_CONFIG: ContentExtensionConfig = {
+    const OWNER_EDGE_CONFIG: ContentExtensionConfig = {
       additionalRelationships: [],
       ownerMatchPattern: { relationships: ["PUBLISHED", "FROM"], undirected: true },
       requireTldr: true,
       metaFields: [
         {
-          key: "proceedingId",
-          optionalMatch: "OPTIONAL MATCH (memoProceeding:Proceeding)-[:HAS_MEMO]->(content)",
-          returnAlias: "memoProceeding.id",
+          key: "folderId",
+          optionalMatch: "OPTIONAL MATCH (noteFolder:Folder)-[:HAS_NOTE]->(content)",
+          returnAlias: "noteFolder.id",
         },
       ],
       serialiseAuthor: false,
@@ -490,22 +490,22 @@ describe("ContentRepository", () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.readMany.mockResolvedValue([]);
-      const a360Repository = await buildRepository(A360_CONFIG);
+      const customRepository = await buildRepository(OWNER_EDGE_CONFIG);
 
-      await a360Repository.findByIds({ contentIds: [TEST_IDS.contentId1] });
+      await customRepository.findByIds({ contentIds: [TEST_IDS.contentId1] });
 
       expect(mockQuery.query).toContain("AND content.tldr IS NOT NULL");
       expect(mockQuery.query).toContain(`AND content.tldr <> ""`);
-      expect(mockQuery.query).toContain("memoProceeding.id AS proceedingId");
+      expect(mockQuery.query).toContain("noteFolder.id AS folderId");
     });
 
     it("should apply the tldr filter in find when requireTldr is set", async () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.readMany.mockResolvedValue([]);
-      const a360Repository = await buildRepository(A360_CONFIG);
+      const customRepository = await buildRepository(OWNER_EDGE_CONFIG);
 
-      await a360Repository.find({});
+      await customRepository.find({});
 
       expect(mockQuery.query).toContain(`WHERE (content.tldr IS NOT NULL AND content.tldr <> "")`);
     });
@@ -514,9 +514,9 @@ describe("ContentRepository", () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.readMany.mockResolvedValue([]);
-      const a360Repository = await buildRepository(A360_CONFIG);
+      const customRepository = await buildRepository(OWNER_EDGE_CONFIG);
 
-      await a360Repository.findByOwner({ ownerId: TEST_IDS.ownerId });
+      await customRepository.findByOwner({ ownerId: TEST_IDS.ownerId });
 
       expect(mockQuery.query).toContain("MATCH (content)-[:PUBLISHED|FROM]-(:User {id: $ownerId})");
       expect(mockQuery.query).not.toContain("content_author");
@@ -545,12 +545,12 @@ describe("ContentRepository", () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.readMany.mockResolvedValue([]);
-      const a360Repository = await buildRepository(
-        { ...A360_CONFIG, accessPredicates: { Document: "<DOC>" } },
+      const customRepository = await buildRepository(
+        { ...OWNER_EDGE_CONFIG, accessPredicates: { Document: "<DOC>" } },
         { companyId: TEST_IDS.companyId, userId: TEST_IDS.userId },
       );
 
-      await a360Repository.findByIds({ contentIds: [TEST_IDS.contentId1] });
+      await customRepository.findByIds({ contentIds: [TEST_IDS.contentId1] });
 
       const query = mockQuery.query.replace(/\s+/g, " ");
       expect(query).toContain(
@@ -566,13 +566,13 @@ describe("ContentRepository", () => {
         const mockQuery = createMockQuery();
         neo4jService.initQuery.mockReturnValue(mockQuery);
         neo4jService.readMany.mockResolvedValue([]);
-        const a360Repository = await buildRepository(
-          { ...A360_CONFIG, accessPredicates: { Document: "<DOC>" } },
+        const customRepository = await buildRepository(
+          { ...OWNER_EDGE_CONFIG, accessPredicates: { Document: "<DOC>" } },
           { companyId: TEST_IDS.companyId, userId: TEST_IDS.userId },
         );
 
-        if (method === "find") await a360Repository.find({});
-        else await a360Repository.findByOwner({ ownerId: TEST_IDS.ownerId });
+        if (method === "find") await customRepository.find({});
+        else await customRepository.findByOwner({ ownerId: TEST_IDS.ownerId });
 
         const query = mockQuery.query.replace(/\s+/g, " ");
         expect(query.split("(NOT content:Document OR (<DOC>))")).toHaveLength(2);
@@ -588,12 +588,12 @@ describe("ContentRepository", () => {
       const mockQuery = createMockQuery();
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.readMany.mockResolvedValue([]);
-      const a360Repository = await buildRepository(
-        { ...A360_CONFIG, accessPredicates: { Document: "<DOC>" } },
+      const customRepository = await buildRepository(
+        { ...OWNER_EDGE_CONFIG, accessPredicates: { Document: "<DOC>" } },
         { companyId: TEST_IDS.companyId, userId: TEST_IDS.userId, isAutomatedJob: true },
       );
 
-      await a360Repository.findByIds({ contentIds: [TEST_IDS.contentId1] });
+      await customRepository.findByIds({ contentIds: [TEST_IDS.contentId1] });
 
       expect(mockQuery.query).not.toContain("<DOC>");
     });

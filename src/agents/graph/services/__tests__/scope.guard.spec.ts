@@ -9,8 +9,8 @@ const transcriptSegment = {
   type: "transcript-segments",
   labelName: "TranscriptSegment",
   scope: {
-    rootType: "campaigns",
-    rootLabel: "Campaign",
+    rootType: "projects",
+    rootLabel: "Project",
     path: [
       {
         key: "transcript",
@@ -27,29 +27,29 @@ const transcriptSegment = {
         targetType: "recordings",
       },
       {
-        key: "campaign",
+        key: "project",
         cypherLabel: "PART_OF",
         cypherDirection: "out",
-        targetLabel: "Campaign",
-        targetType: "campaigns",
+        targetLabel: "Project",
+        targetType: "projects",
       },
     ],
   },
 } as any;
 
-const npcInbound = {
-  type: "npcs",
-  labelName: "Npc",
+const articleInbound = {
+  type: "articles",
+  labelName: "Article",
   scope: {
-    rootType: "campaigns",
-    rootLabel: "Campaign",
+    rootType: "projects",
+    rootLabel: "Project",
     path: [
       {
-        key: "campaign",
+        key: "project",
         cypherLabel: "OWNS",
         cypherDirection: "in",
-        targetLabel: "Campaign",
-        targetType: "campaigns",
+        targetLabel: "Project",
+        targetType: "projects",
       },
     ],
   },
@@ -82,8 +82,8 @@ const partyToHop = {
   dtoKey: "",
   cypherLabel: "PARTY_TO",
   cypherDirection: "out",
-  targetLabel: "Campaign",
-  targetType: "campaigns",
+  targetLabel: "Project",
+  targetType: "projects",
   inline: true,
 };
 const memberContactHop = {
@@ -96,25 +96,25 @@ const memberContactHop = {
   inline: true,
 };
 const memberOfHop = {
-  key: "campaign",
-  dtoKey: "campaign",
+  key: "project",
+  dtoKey: "project",
   cypherLabel: "MEMBER_OF",
   cypherDirection: "out",
-  targetLabel: "Campaign",
-  targetType: "campaigns",
+  targetLabel: "Project",
+  targetType: "projects",
 };
 const contactMulti = {
   type: "contacts",
   labelName: "Contact",
   scope: {
-    rootType: "campaigns",
-    rootLabel: "Campaign",
+    rootType: "projects",
+    rootLabel: "Project",
     path: [partyToHop],
     alternativePaths: [[memberContactHop, memberOfHop]],
   },
 } as any;
 
-const scopedCtx = { companyId: "c", userId: "u", userModuleIds: [], scopeId: "camp-1", scopeType: "campaigns" };
+const scopedCtx = { companyId: "c", userId: "u", userModuleIds: [], scopeId: "proj-1", scopeType: "projects" };
 const unscopedCtx = { companyId: "c", userId: "u", userModuleIds: [] };
 
 describe("ScopeGuard.buildMatchClause", () => {
@@ -123,16 +123,16 @@ describe("ScopeGuard.buildMatchClause", () => {
     const result = guard.buildMatchClause({ entity: transcriptSegment, ctx: scopedCtx, nodeAlias: "node" })!;
 
     expect(result.cypher.replace(/\s+/g, " ").trim()).toBe(
-      "AND EXISTS { MATCH (node)-[:PART_OF]->(:Transcript)-[:FROM_RECORDING]->(:Recording)-[:PART_OF]->(:Campaign { id: $scopeId }) }",
+      "AND EXISTS { MATCH (node)-[:PART_OF]->(:Transcript)-[:FROM_RECORDING]->(:Recording)-[:PART_OF]->(:Project { id: $scopeId }) }",
     );
-    expect(result.params).toEqual({ scopeId: "camp-1" });
-    expect(result.cypher).not.toContain("camp-1");
+    expect(result.params).toEqual({ scopeId: "proj-1" });
+    expect(result.cypher).not.toContain("proj-1");
   });
 
   it("reverses the arrow for an inbound hop", () => {
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, unusedNeo4j);
-    const result = guard.buildMatchClause({ entity: npcInbound, ctx: scopedCtx, nodeAlias: "node" })!;
-    expect(result.cypher).toContain("(node)<-[:OWNS]-(:Campaign { id: $scopeId })");
+    const guard = new ScopeGuard({ getEntityDetail: () => articleInbound } as any, unusedNeo4j);
+    const result = guard.buildMatchClause({ entity: articleInbound, ctx: scopedCtx, nodeAlias: "node" })!;
+    expect(result.cypher).toContain("(node)<-[:OWNS]-(:Project { id: $scopeId })");
   });
 
   it("emits an alternation for an inline out hop", () => {
@@ -160,9 +160,9 @@ describe("ScopeGuard.buildMatchClause", () => {
     const guard = new ScopeGuard({ getEntityDetail: () => contactMulti } as any, unusedNeo4j);
     const result = guard.buildMatchClause({ entity: contactMulti, ctx: scopedCtx, nodeAlias: "node" })!;
     expect(result.cypher.replace(/\s+/g, " ").trim()).toBe(
-      "AND (EXISTS { MATCH (node)-[:PARTY_TO]->(:Campaign { id: $scopeId }) } OR EXISTS { MATCH (node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Campaign { id: $scopeId }) })",
+      "AND (EXISTS { MATCH (node)-[:PARTY_TO]->(:Project { id: $scopeId }) } OR EXISTS { MATCH (node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(:Project { id: $scopeId }) })",
     );
-    expect(result.params).toEqual({ scopeId: "camp-1" });
+    expect(result.params).toEqual({ scopeId: "proj-1" });
   });
 
   it("returns null when the entity's root type is not the run's scope type", () => {
@@ -183,10 +183,10 @@ describe("ScopeGuard.filter", () => {
   it("keeps only records the scope query returns", async () => {
     const readScalars = scalarRows(() => [{ id: "a" }]);
     const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read, readScalars } as any);
+    const guard = new ScopeGuard({ getEntityDetail: () => articleInbound } as any, { read, readScalars } as any);
 
     const kept = await guard.filter({
-      type: "npcs",
+      type: "articles",
       records: [{ id: "a" }, { id: "b" }],
       ctx: scopedCtx,
     });
@@ -199,9 +199,9 @@ describe("ScopeGuard.filter", () => {
 
   it("passes everything through when the run is unscoped", async () => {
     const readScalars = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { readScalars } as any);
+    const guard = new ScopeGuard({ getEntityDetail: () => articleInbound } as any, { readScalars } as any);
     const records = [{ id: "a" }, { id: "b" }];
-    await expect(guard.filter({ type: "npcs", records, ctx: unscopedCtx })).resolves.toBe(records);
+    await expect(guard.filter({ type: "articles", records, ctx: unscopedCtx })).resolves.toBe(records);
     expect(readScalars).not.toHaveBeenCalled();
   });
 
@@ -229,7 +229,7 @@ describe("ScopeGuard.filter", () => {
     ).resolves.toEqual([{ id: "c1" }]);
     expect(readScalars).toHaveBeenCalledTimes(1);
     const [{ query }] = readScalars.mock.calls[0];
-    expect(query).toContain("-[:PARTY_TO]->(:Campaign { id: $scopeId })");
+    expect(query).toContain("-[:PARTY_TO]->(:Project { id: $scopeId })");
     expect(query).toContain("<-[:MEMBER_CONTACT]-(:Membership)");
     expect(query).toContain(" OR EXISTS");
   });
@@ -247,33 +247,33 @@ describe("ScopeGuard.filter", () => {
 
 describe("ScopeGuard.findRootId", () => {
   it("reads the root a record sits under through the scope path", async () => {
-    const readScalars = scalarRows(() => [{ id: "camp-1" }]);
+    const readScalars = scalarRows(() => [{ id: "proj-1" }]);
     const read = vi.fn();
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { read, readScalars } as any);
+    const guard = new ScopeGuard({ getEntityDetail: () => articleInbound } as any, { read, readScalars } as any);
 
-    await expect(guard.findRootId({ type: "npcs", id: "n1", userModuleIds: [] })).resolves.toBe("camp-1");
+    await expect(guard.findRootId({ type: "articles", id: "n1", userModuleIds: [] })).resolves.toBe("proj-1");
     const [{ query, queryParams }] = readScalars.mock.calls[0];
-    expect(query).toContain("MATCH (node:Npc { id: $id })");
-    expect(query).toContain("(node)<-[:OWNS]-(scopeRoot:Campaign)");
+    expect(query).toContain("MATCH (node:Article { id: $id })");
+    expect(query).toContain("(node)<-[:OWNS]-(scopeRoot:Project)");
     expect(queryParams).toEqual({ id: "n1" });
     expect(read).not.toHaveBeenCalled();
   });
 
   it("returns null when the record is not found", async () => {
     const readScalars = scalarRows(() => []);
-    const guard = new ScopeGuard({ getEntityDetail: () => npcInbound } as any, { readScalars } as any);
-    await expect(guard.findRootId({ type: "npcs", id: "gone", userModuleIds: [] })).resolves.toBeNull();
+    const guard = new ScopeGuard({ getEntityDetail: () => articleInbound } as any, { readScalars } as any);
+    await expect(guard.findRootId({ type: "articles", id: "gone", userModuleIds: [] })).resolves.toBeNull();
   });
 
   it("reads the root through a later scope path when the first finds none", async () => {
-    const readScalars = scalarRows((query) => (query.includes("MEMBER_CONTACT") ? [{ id: "camp-1" }] : []));
+    const readScalars = scalarRows((query) => (query.includes("MEMBER_CONTACT") ? [{ id: "proj-1" }] : []));
     const guard = new ScopeGuard({ getEntityDetail: () => contactMulti } as any, { readScalars } as any);
 
-    await expect(guard.findRootId({ type: "contacts", id: "c1", userModuleIds: [] })).resolves.toBe("camp-1");
+    await expect(guard.findRootId({ type: "contacts", id: "c1", userModuleIds: [] })).resolves.toBe("proj-1");
     expect(readScalars).toHaveBeenCalledTimes(2);
-    expect(readScalars.mock.calls[0][0].query).toContain("(node)-[:PARTY_TO]->(scopeRoot:Campaign)");
+    expect(readScalars.mock.calls[0][0].query).toContain("(node)-[:PARTY_TO]->(scopeRoot:Project)");
     expect(readScalars.mock.calls[1][0].query).toContain(
-      "(node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(scopeRoot:Campaign)",
+      "(node)<-[:MEMBER_CONTACT]-(:Membership)-[:MEMBER_OF]->(scopeRoot:Project)",
     );
   });
 
@@ -292,7 +292,7 @@ describe("ScopeGuard on a viaService type", () => {
   const massima = {
     type: "massime",
     labelName: "Massima",
-    scope: { rootType: "campaigns", rootLabel: "Campaign", path: [], viaService: true },
+    scope: { rootType: "projects", rootLabel: "Project", path: [], viaService: true },
   } as any;
 
   it("filter on a viaService type delegates to the service's filterInScope", async () => {
@@ -307,7 +307,7 @@ describe("ScopeGuard on a viaService type", () => {
       ctx: scopedCtx,
     });
 
-    expect(filterInScope).toHaveBeenCalledWith({ ids: ["a", "b", "c"], scopeType: "campaigns", scopeId: "camp-1" });
+    expect(filterInScope).toHaveBeenCalledWith({ ids: ["a", "b", "c"], scopeType: "projects", scopeId: "proj-1" });
     expect(registry.get).toHaveBeenCalledWith("massime");
     // Only the returned ids, in the INPUT order.
     expect(kept).toEqual([{ id: "a" }, { id: "c" }]);

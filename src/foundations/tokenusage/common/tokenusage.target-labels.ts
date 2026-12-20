@@ -35,12 +35,12 @@ export type TokenUsageReportMetric = "credits" | "tokens";
  * directly. The object form adds a ROLLUP — usage recorded against a subordinate
  * entity is credited to the owner it belongs to.
  *
- * That rollup is not a nicety. narr8 attributes a session recap to the Session,
- * an assistant reply to the Assistant and a graph completion to the Npc, while
- * only some operations name the Campaign directly. Grouping on direct edges
+ * That rollup is not a nicety. A consumer app may attribute a summary to the Document,
+ * an assistant reply to the Assistant and a graph completion to the Article, while
+ * only some operations name the Project directly. Grouping on direct edges
  * alone silently drops every one of those rows — the panel then shows a total
- * far below the same window's by-operation total, and a campaign whose whole
- * spend arrived through sessions does not appear at all.
+ * far below the same window's by-operation total, and a project whose whole
+ * spend arrived through documents does not appear at all.
  *
  * `via` names the relationship types the traversal may follow, and like `label`
  * it SELECTS CYPHER TEXT rather than binding a value. Both come from this
@@ -50,7 +50,7 @@ export type TokenUsageReportMetric = "credits" | "tokens";
 export type TokenUsageTargetLabel =
   | string
   | {
-      /** The Neo4j label rows are grouped by, e.g. "Campaign". */
+      /** The Neo4j label rows are grouped by, e.g. "Project". */
       label: string;
       /** Relationship types the rollup may traverse, e.g. ["PART_OF", "BOUND_TO"]. */
       via?: string[];
@@ -100,7 +100,7 @@ export function normaliseTargetLabel(entry: TokenUsageTargetLabel): ResolvedToke
  *
  * With no rollup it is the original direct match. With one, the traversal is
  * `*0..maxDepth`: depth zero keeps rows that already point at the target label,
- * so a campaign named directly and a campaign reached through its session land
+ * so a project named directly and a project reached through its document land
  * in the same bucket.
  *
  * `head(collect(...))` is deliberate. An entity reachable from two targets would

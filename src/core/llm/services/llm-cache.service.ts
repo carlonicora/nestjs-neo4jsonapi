@@ -12,7 +12,7 @@ import { ModelWeight } from "../enums/model.weight";
  * GOLDEN RULE: this package is a domain-agnostic library (used by multiple
  * applications). The key is derived ONLY from generic LLM parameters — model
  * tier, sampling temperature, system prompts and the prompt itself. It MUST
- * NOT incorporate any application concept (game/round/memory/etc.); doing so
+ * NOT incorporate any application concept (project/article/user/etc.); doing so
  * would both leak app semantics into the library and fragment the cache.
  *
  * `CACHE_VERSION` (default `"v1"`) is mixed in so a deployment can invalidate

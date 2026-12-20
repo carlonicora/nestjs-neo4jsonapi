@@ -47,7 +47,7 @@ const SERVER_WRITTEN_ATTRIBUTES = new Set(["aiStatus", "summary", "tldr"]);
 /** How long a stored change set (a package's results, kept for a resend) is kept. */
 const STORED_CHANGE_SET_DAYS = 7;
 
-/** `npcs/n1?x`, `/npcs/n1` or an absolute URL → `["npcs", "n1"]`. */
+/** `articles/a1?x`, `/articles/a1` or an absolute URL → `["articles", "a1"]`. */
 function pathSegments(path: string): string[] {
   let pathname = path.split("?")[0];
   if (/^https?:\/\//i.test(pathname)) pathname = new URL(pathname).pathname;
@@ -70,7 +70,7 @@ const linkageIds = (rel: any): string[] | undefined => {
  *   `<endpoint>/<id>`) and merged with `base` and the device's document (`threeWayMerge`);
  *   only the changed fields are written, as a PATCH of the device's document trimmed to them
  *   (merged rich text in place). A change carrying `resolution` merges the same way, and each
- *   conflicting field takes the GM's choice.
+ *   conflicting field takes the user's choice.
  * - DELETE of a record: refused as "changed on the server" when a descriptor field or a
  *   linked id changed since `base`; with `resolution` (delete anyway) it runs without that check.
  * - After a conflict or a could-not-apply, later changes to the same record wait (a custom
@@ -112,7 +112,7 @@ export class OfflineChangeSetService extends AbstractService<
     const blocked = new Set<string>();
     // The record as the last applied change of this package left it. Every change the device
     // queued for a record carries the same base (the copy before any offline change), so a DELETE
-    // after an edit of the same record is checked against this state, not that base: the GM's own
+    // after an edit of the same record is checked against this state, not that base: the user's own
     // edit is not a change "on the server".
     const appliedState = new Map<string, Resource>();
     const results: OfflineChangeResult[] = [];
@@ -297,7 +297,7 @@ export class OfflineChangeSetService extends AbstractService<
 
   /**
    * `appliedState`: the record as an earlier applied change of this package left it. It replaces
-   * `base` for the check, so the GM's own edit in the same package does not refuse the delete.
+   * `base` for the check, so the user's own edit in the same package does not refuse the delete.
    */
   private async applyDelete(
     change: OfflineChange,
@@ -315,7 +315,7 @@ export class OfflineChangeSetService extends AbstractService<
     }
 
     const answer = await this.runner.run({ method: "DELETE", path: change.path, body: change.body, request });
-    // Already gone: what the GM asked for holds.
+    // Already gone: what the user asked for holds.
     if (answer.ran === true && answer.status === 404) return { seq: change.seq, status: "applied" };
     return this.toResult(change.seq, answer);
   }

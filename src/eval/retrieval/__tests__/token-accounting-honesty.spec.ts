@@ -7,10 +7,10 @@ import { TokenAccountingChecker } from "../token-accounting.check";
 
 const set: EvalQuestionSet = {
   version: 1,
-  product: "a360ai",
+  product: "my-app",
   questions: [
-    { id: "q1", corpus: "a360ai/P10", question: "q", mustRetrieve: ["x"], rubric: "r" },
-    { id: "q2", corpus: "a360ai/P10", question: "q", mustRetrieve: ["x"], rubric: "r" },
+    { id: "q1", corpus: "my-app/P10", question: "q", mustRetrieve: ["x"], rubric: "r" },
+    { id: "q2", corpus: "my-app/P10", question: "q", mustRetrieve: ["x"], rubric: "r" },
   ],
 };
 
@@ -113,7 +113,7 @@ describe("the report does not double-report an unchecked question", () => {
   };
 
   const summary: SweepSummary<EndToEndSweepResult> = {
-    product: "a360ai",
+    product: "my-app",
     mode: "end-to-end",
     model: "gpt-5.6-luna",
     startedAt: "2026-08-21T10:00:00.000Z",

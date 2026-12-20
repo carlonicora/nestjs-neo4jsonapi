@@ -30,12 +30,12 @@ export const ContextualiserContext = Annotation.Root({
     default: () => undefined,
     reducer: (current, update) => update ?? current,
   }),
-  /** JSON:API type of the caller's scope root, e.g. "campaigns". */
+  /** JSON:API type of the caller's scope root, e.g. "projects". */
   scopeType: Annotation<string | undefined>({
     default: () => undefined,
     reducer: (current, update) => update ?? current,
   }),
-  /** Neo4j label of the caller's scope root, e.g. "Campaign". */
+  /** Neo4j label of the caller's scope root, e.g. "Project". */
   scopeLabel: Annotation<string | undefined>({
     default: () => undefined,
     reducer: (current, update) => update ?? current,

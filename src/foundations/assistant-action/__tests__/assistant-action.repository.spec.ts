@@ -260,7 +260,7 @@ describe("AssistantActionRepository.findOverduePendingActions", () => {
         threadId: "asst-1:msg-1",
         ownerId: "u-1",
         userModuleIds: '["m-1"]',
-        contentScope: '{"contentId":"camp-1","contentType":"campaigns"}',
+        contentScope: '{"contentId":"proj-1","contentType":"projects"}',
       },
       {
         assistantActionId: "act-2",
@@ -282,7 +282,7 @@ describe("AssistantActionRepository.findOverduePendingActions", () => {
         threadId: "asst-1:msg-1",
         ownerId: "u-1",
         userModuleIds: '["m-1"]',
-        contentScope: '{"contentId":"camp-1","contentType":"campaigns"}',
+        contentScope: '{"contentId":"proj-1","contentType":"projects"}',
       },
       {
         assistantActionId: "act-2",

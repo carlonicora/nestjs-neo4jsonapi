@@ -4,7 +4,7 @@ import { z } from "zod";
 /** One question with its ground truth. Authored per repo, corrected by the owner. */
 export const evalQuestionSchema = z.object({
   id: z.string().describe("Stable identifier, unique within the set"),
-  corpus: z.string().describe("Which corpus this question is asked against, e.g. 'a360ai/P10'"),
+  corpus: z.string().describe("Which corpus this question is asked against, e.g. 'my-app/P10'"),
   question: z.string().describe("The question exactly as a user would ask it"),
   mustRetrieve: z.array(z.string()).describe("Distinctive text snippets a correct answer must be grounded in"),
   rubric: z.string().describe("What a correct answer must assert, in one or two sentences"),
@@ -14,14 +14,14 @@ export const evalQuestionSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Neo4j label of the scope root, e.g. 'Campaign'. Required whenever scopeId is set: the scope guard needs the label, and deriving it would pull the graph catalog into the runner.",
+      "Neo4j label of the scope root, e.g. 'Project'. Required whenever scopeId is set: the scope guard needs the label, and deriving it would pull the graph catalog into the runner.",
     ),
 });
 export type EvalQuestion = z.infer<typeof evalQuestionSchema>;
 
 export const evalQuestionSetSchema = z.object({
   version: z.literal(1),
-  product: z.string().describe("Which product this set belongs to, e.g. 'a360ai'"),
+  product: z.string().describe("Which product this set belongs to, e.g. 'my-app'"),
   questions: z.array(evalQuestionSchema).min(1),
 });
 export type EvalQuestionSet = z.infer<typeof evalQuestionSetSchema>;

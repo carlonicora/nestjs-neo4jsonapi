@@ -160,9 +160,9 @@ describe("AnalyticsProcessor", () => {
 
   it("referrer on the same host is not an external referrer", async () => {
     // Host comparison is the tracker's job; the processor stores the host as given.
-    await processor.process(job("analytics:pageView", { ...baseInput, referrer: "https://only35.com/pricing" }));
+    await processor.process(job("analytics:pageView", { ...baseInput, referrer: "https://example.com/pricing" }));
 
-    expect(repository.recordPageView).toHaveBeenCalledWith(expect.objectContaining({ referrerHost: "only35.com" }));
+    expect(repository.recordPageView).toHaveBeenCalledWith(expect.objectContaining({ referrerHost: "example.com" }));
   });
 
   describe("visitor purge", () => {

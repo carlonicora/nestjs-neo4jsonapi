@@ -28,16 +28,16 @@ const registeredModel = (
   childrenRelationships: rels.many ?? [],
 });
 
-/** turn -[:PLAYED_BY]-> npc (one), turn -[:PLAYED_BY]-> user (one), turn <-[:WATCHES]- user (many); npc -> faction (one). */
+/** comment -[:WRITTEN_BY]-> writer (one), comment -[:WRITTEN_BY]-> user (one), comment <-[:WATCHES]- user (many); writer -> team (one). */
 const includeModels = (): DataModelInterface<any>[] => [
-  registeredModel("turn", "Turn", {
+  registeredModel("comment", "Comment", {
     single: [
       {
-        nodeName: "npc",
-        type: "npcs",
-        relationshipName: "npc",
+        nodeName: "writer",
+        type: "writers",
+        relationshipName: "writer",
         direction: "out",
-        relationship: "PLAYED_BY",
+        relationship: "WRITTEN_BY",
         cardinality: "one",
       },
       {
@@ -45,7 +45,7 @@ const includeModels = (): DataModelInterface<any>[] => [
         type: "users",
         relationshipName: "user",
         direction: "out",
-        relationship: "PLAYED_BY",
+        relationship: "WRITTEN_BY",
         cardinality: "one",
       },
     ],
@@ -60,19 +60,19 @@ const includeModels = (): DataModelInterface<any>[] => [
       },
     ],
   }),
-  registeredModel("npc", "Npc", {
+  registeredModel("writer", "Writer", {
     single: [
       {
-        nodeName: "faction",
-        type: "factions",
-        relationshipName: "faction",
+        nodeName: "team",
+        type: "teams",
+        relationshipName: "team",
         direction: "out",
-        relationship: "BELONGS_TO_FACTION",
+        relationship: "BELONGS_TO_TEAM",
         cardinality: "one",
       },
     ],
   }),
-  registeredModel("faction", "Faction"),
+  registeredModel("team", "Team"),
   registeredModel("user", "User"),
 ];
 
@@ -178,12 +178,12 @@ const defaultRelationships = (): Record<string, RelationshipDef> => ({
     externalSource: true,
     fields: [{ name: "rank", type: "number" }],
   }),
-  turns: rel({
-    model: meta("turn", "Turn"),
+  comments: rel({
+    model: meta("comment", "Comment"),
     direction: "in",
     relationship: "PART_OF",
     cardinality: "many",
-    include: ["npc.faction", "user", "watchers"],
+    include: ["writer.team", "user", "watchers"],
   }),
 });
 
@@ -213,15 +213,15 @@ describe("buildReturnStatement — default read (no readAs)", () => {
         "OPTIONAL MATCH (host)-[:CITES]->(host_source:Doc)",
         "OPTIONAL MATCH (host)-[:QUOTES]->(host_sources:Doc)",
         "OPTIONAL MATCH (host)-[host_ranked_relationship:RANKS]->(host_ranked:Doc)",
-        "OPTIONAL MATCH (host)<-[:PART_OF]-(host_turns:Turn)",
-        "OPTIONAL MATCH (host_turns)-[:PLAYED_BY]->(host_turns_npc:Npc)",
-        "OPTIONAL MATCH (host_turns_npc)-[:BELONGS_TO_FACTION]->(host_turns_npc_faction:Faction)",
-        "OPTIONAL MATCH (host_turns)-[:PLAYED_BY]->(host_turns_user:User)",
-        "OPTIONAL MATCH (host_turns)<-[:WATCHES]-(host_turns_watchers:User)",
-        "WITH host, host_company, host_author, host_editor, host_editor_relationship.since AS host_editor_relationship_since, host_tags, host_references, EXISTS((host_taxonomy)<-[:SPECIALISES]-()) AS host_taxonomy_hasParent, host_taxonomy_discTarget, host_taxonomy, CASE WHEN host_source IS NULL THEN NULL ELSE { labels: labels(host_source), properties: { id: host_source.id } } END AS host_source, CASE WHEN host_sources IS NULL THEN NULL ELSE { labels: labels(host_sources), properties: { id: host_sources.id } } END AS host_sources, host_turns, host_turns_npc, host_turns_npc_faction, host_turns_user, host_turns_watchers, COLLECT(DISTINCT host_topics) AS host_topicss, COLLECT(CASE WHEN host_topics IS NOT NULL THEN { nodeId: host_topics.id, edgeProps: {relevance: host_topics_relationship.relevance, note: host_topics_relationship.note} } END) AS host_topics_edgePropsCollection, COLLECT(DISTINCT CASE WHEN host_ranked IS NULL THEN NULL ELSE { labels: labels(host_ranked), properties: { id: host_ranked.id } } END) AS host_rankeds, COLLECT(CASE WHEN host_ranked IS NOT NULL THEN { nodeId: host_ranked.id, edgeProps: {rank: host_ranked_relationship.rank} } END) AS host_ranked_edgePropsCollection",
+        "OPTIONAL MATCH (host)<-[:PART_OF]-(host_comments:Comment)",
+        "OPTIONAL MATCH (host_comments)-[:WRITTEN_BY]->(host_comments_writer:Writer)",
+        "OPTIONAL MATCH (host_comments_writer)-[:BELONGS_TO_TEAM]->(host_comments_writer_team:Team)",
+        "OPTIONAL MATCH (host_comments)-[:WRITTEN_BY]->(host_comments_user:User)",
+        "OPTIONAL MATCH (host_comments)<-[:WATCHES]-(host_comments_watchers:User)",
+        "WITH host, host_company, host_author, host_editor, host_editor_relationship.since AS host_editor_relationship_since, host_tags, host_references, EXISTS((host_taxonomy)<-[:SPECIALISES]-()) AS host_taxonomy_hasParent, host_taxonomy_discTarget, host_taxonomy, CASE WHEN host_source IS NULL THEN NULL ELSE { labels: labels(host_source), properties: { id: host_source.id } } END AS host_source, CASE WHEN host_sources IS NULL THEN NULL ELSE { labels: labels(host_sources), properties: { id: host_sources.id } } END AS host_sources, host_comments, host_comments_writer, host_comments_writer_team, host_comments_user, host_comments_watchers, COLLECT(DISTINCT host_topics) AS host_topicss, COLLECT(CASE WHEN host_topics IS NOT NULL THEN { nodeId: host_topics.id, edgeProps: {relevance: host_topics_relationship.relevance, note: host_topics_relationship.note} } END) AS host_topics_edgePropsCollection, COLLECT(DISTINCT CASE WHEN host_ranked IS NULL THEN NULL ELSE { labels: labels(host_ranked), properties: { id: host_ranked.id } } END) AS host_rankeds, COLLECT(CASE WHEN host_ranked IS NOT NULL THEN { nodeId: host_ranked.id, edgeProps: {rank: host_ranked_relationship.rank} } END) AS host_ranked_edgePropsCollection",
         "UNWIND CASE WHEN size(host_topicss) > 0 THEN host_topicss ELSE [null] END AS host_topics",
         "UNWIND CASE WHEN size(host_rankeds) > 0 THEN host_rankeds ELSE [null] END AS host_ranked",
-        "RETURN host, host_company, host_author, host_editor, host_editor_relationship_since, host_tags, host_references, host_taxonomy_hasParent, host_taxonomy_discTarget, host_taxonomy, host_source, host_sources, host_turns, host_turns_npc, host_turns_npc_faction, host_turns_user, host_turns_watchers, host_topics, host_ranked, host_topics_edgePropsCollection, host_ranked_edgePropsCollection",
+        "RETURN host, host_company, host_author, host_editor, host_editor_relationship_since, host_tags, host_references, host_taxonomy_hasParent, host_taxonomy_discTarget, host_taxonomy, host_source, host_sources, host_comments, host_comments_writer, host_comments_writer_team, host_comments_user, host_comments_watchers, host_topics, host_ranked, host_topics_edgePropsCollection, host_ranked_edgePropsCollection",
       ].join("\n"),
     );
   });
@@ -241,19 +241,19 @@ describe("buildReturnStatement — default read (no readAs)", () => {
   });
 });
 
-const TURNS = "(host)<-[:PART_OF]-(host_turns:Turn)";
-const TURNS_WITH_EDGE = "(host)<-[host_turns_relationship:PART_OF]-(host_turns:Turn)";
-const NPC = "head([(host_turns)-[:PLAYED_BY]->(host_turns_npc:Npc) | host_turns_npc])";
-const NPC_WITH_FACTION =
-  "head([(host_turns)-[:PLAYED_BY]->(host_turns_npc:Npc) | { node: host_turns_npc, faction: head([(host_turns_npc)-[:BELONGS_TO_FACTION]->(host_turns_npc_faction:Faction) | host_turns_npc_faction]) }])";
-const USER = "head([(host_turns)-[:PLAYED_BY]->(host_turns_user:User) | host_turns_user])";
-const WATCHERS = "[(host_turns)<-[:WATCHES]-(host_turns_watchers:User) | host_turns_watchers]";
+const COMMENTS = "(host)<-[:PART_OF]-(host_comments:Comment)";
+const COMMENTS_WITH_EDGE = "(host)<-[host_comments_relationship:PART_OF]-(host_comments:Comment)";
+const WRITER = "head([(host_comments)-[:WRITTEN_BY]->(host_comments_writer:Writer) | host_comments_writer])";
+const WRITER_WITH_TEAM =
+  "head([(host_comments)-[:WRITTEN_BY]->(host_comments_writer:Writer) | { node: host_comments_writer, team: head([(host_comments_writer)-[:BELONGS_TO_TEAM]->(host_comments_writer_team:Team) | host_comments_writer_team]) }])";
+const USER = "head([(host_comments)-[:WRITTEN_BY]->(host_comments_user:User) | host_comments_user])";
+const WATCHERS = "[(host_comments)<-[:WATCHES]-(host_comments_watchers:User) | host_comments_watchers]";
 
-const listedTurns = (include?: string[], fields?: RelationshipDef["fields"]) =>
+const listedComments = (include?: string[], fields?: RelationshipDef["fields"]) =>
   hostDescriptor(
     {
-      turns: rel({
-        model: meta("turn", "Turn"),
+      comments: rel({
+        model: meta("comment", "Comment"),
         direction: "in",
         relationship: "PART_OF",
         cardinality: "many",
@@ -267,52 +267,52 @@ const listedTurns = (include?: string[], fields?: RelationshipDef["fields"]) =>
 
 describe('buildReturnStatement — readAs: "list"', () => {
   it("returns the related nodes as one list column, with no MATCH, WITH or UNWIND", () => {
-    const cypher = returnStatement(listedTurns());
-    expect(cypher).toBe(`/*rbac:linked*/\n` + `RETURN host, [${TURNS} | host_turns] AS host_turns`);
+    const cypher = returnStatement(listedComments());
+    expect(cypher).toBe(`/*rbac:linked*/\n` + `RETURN host, [${COMMENTS} | host_comments] AS host_comments`);
   });
 
   it("nests includes in each item: a to-one segment as head([...]), a to-many one as a list, shared prefixes once", () => {
-    const cypher = returnStatement(listedTurns(["npc.faction", "npc", "user", "watchers"]));
+    const cypher = returnStatement(listedComments(["writer.team", "writer", "user", "watchers"]));
     expect(cypher).toBe(
       `/*rbac:linked*/\n` +
-        `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC_WITH_FACTION}, user: ${USER}, watchers: ${WATCHERS} }] AS host_turns`,
+        `RETURN host, [${COMMENTS} | { node: host_comments, writer: ${WRITER_WITH_TEAM}, user: ${USER}, watchers: ${WATCHERS} }] AS host_comments`,
     );
     expect(cypher).not.toMatch(/\b(MATCH|WITH|UNWIND|COLLECT)\b/);
   });
 
   it("puts a single include segment in the item map", () => {
-    expect(returnStatement(listedTurns(["npc"]))).toBe(
-      `/*rbac:linked*/\n` + `RETURN host, [${TURNS} | { node: host_turns, npc: ${NPC} }] AS host_turns`,
+    expect(returnStatement(listedComments(["writer"]))).toBe(
+      `/*rbac:linked*/\n` + `RETURN host, [${COMMENTS} | { node: host_comments, writer: ${WRITER} }] AS host_comments`,
     );
   });
 
   it("keeps edge fields in their own complete column beside the includes", () => {
-    const cypher = returnStatement(listedTurns(["npc.faction"], [{ name: "position", type: "number" }]));
+    const cypher = returnStatement(listedComments(["writer.team"], [{ name: "position", type: "number" }]));
     expect(cypher).toBe(
       `/*rbac:linked*/\n` +
-        `RETURN host, [${TURNS_WITH_EDGE} | { node: host_turns, npc: ${NPC_WITH_FACTION} }] AS host_turns, ` +
-        `[${TURNS_WITH_EDGE} | { nodeId: host_turns.id, edgeProps: {position: host_turns_relationship.position} }] AS host_turns_edgePropsCollection`,
+        `RETURN host, [${COMMENTS_WITH_EDGE} | { node: host_comments, writer: ${WRITER_WITH_TEAM} }] AS host_comments, ` +
+        `[${COMMENTS_WITH_EDGE} | { nodeId: host_comments.id, edgeProps: {position: host_comments_relationship.position} }] AS host_comments_edgePropsCollection`,
     );
   });
 
-  it.each(["node", "hasParent", "discTarget", "npc.node"])(
+  it.each(["node", "hasParent", "discTarget", "writer.node"])(
     "throws when an include segment uses a reserved item-map key (%s)",
     (path) => {
-      expect(() => returnStatement(listedTurns([path]))).toThrow(/is reserved/);
+      expect(() => returnStatement(listedComments([path]))).toThrow(/is reserved/);
     },
   );
 
   it("throws when an include segment cannot be resolved", () => {
-    expect(() => returnStatement(listedTurns(["nonexistent"]))).toThrow(/relationship "nonexistent" not found/);
+    expect(() => returnStatement(listedComments(["nonexistent"]))).toThrow(/relationship "nonexistent" not found/);
   });
 
   it("resolves each include segment by JSON:API type before nodeName", () => {
-    // A projection sharing the nodeName "npc", registered last, declares no faction relationship.
-    modelRegistry.register(registeredModel("npc", "Npc"));
+    // A projection sharing the nodeName "writer", registered last, declares no team relationship.
+    modelRegistry.register(registeredModel("writer", "Writer"));
     const owner = includeModels()[1];
-    modelRegistry.register({ ...owner, type: "npcs" });
-    modelRegistry.register({ ...registeredModel("npc", "Npc"), type: "portal-npcs" });
-    expect(returnStatement(listedTurns(["npc.faction"]))).toContain(`npc: ${NPC_WITH_FACTION}`);
+    modelRegistry.register({ ...owner, type: "writers" });
+    modelRegistry.register({ ...registeredModel("writer", "Writer"), type: "portal-writers" });
+    expect(returnStatement(listedComments(["writer.team"]))).toContain(`writer: ${WRITER_WITH_TEAM}`);
   });
 
   it("multi-label polymorphic: drops the target label and filters the list by the candidate labels", () => {

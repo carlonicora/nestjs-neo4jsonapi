@@ -395,43 +395,43 @@ describe("ContentCypherService", () => {
     });
   });
 
-  describe("a360ai-shaped configuration", () => {
-    const A360_CONFIG: ContentExtensionConfig = {
+  describe("custom owner-edge configuration", () => {
+    const OWNER_EDGE_CONFIG: ContentExtensionConfig = {
       additionalRelationships: [],
       ownerMatchPattern: { relationships: ["PUBLISHED", "FROM"], undirected: true },
       requireTldr: true,
       metaFields: [
         {
-          key: "proceedingId",
-          optionalMatch: "OPTIONAL MATCH (memoProceeding:Proceeding)-[:HAS_MEMO]->(content)",
-          returnAlias: "memoProceeding.id",
+          key: "folderId",
+          optionalMatch: "OPTIONAL MATCH (noteFolder:Folder)-[:HAS_NOTE]->(content)",
+          returnAlias: "noteFolder.id",
         },
       ],
       serialiseAuthor: false,
     };
 
     it("should match the owner on an undirected PUBLISHED|FROM edge", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      expect(a360.ownerMatch({ target: "content_owner:User" })).toBe(
+      expect(custom.ownerMatch({ target: "content_owner:User" })).toBe(
         "MATCH (content)-[:PUBLISHED|FROM]-(content_owner:User)",
       );
-      expect(a360.returnStatement()).toContain("MATCH (content)-[:PUBLISHED|FROM]-(content_owner:User)");
+      expect(custom.returnStatement()).toContain("MATCH (content)-[:PUBLISHED|FROM]-(content_owner:User)");
     });
 
     it("should filter on a non-empty tldr in the default match", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      const result = a360.default();
+      const result = custom.default();
 
       expect(result).toContain(`WHERE (content.tldr IS NOT NULL AND content.tldr <> "")`);
       expect(result).toContain("AND ($companyId IS NULL");
     });
 
     it("default() parenthesises the tldr filter", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      const result = a360.default().replace(/\s+/g, " ");
+      const result = custom.default().replace(/\s+/g, " ");
 
       // AND binds tighter than OR: without these parentheses a company in
       // context made `$companyId IS NULL OR EXISTS {…}` swallow the tldr filter.
@@ -442,54 +442,54 @@ describe("ContentCypherService", () => {
     });
 
     it("default() leaves the access predicates to userHasAccess() (no duplicate EXISTS checks)", async () => {
-      const { service: a360, clsService: cls } = await createServiceWithExtension({
-        ...A360_CONFIG,
+      const { service: custom, clsService: cls } = await createServiceWithExtension({
+        ...OWNER_EDGE_CONFIG,
         accessPredicates: { Document: "<P>" },
       });
       cls.get.mockImplementation((key: string) => (key === "userId" ? TEST_IDS.userId : undefined));
 
-      const withPredicates = a360.default().replace(/\s+/g, " ");
-      const { service: a360NoPredicates } = await createServiceWithExtension(A360_CONFIG);
+      const withPredicates = custom.default().replace(/\s+/g, " ");
+      const { service: customNoPredicates } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
       expect(withPredicates).not.toContain("<P>");
       // The tldr and company conditions stay in default(), unchanged.
-      expect(a360.default()).toBe(a360NoPredicates.default());
+      expect(custom.default()).toBe(customNoPredicates.default());
       expect(withPredicates).toContain(
         `(content.tldr IS NOT NULL AND content.tldr <> "") AND ($companyId IS NULL OR EXISTS { MATCH (content)-[:BELONGS_TO]-(company) })`,
       );
-      expect(a360.userHasAccess().replace(/\s+/g, " ")).toContain("(NOT content:Document OR (<P>))");
+      expect(custom.userHasAccess().replace(/\s+/g, " ")).toContain("(NOT content:Document OR (<P>))");
     });
 
     it("should expose the tldr filter as trailing AND predicates", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      const result = a360.tldrFilter();
+      const result = custom.tldrFilter();
 
       expect(result).toContain("AND content.tldr IS NOT NULL");
       expect(result).toContain(`AND content.tldr <> ""`);
     });
 
     it("should add the meta-field OPTIONAL MATCH and its RETURN projection", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      const result = a360.returnStatement();
+      const result = custom.returnStatement();
 
-      expect(result).toContain("OPTIONAL MATCH (memoProceeding:Proceeding)-[:HAS_MEMO]->(content)");
-      expect(result).toContain("memoProceeding.id AS proceedingId");
+      expect(result).toContain("OPTIONAL MATCH (noteFolder:Folder)-[:HAS_NOTE]->(content)");
+      expect(result).toContain("noteFolder.id AS folderId");
     });
 
     it("should drop the author match and the author RETURN alias", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      expect(a360.returnStatement()).not.toContain("content_author");
+      expect(custom.returnStatement()).not.toContain("content_author");
     });
 
     it("should keep totalScore last when requested", async () => {
-      const { service: a360 } = await createServiceWithExtension(A360_CONFIG);
+      const { service: custom } = await createServiceWithExtension(OWNER_EDGE_CONFIG);
 
-      const result = a360.returnStatement({ useTotalScore: true });
+      const result = custom.returnStatement({ useTotalScore: true });
 
-      expect(result.indexOf("memoProceeding.id AS proceedingId")).toBeLessThan(result.indexOf("totalScore"));
+      expect(result.indexOf("noteFolder.id AS folderId")).toBeLessThan(result.indexOf("totalScore"));
     });
   });
 });

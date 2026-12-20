@@ -289,8 +289,7 @@ export class EmbedderService {
   /**
    * Embedding providers return vectors only — no usage figures — so tokens are
    * counted LOCALLY with the embedder model's own tokenizer (js-tiktoken).
-   * For OpenAI-family models (text-embedding-3-large on Azure — a360ai's
-   * embedder) this count is exactly what the provider bills. Models unknown to
+   * For OpenAI-family models (e.g. text-embedding-3-large on Azure) this count is exactly what the provider bills. Models unknown to
    * tiktoken fall back to the rate limiter's chars-per-token heuristic.
    * One record per service invocation (a batch is one record), attribution
    * opt-in exactly like LLMService.persistUsage, floor-exempt (applyMinimum

@@ -63,7 +63,7 @@ const yesNoBody = (
 });
 
 const yesNoRequest = (overrides: Partial<DecisionRequest> = {}): DecisionRequest => ({
-  input: "The tavern is on fire.",
+  input: "The kitchen is on fire.",
   questions: { q: { type: "yesNo", instructions: "Is there danger?" } },
   ...overrides,
 });
@@ -205,7 +205,7 @@ describe("DecisionLLMService", () => {
             sc: { type: "score", instructions: "x", levels: ["l0", "l1", "l2", "l3"] },
           },
           relationshipId: "r1",
-          relationshipType: "Campaign",
+          relationshipType: "Project",
         }),
       );
       expect(error).toBeUndefined();
@@ -420,7 +420,7 @@ describe("DecisionLLMService", () => {
     it("a call that ends in DecisionCallError records nothing and logs one error line", async () => {
       fetchMock.mockResolvedValue(errorResponse(400));
       const { error } = await settle(
-        service.decide(yesNoRequest({ relationshipId: "r1", relationshipType: "Campaign" })),
+        service.decide(yesNoRequest({ relationshipId: "r1", relationshipType: "Project" })),
       );
       expect(error).toBeInstanceOf(DecisionCallError);
       expect(tokenUsageService.recordTokenUsage).not.toHaveBeenCalled();
@@ -441,7 +441,7 @@ describe("DecisionLLMService", () => {
             b: { type: "score", instructions: "x", levels: ["l", "h"] },
           },
           relationshipId: "r1",
-          relationshipType: "Campaign",
+          relationshipType: "Project",
         }),
       );
       expect(error).toBeUndefined();
@@ -465,7 +465,7 @@ describe("DecisionLLMService", () => {
         b: { type: "pickOne", instructions: "x", options: { r: "red", g: "green" } },
       },
       relationshipId: "r1",
-      relationshipType: "Campaign",
+      relationshipType: "Project",
     };
 
     it("an OpenRouter 502 question refusal marks every key refused, with no retry, cooldown or usage", async () => {
@@ -502,7 +502,7 @@ describe("DecisionLLMService", () => {
   });
 
   describe("usage", () => {
-    const withRelationship = { relationshipId: "r1", relationshipType: "Campaign" };
+    const withRelationship = { relationshipId: "r1", relationshipType: "Project" };
 
     it("uses the provider cost as costOverride", async () => {
       fetchMock.mockResolvedValue(
@@ -514,7 +514,7 @@ describe("DecisionLLMService", () => {
         tokens: { input: 100, output: 0, cached: 20 },
         type: "decision",
         relationshipId: "r1",
-        relationshipType: "Campaign",
+        relationshipType: "Project",
         model: "m1",
         provider: "openrouter",
         applyMinimum: false,

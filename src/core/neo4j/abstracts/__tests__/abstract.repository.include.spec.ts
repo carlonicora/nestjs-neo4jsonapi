@@ -7,24 +7,24 @@ import { DataModelInterface } from "../../../../common/interfaces/datamodel.inte
 import { modelRegistry } from "../../../../common/registries/registry";
 import { ClsService } from "nestjs-cls";
 
-interface RoundE {
+interface ArticleE {
   id: string;
 }
-type RoundRels = { turns: RelationshipDef };
+type ArticleRels = { remarks: RelationshipDef };
 
-const turnModel = (): DataModelInterface<any> => ({
-  type: "turns",
-  endpoint: "turns",
-  nodeName: "turn",
-  labelName: "Turn",
+const remarkModel = (): DataModelInterface<any> => ({
+  type: "remarks",
+  endpoint: "remarks",
+  nodeName: "remark",
+  labelName: "Remark",
   entity: undefined as any,
   mapper: vi.fn(),
   singleChildrenRelationships: [
     {
-      nodeName: "npc",
-      relationshipName: "npc",
+      nodeName: "author",
+      relationshipName: "author",
       direction: "out",
-      relationship: "PLAYED_BY",
+      relationship: "AUTHORED_BY",
       cardinality: "one",
       required: false,
     },
@@ -32,37 +32,37 @@ const turnModel = (): DataModelInterface<any> => ({
       nodeName: "user",
       relationshipName: "user",
       direction: "out",
-      relationship: "PLAYED_BY",
+      relationship: "AUTHORED_BY",
       cardinality: "one",
       required: false,
     },
   ],
   childrenRelationships: [],
 });
-const npcModel = (): DataModelInterface<any> => ({
-  type: "npcs",
-  endpoint: "npcs",
-  nodeName: "npc",
-  labelName: "Npc",
+const authorModel = (): DataModelInterface<any> => ({
+  type: "authors",
+  endpoint: "authors",
+  nodeName: "author",
+  labelName: "Author",
   entity: undefined as any,
   mapper: vi.fn(),
   singleChildrenRelationships: [
     {
-      nodeName: "faction",
-      relationshipName: "faction",
+      nodeName: "chapter",
+      relationshipName: "chapter",
       direction: "out",
-      relationship: "BELONGS_TO_FACTION",
+      relationship: "BELONGS_TO_CHAPTER",
       cardinality: "one",
       required: false,
     },
   ],
   childrenRelationships: [],
 });
-const factionModel = (): DataModelInterface<any> => ({
-  type: "factions",
-  endpoint: "factions",
-  nodeName: "faction",
-  labelName: "Faction",
+const chapterModel = (): DataModelInterface<any> => ({
+  type: "chapters",
+  endpoint: "chapters",
+  nodeName: "chapter",
+  labelName: "Chapter",
   entity: undefined as any,
   mapper: vi.fn(),
   singleChildrenRelationships: [],
@@ -79,19 +79,19 @@ const userModel = (): DataModelInterface<any> => ({
   childrenRelationships: [],
 });
 
-const roundDescriptor = (include?: string[]): EntityDescriptor<RoundE, RoundRels> => ({
+const articleDescriptor = (include?: string[]): EntityDescriptor<ArticleE, ArticleRels> => ({
   model: {
-    type: "rounds",
-    endpoint: "rounds",
-    nodeName: "round",
-    labelName: "Round",
+    type: "articles",
+    endpoint: "articles",
+    nodeName: "article",
+    labelName: "Article",
     entity: undefined as any,
     mapper: vi.fn(),
   },
   isCompanyScoped: false,
   relationships: {
-    turns: {
-      model: { type: "turns", endpoint: "turns", nodeName: "turn", labelName: "Turn" },
+    remarks: {
+      model: { type: "remarks", endpoint: "remarks", nodeName: "remark", labelName: "Remark" },
       direction: "in",
       relationship: "PART_OF",
       cardinality: "many",
@@ -99,7 +99,7 @@ const roundDescriptor = (include?: string[]): EntityDescriptor<RoundE, RoundRels
       include,
     },
   },
-  relationshipKeys: { turns: "turns" },
+  relationshipKeys: { remarks: "remarks" },
   fieldNames: [],
   stringFields: [],
   requiredFields: [],
@@ -114,11 +114,11 @@ const roundDescriptor = (include?: string[]): EntityDescriptor<RoundE, RoundRels
   defaultOrderBy: "updatedAt DESC",
 });
 
-class RoundRepo extends AbstractRepository<RoundE, RoundRels> {
-  protected readonly descriptor: EntityDescriptor<RoundE, RoundRels>;
+class ArticleRepo extends AbstractRepository<ArticleE, ArticleRels> {
+  protected readonly descriptor: EntityDescriptor<ArticleE, ArticleRels>;
   constructor(include?: string[]) {
     super({} as Neo4jService, {} as SecurityService, {} as ClsService);
-    this.descriptor = roundDescriptor(include);
+    this.descriptor = articleDescriptor(include);
   }
   public exposedBuildReturnStatement(): string {
     return this.buildReturnStatement();
@@ -126,44 +126,45 @@ class RoundRepo extends AbstractRepository<RoundE, RoundRels> {
 }
 
 beforeEach(() => {
-  for (const m of [turnModel(), npcModel(), factionModel(), userModel()]) modelRegistry.register(m);
+  for (const m of [remarkModel(), authorModel(), chapterModel(), userModel()]) modelRegistry.register(m);
 });
 
 describe("buildReturnStatement — nested include", () => {
   it("emits a nested OPTIONAL MATCH and column for a single include segment", () => {
-    const cypher = new RoundRepo(["npc"]).exposedBuildReturnStatement();
-    expect(cypher).toContain("OPTIONAL MATCH (round_turns)-[:PLAYED_BY]->(round_turns_npc:Npc)");
-    expect(cypher).toMatch(/RETURN[^]*round_turns_npc/);
+    const cypher = new ArticleRepo(["author"]).exposedBuildReturnStatement();
+    expect(cypher).toContain("OPTIONAL MATCH (article_remarks)-[:AUTHORED_BY]->(article_remarks_author:Author)");
+    expect(cypher).toMatch(/RETURN[^]*article_remarks_author/);
   });
 
   it("emits each segment of a multi-level path with correct labels", () => {
-    const cypher = new RoundRepo(["npc.faction"]).exposedBuildReturnStatement();
-    expect(cypher).toContain("OPTIONAL MATCH (round_turns)-[:PLAYED_BY]->(round_turns_npc:Npc)");
+    const cypher = new ArticleRepo(["author.chapter"]).exposedBuildReturnStatement();
+    expect(cypher).toContain("OPTIONAL MATCH (article_remarks)-[:AUTHORED_BY]->(article_remarks_author:Author)");
     expect(cypher).toContain(
-      "OPTIONAL MATCH (round_turns_npc)-[:BELONGS_TO_FACTION]->(round_turns_npc_faction:Faction)",
+      "OPTIONAL MATCH (article_remarks_author)-[:BELONGS_TO_CHAPTER]->(article_remarks_author_chapter:Chapter)",
     );
-    expect(cypher).toMatch(/RETURN[^]*round_turns_npc_faction/);
+    expect(cypher).toMatch(/RETURN[^]*article_remarks_author_chapter/);
   });
 
   it("deduplicates a shared path prefix without dropping the deeper segment", () => {
-    const cypher = new RoundRepo(["npc.faction", "npc"]).exposedBuildReturnStatement();
-    const occurrences = cypher.split("OPTIONAL MATCH (round_turns)-[:PLAYED_BY]->(round_turns_npc:Npc)").length - 1;
+    const cypher = new ArticleRepo(["author.chapter", "author"]).exposedBuildReturnStatement();
+    const occurrences =
+      cypher.split("OPTIONAL MATCH (article_remarks)-[:AUTHORED_BY]->(article_remarks_author:Author)").length - 1;
     expect(occurrences).toBe(1);
     expect(cypher).toContain(
-      "OPTIONAL MATCH (round_turns_npc)-[:BELONGS_TO_FACTION]->(round_turns_npc_faction:Faction)",
+      "OPTIONAL MATCH (article_remarks_author)-[:BELONGS_TO_CHAPTER]->(article_remarks_author_chapter:Chapter)",
     );
   });
 
   it("throws when an include segment cannot be resolved", () => {
-    expect(() => new RoundRepo(["nonexistent"]).exposedBuildReturnStatement()).toThrow(
+    expect(() => new ArticleRepo(["nonexistent"]).exposedBuildReturnStatement()).toThrow(
       /relationship "nonexistent" not found/,
     );
   });
 
   it("is byte-identical to the no-include output when include is absent (regression)", () => {
-    const withUndefined = new RoundRepo(undefined).exposedBuildReturnStatement();
-    const withEmpty = new RoundRepo([]).exposedBuildReturnStatement();
+    const withUndefined = new ArticleRepo(undefined).exposedBuildReturnStatement();
+    const withEmpty = new ArticleRepo([]).exposedBuildReturnStatement();
     expect(withUndefined).toBe(withEmpty);
-    expect(withUndefined).not.toContain("round_turns_npc");
+    expect(withUndefined).not.toContain("article_remarks_author");
   });
 });

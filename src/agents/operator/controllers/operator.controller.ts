@@ -89,7 +89,7 @@ export class OperatorController {
     // `AssistantPostDto`, so an operator thread must bind to the scope the
     // client sent (`relationships.content`) exactly as a responder thread does.
     // Without it the thread had no BOUND_TO edge and every record the write
-    // tools created landed outside the caller's campaign.
+    // tools created landed outside the caller's project.
     const boundContent = resolveBoundContent(body.data.relationships?.content?.data);
     this.logger.log(
       `create: userId=${req.user.userId} companyId=${req.user.companyId} firstMessageLen=${content.length}` +

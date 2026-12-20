@@ -61,9 +61,9 @@ describe("ResponderService — attribution handed down to the sub-agents", () =>
     userModuleIds: ["crm"],
     dataLimits: {} as never,
     messages: [{ type: AgentMessageType.User, content: "q" }] as never,
-    scopeId: "campaign-1",
-    scopeType: "campaigns",
-    scopeLabel: "Campaign",
+    scopeId: "project-1",
+    scopeType: "projects",
+    scopeLabel: "Project",
     assistantId: "assistant-1",
     ...overrides,
   });
@@ -75,9 +75,9 @@ describe("ResponderService — attribution handed down to the sub-agents", () =>
       expect.objectContaining({
         attribution: {
           tokenUsageType: TokenUsageType.Responder,
-          scopeId: "campaign-1",
-          scopeType: "campaigns",
-          scopeLabel: "Campaign",
+          scopeId: "project-1",
+          scopeType: "projects",
+          scopeLabel: "Project",
           assistantId: "assistant-1",
         },
       }),
@@ -91,9 +91,9 @@ describe("ResponderService — attribution handed down to the sub-agents", () =>
       expect.objectContaining({
         attribution: {
           tokenUsageType: TokenUsageType.Responder,
-          scopeId: "campaign-1",
-          scopeType: "campaigns",
-          scopeLabel: "Campaign",
+          scopeId: "project-1",
+          scopeType: "projects",
+          scopeLabel: "Project",
           assistantId: "assistant-1",
         },
       }),
@@ -120,7 +120,7 @@ describe("ResponderService — attribution handed down to the sub-agents", () =>
     expect(plannerNode.execute).not.toHaveBeenCalled();
     expect(contextualiserService.run).toHaveBeenCalledWith(
       expect.objectContaining({
-        attribution: expect.objectContaining({ tokenUsageType: TokenUsageType.Responder, scopeId: "campaign-1" }),
+        attribution: expect.objectContaining({ tokenUsageType: TokenUsageType.Responder, scopeId: "project-1" }),
       }),
     );
   });

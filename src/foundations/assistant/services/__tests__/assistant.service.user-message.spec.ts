@@ -33,7 +33,7 @@ const TURN = {
   trace: {},
 };
 
-const BOUND = { type: "campaigns", id: "camp-1" };
+const BOUND = { type: "projects", id: "proj-1" };
 
 /** The private steps the hook sits between, stubbed so only the hook is under test. */
 type AssistantServiceInternals = {
@@ -130,7 +130,7 @@ describe("AssistantService — user message listener", () => {
     // Stub the turn and the bind validation: only the user-message hook is under test.
     vi.spyOn(service, "createFromDTO").mockResolvedValue(undefined);
     const internals = service as unknown as AssistantServiceInternals;
-    vi.spyOn(internals, "validateBoundContent").mockResolvedValue("Campaign");
+    vi.spyOn(internals, "validateBoundContent").mockResolvedValue("Project");
     vi.spyOn(internals, "loadRecentMessages").mockResolvedValue([]);
     vi.spyOn(internals, "runAgentTurn").mockImplementation(async () => {
       order.push("agentTurn");

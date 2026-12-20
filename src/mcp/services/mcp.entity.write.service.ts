@@ -65,7 +65,7 @@ export class McpEntityWriteService {
     /**
      * Optional in the TYPE signature only, like `blockNote`. Nest resolves it
      * from GraphModule (exported through AgentsModule). It keeps a link-rule
-     * link inside the source record's scope root (e.g. its campaign).
+     * link inside the source record's scope root (e.g. its project).
      */
     private readonly scopeGuard?: ScopeGuard,
   ) {}
@@ -436,7 +436,7 @@ export class McpEntityWriteService {
   /**
    * Refuses, before anything is written, a link whose target record cannot be
    * read (missing, or outside the caller's company) or sits under another scope
-   * root than the source record (e.g. another campaign), as the assistant does.
+   * root than the source record (e.g. another project), as the assistant does.
    * MCP has no run scope, so the source record's own root is the scope.
    */
   private async missingTargets(params: {

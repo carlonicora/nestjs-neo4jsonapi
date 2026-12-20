@@ -25,7 +25,7 @@ describe("AssistantActionExpiryCron", () => {
       threadId: "asst-1:msg-1",
       ownerId: "user-1",
       userModuleIds: '["mod-1"]',
-      contentScope: '{"contentId":"camp-1","contentType":"campaigns"}',
+      contentScope: '{"contentId":"proj-1","contentType":"projects"}',
     },
     { assistantActionId: "action-2", companyId: "company-1", threadId: "asst-2:msg-2", ownerId: "user-2" },
     { assistantActionId: "action-3", companyId: "company-2", threadId: "asst-3:msg-3" },

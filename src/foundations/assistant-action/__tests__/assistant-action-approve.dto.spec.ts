@@ -37,7 +37,7 @@ describe("AssistantActionApproveDto", () => {
   });
 
   it("rejects the wrong type and a missing id", async () => {
-    expect(constraintsOf(await check({ data: { type: "npcs", id: ID } }))).toContain("equals");
+    expect(constraintsOf(await check({ data: { type: "articles", id: ID } }))).toContain("equals");
     expect(constraintsOf(await check({ data: { type: assistantActionMeta.endpoint } }))).toContain("isUuid");
   });
 

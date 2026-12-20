@@ -6,12 +6,12 @@ import { convertRichtextFields, parseBlockNoteDocument, toStoredRichtext } from 
 const blockNote = new BlockNoteService();
 
 /** An entity with one richtext field and one ordinary string field. */
-const npc = {
-  type: "npcs",
-  moduleId: "m-npc",
-  description: "An npc.",
-  labelName: "Npc",
-  nodeName: "npc",
+const article = {
+  type: "articles",
+  moduleId: "m-article",
+  description: "An article.",
+  labelName: "Article",
+  nodeName: "article",
   fields: [
     { name: "name", type: "string", description: "Name.", filterable: true, sortable: true },
     {
@@ -97,7 +97,7 @@ describe("toStoredRichtext", () => {
 
 describe("convertRichtextFields", () => {
   it("converts only the richtext fields and leaves the others untouched", async () => {
-    const fields = await convertRichtextFields(blockNote, npc, { name: "# Marcus", description: "# Marcus" });
+    const fields = await convertRichtextFields(blockNote, article, { name: "# Marcus", description: "# Marcus" });
 
     expect(fields.name).toBe("# Marcus");
     expect(JSON.parse(fields.description as string)[0]).toMatchObject({ type: "heading" });
@@ -105,24 +105,24 @@ describe("convertRichtextFields", () => {
 
   it("returns a new map and never mutates the caller's payload (the approval card keeps the markdown)", async () => {
     const original = { description: "# Title" };
-    const fields = await convertRichtextFields(blockNote, npc, original);
+    const fields = await convertRichtextFields(blockNote, article, original);
 
     expect(original.description).toBe("# Title");
     expect(fields).not.toBe(original);
   });
 
   it("leaves a field the payload does not carry absent", async () => {
-    const fields = await convertRichtextFields(blockNote, npc, { name: "Marcus" });
+    const fields = await convertRichtextFields(blockNote, article, { name: "Marcus" });
     expect(fields).toEqual({ name: "Marcus" });
   });
 
   it("passes everything through when no converter is available (unit tests)", async () => {
-    const fields = await convertRichtextFields(undefined, npc, { description: "# Title" });
+    const fields = await convertRichtextFields(undefined, article, { description: "# Title" });
     expect(fields).toEqual({ description: "# Title" });
   });
 
   it("passes everything through for an entity with no richtext field", async () => {
-    const plain = { ...npc, fields: [npc.fields[0]] } as CatalogEntity;
+    const plain = { ...article, fields: [article.fields[0]] } as CatalogEntity;
     const fields = await convertRichtextFields(blockNote, plain, { name: "# Marcus" });
     expect(fields).toEqual({ name: "# Marcus" });
   });

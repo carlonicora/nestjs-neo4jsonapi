@@ -22,13 +22,13 @@ describe("AssistantModule.onApplicationBootstrap (BOUND_TO content candidates)",
   });
 
   it("populates candidates with only serialiser-having models, excluding assistant and assistant-message self-types", () => {
-    const campaign = withSerialiser("campaign", "Campaign", "campaigns");
+    const project = withSerialiser("project", "Project", "projects");
     const account = withSerialiser("account", "Account", "accounts");
     const withoutSerialiser = model("keyConcept", "KeyConcept", "key-concepts");
     const selfAssistant = withSerialiser("assistant", "Assistant", assistantMeta.type);
     const selfAssistantMessage = withSerialiser("assistantMessage", "AssistantMessage", assistantMessageMeta.type);
     vi.spyOn(modelRegistry, "getAllModels").mockReturnValue([
-      campaign,
+      project,
       account,
       withoutSerialiser,
       selfAssistant,
@@ -37,11 +37,11 @@ describe("AssistantModule.onApplicationBootstrap (BOUND_TO content candidates)",
 
     new AssistantModule({ get: vi.fn().mockReturnValue({}) } as any).onApplicationBootstrap();
 
-    expect(AssistantDescriptor.relationships.content.polymorphic!.candidates).toEqual([campaign, account]);
+    expect(AssistantDescriptor.relationships.content.polymorphic!.candidates).toEqual([project, account]);
   });
 
   it("excludes a model whose serialiser is not a registered provider", () => {
-    const provided = model("campaign", "Campaign", "campaigns", class ProvidedSerialiser {});
+    const provided = model("project", "Project", "projects", class ProvidedSerialiser {});
     const unprovided = model(
       "microsoftGraphSubscription",
       "MicrosoftGraphSubscription",
@@ -81,7 +81,7 @@ describe("AssistantModule.onApplicationBootstrap (BOUND_TO content candidates)",
     const repo = new AssistantRepository(neo4j, securityService, clsService);
 
     vi.spyOn(modelRegistry, "getAllModels").mockReturnValue([
-      withSerialiser("campaign", "Campaign", "campaigns"),
+      withSerialiser("project", "Project", "projects"),
       withSerialiser("assistant", "Assistant", assistantMeta.type),
     ]);
     new AssistantModule({ get: vi.fn().mockReturnValue({}) } as any).onApplicationBootstrap();
@@ -92,6 +92,6 @@ describe("AssistantModule.onApplicationBootstrap (BOUND_TO content candidates)",
     expect(q.query).toContain(
       "WHERE assistant_content IS NULL OR any(l IN labels(assistant_content) WHERE l IN $polyLabels_content)",
     );
-    expect(q.queryParams.polyLabels_content).toEqual(["Campaign"]);
+    expect(q.queryParams.polyLabels_content).toEqual(["Project"]);
   });
 });

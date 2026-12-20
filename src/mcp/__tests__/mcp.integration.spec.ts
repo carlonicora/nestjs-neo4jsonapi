@@ -33,7 +33,7 @@ describe("MCP server (in-memory transport)", () => {
 
   beforeEach(() => {
     factory = new McpServerFactory(
-      { get: vi.fn().mockReturnValue({ serverName: "neural-erp", instructions: "Describe first." }) } as any,
+      { get: vi.fn().mockReturnValue({ serverName: "test-server", instructions: "Describe first." }) } as any,
       registry as any,
     );
   });

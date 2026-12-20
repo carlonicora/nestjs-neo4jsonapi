@@ -76,7 +76,7 @@ export class ChunkService implements OnApplicationBootstrap {
    *
    * "Finalises" means the type has a `process_<type>` job in `jobNames.process`, the same test
    * `enqueueContentFinalisation` and `sweepStaleFinalisationRuns` apply. A listed type without one
-   * is never chunked by the pipeline (phlow's DiscussionReply, listed for content reads only) and
+   * is never chunked by the pipeline (e.g. a reply type listed for content reads only) and
    * is not checked.
    *
    * `onApplicationBootstrap`, not `onModuleInit`: feature modules register their models in their

@@ -275,10 +275,10 @@ describe("GraphCatalogService", () => {
   });
 
   describe("chat.list", () => {
-    const npc = descriptor({
-      type: "npcs",
+    const article = descriptor({
+      type: "articles",
       moduleId: "44444444-4444-4444-4444-444444444444",
-      description: "A non-player character.",
+      description: "A published article.",
       fields: {
         name: { type: "string", description: "Display name." },
         tldr: { type: "string", description: "One-line summary." },
@@ -288,10 +288,10 @@ describe("GraphCatalogService", () => {
       chat: { list: ["name", "tldr", "summary"] },
     });
 
-    const npcNoList = descriptor({
-      type: "npcs-no-list",
+    const articleNoList = descriptor({
+      type: "articles-no-list",
       moduleId: "44444444-4444-4444-4444-444444444444",
-      description: "A non-player character without a declared list.",
+      description: "A published article without a declared list.",
       fields: {
         name: { type: "string", description: "Display name." },
       },
@@ -299,31 +299,31 @@ describe("GraphCatalogService", () => {
     });
 
     it("compiles chat.list onto CatalogEntity in declaration order", () => {
-      const svc = new GraphCatalogService({ loadAll: () => [npc] } as any);
+      const svc = new GraphCatalogService({ loadAll: () => [article] } as any);
       svc.buildCatalog();
-      const detail = svc.getEntityDetail("npcs", ["44444444-4444-4444-4444-444444444444"]);
+      const detail = svc.getEntityDetail("articles", ["44444444-4444-4444-4444-444444444444"]);
       expect(detail?.list).toEqual(["name", "tldr", "summary"]);
     });
 
     it("throws at buildCatalog when chat.list names an undescribed field", () => {
-      const badNpc = descriptor({
-        type: "npcs",
+      const badArticle = descriptor({
+        type: "articles",
         moduleId: "44444444-4444-4444-4444-444444444444",
-        description: "A non-player character.",
+        description: "A published article.",
         fields: {
           name: { type: "string", description: "Display name." },
         },
         relationships: {},
         chat: { list: ["name", "nope"] },
       });
-      const svc = new GraphCatalogService({ loadAll: () => [badNpc] } as any);
+      const svc = new GraphCatalogService({ loadAll: () => [badArticle] } as any);
       expect(() => svc.buildCatalog()).toThrow(/chat\.list.*"nope".*not a described field/);
     });
 
     it("leaves CatalogEntity.list undefined when chat.list is not declared", () => {
-      const svc = new GraphCatalogService({ loadAll: () => [npcNoList] } as any);
+      const svc = new GraphCatalogService({ loadAll: () => [articleNoList] } as any);
       svc.buildCatalog();
-      const detail = svc.getEntityDetail("npcs-no-list", ["44444444-4444-4444-4444-444444444444"]);
+      const detail = svc.getEntityDetail("articles-no-list", ["44444444-4444-4444-4444-444444444444"]);
       expect(detail?.list).toBeUndefined();
     });
   });
@@ -364,7 +364,7 @@ describe("GraphCatalogService", () => {
         polymorphic: true,
       });
       expect(rel.description).toBe(
-        "Records linked to this one by mentions or GM-drawn links. Results carry their own type.",
+        "Records linked to this one by mentions or user-drawn links. Results carry their own type.",
       );
     });
 
@@ -392,10 +392,10 @@ describe("GraphCatalogService", () => {
   describe("dtoKey and owner", () => {
     const dtoModuleId = "66666666-6666-6666-6666-666666666666";
 
-    const campaign = descriptor({
-      type: "campaigns",
+    const project = descriptor({
+      type: "projects",
       moduleId: dtoModuleId,
-      description: "A campaign.",
+      description: "A project.",
       fields: { name: { type: "string", description: "Name." } },
       relationships: {},
       chat: { scope: "self" },
@@ -411,46 +411,46 @@ describe("GraphCatalogService", () => {
       ...extra,
     });
 
-    const npc = (relationships: Record<string, unknown>) =>
+    const article = (relationships: Record<string, unknown>) =>
       descriptor({
-        type: "npcs",
+        type: "articles",
         moduleId: dtoModuleId,
-        description: "A non-player character.",
+        description: "A published article.",
         fields: { name: { type: "string", description: "Name." } },
         relationships: {
-          campaign: {
-            model: { type: "campaigns", nodeName: "campaign", labelName: "Campaign" },
+          project: {
+            model: { type: "projects", nodeName: "project", labelName: "Project" },
             direction: "out",
             relationship: "PART_OF",
             cardinality: "one",
-            dtoKey: "campaigns",
-            description: "The campaign this npc belongs to.",
+            dtoKey: "projects",
+            description: "The project this article belongs to.",
           },
-          scene: {
-            model: { type: "scenes", nodeName: "scene", labelName: "Scene" },
+          issue: {
+            model: { type: "issues", nodeName: "issue", labelName: "Issue" },
             direction: "out",
             relationship: "APPEARS_IN",
             cardinality: "many",
-            dtoKey: "scenes",
-            description: "Scenes this npc appears in.",
+            dtoKey: "issues",
+            description: "Issues this article appears in.",
           },
-          player: {
+          writer: {
             model: { type: "users", nodeName: "user", labelName: "User" },
             direction: "in",
-            relationship: "PLAYS",
+            relationship: "WRITES",
             cardinality: "one",
-            description: "The user who plays this npc.",
+            description: "The user who writes this article.",
           },
           ...relationships,
         },
-        chat: { scope: "campaign" },
+        chat: { scope: "project" },
       });
 
     // Relationship targets must be catalogued themselves, or buildCatalog drops the edge.
-    const scene = descriptor({
-      type: "scenes",
+    const issue = descriptor({
+      type: "issues",
       moduleId: dtoModuleId,
-      description: "A scene.",
+      description: "An issue.",
       fields: { name: { type: "string", description: "Name." } },
     });
     const user = descriptor({
@@ -461,21 +461,21 @@ describe("GraphCatalogService", () => {
     });
 
     const build = (relationships: Record<string, unknown>) => {
-      const svc = new GraphCatalogService({ loadAll: () => [campaign, scene, user, npc(relationships)] } as any);
+      const svc = new GraphCatalogService({ loadAll: () => [project, issue, user, article(relationships)] } as any);
       svc.buildCatalog();
-      return svc.getEntityDetail("npcs", [dtoModuleId])!;
+      return svc.getEntityDetail("articles", [dtoModuleId])!;
     };
 
     it("compiles dtoKey from the descriptor, falling back to the relationship key", () => {
       const entity = build({});
       const byName = new Map(entity.relationships.map((r) => [r.name, r]));
 
-      expect(byName.get("scene")!.dtoKey).toBe("scenes");
-      expect(byName.get("player")!.dtoKey).toBe("player");
+      expect(byName.get("issue")!.dtoKey).toBe("issues");
+      expect(byName.get("writer")!.dtoKey).toBe("writer");
     });
 
     it("compiles dtoKey onto the scope hop", () => {
-      expect(build({}).scope!.path[0]).toMatchObject({ key: "campaign", dtoKey: "campaigns" });
+      expect(build({}).scope!.path[0]).toMatchObject({ key: "project", dtoKey: "projects" });
     });
 
     it("compiles owner from the undescribed owner relationship", () => {
@@ -549,135 +549,138 @@ describe("GraphCatalogService", () => {
   describe("chat.writable allow-lists", () => {
     const writableModuleId = "55555555-5555-5555-5555-555555555555";
 
-    const campaign = descriptor({
-      type: "campaigns",
+    const project = descriptor({
+      type: "projects",
       moduleId: writableModuleId,
-      description: "A campaign.",
+      description: "A project.",
       fields: { name: { type: "string", description: "Name." } },
       relationships: {},
       chat: { scope: "self" },
     });
 
-    // `scenes` carries a reverse, so `scenes.npcs` exists on the target and the
+    // `issues` carries a reverse, so `issues.articles` exists on the target and the
     // reverse name is exactly the kind of mistake the boot check has to catch.
-    const npcDescriptor = (chat: any) =>
+    const articleDescriptor = (chat: any) =>
       descriptor({
-        type: "npcs",
+        type: "articles",
         moduleId: writableModuleId,
-        description: "A non-player character.",
+        description: "A published article.",
         fields: {
           name: { type: "string", description: "Name." },
           description: { type: "string", description: "Notes." },
           tldr: { type: "string", description: "Generated one-liner." },
         },
         relationships: {
-          campaign: {
-            model: { type: "campaigns", nodeName: "campaign", labelName: "Campaign" },
+          project: {
+            model: { type: "projects", nodeName: "project", labelName: "Project" },
             direction: "out",
             relationship: "PART_OF",
             cardinality: "one",
-            description: "The campaign this npc belongs to.",
+            description: "The project this article belongs to.",
           },
-          scenes: {
-            model: { type: "scenes", nodeName: "scene", labelName: "Scene" },
+          issues: {
+            model: { type: "issues", nodeName: "issue", labelName: "Issue" },
             direction: "out",
             relationship: "APPEARS_IN",
             cardinality: "many",
-            description: "Scenes this npc appears in.",
-            reverse: { name: "npcs", description: "Npcs appearing in this scene." },
+            description: "Issues this article appears in.",
+            reverse: { name: "articles", description: "Articles appearing in this issue." },
           },
         },
         chat,
       });
 
-    const scene = descriptor({
-      type: "scenes",
+    const issue = descriptor({
+      type: "issues",
       moduleId: writableModuleId,
-      description: "A scene.",
+      description: "An issue.",
       fields: { name: { type: "string", description: "Name." } },
       relationships: {},
-      chat: { scope: "campaign", related: true },
+      chat: { scope: "project", related: true },
     });
 
-    /** `scenes` needs its own one-hop scope, or the writable/scope check fires instead. */
-    const sceneWithScope = {
-      ...scene,
+    /** `issues` needs its own one-hop scope, or the writable/scope check fires instead. */
+    const issueWithScope = {
+      ...issue,
       relationships: {
-        campaign: {
-          model: { type: "campaigns", nodeName: "campaign", labelName: "Campaign" },
+        project: {
+          model: { type: "projects", nodeName: "project", labelName: "Project" },
           direction: "out",
           relationship: "PART_OF",
           cardinality: "one",
-          description: "The campaign this scene belongs to.",
+          description: "The project this issue belongs to.",
         },
       },
     };
 
     const build = (chat: any) => {
-      const svc = new GraphCatalogService({ loadAll: () => [campaign, sceneWithScope, npcDescriptor(chat)] } as any);
+      const svc = new GraphCatalogService({ loadAll: () => [project, issueWithScope, articleDescriptor(chat)] } as any);
       svc.buildCatalog();
-      return svc.getEntityDetail("npcs", [writableModuleId])!;
+      return svc.getEntityDetail("articles", [writableModuleId])!;
     };
 
     it("compiles the object form into writable field and relationship allow-lists", () => {
       const entity = build({
-        scope: "campaign",
-        writable: { fields: ["name", "description"], relationships: ["scenes"] },
+        scope: "project",
+        writable: { fields: ["name", "description"], relationships: ["issues"] },
       });
 
       expect(entity.writable).toBe(true);
       expect(entity.writableFields).toEqual(["name", "description"]);
-      expect(entity.writableRelationships).toEqual(["scenes"]);
+      expect(entity.writableRelationships).toEqual(["issues"]);
     });
 
     it("compiles an omitted relationships list to none, not to all of them", () => {
-      const entity = build({ scope: "campaign", writable: { fields: ["name"] } });
+      const entity = build({ scope: "project", writable: { fields: ["name"] } });
       expect(entity.writableRelationships).toEqual([]);
     });
 
     it("leaves both lists undefined for the legacy chat.writable: true", () => {
-      const entity = build({ scope: "campaign", writable: true });
+      const entity = build({ scope: "project", writable: true });
       expect(entity.writable).toBe(true);
       expect(entity.writableFields).toBeUndefined();
       expect(entity.writableRelationships).toBeUndefined();
     });
 
     it("throws when a writable field is not a described field", () => {
-      expect(() => build({ scope: "campaign", writable: { fields: ["name", "nickname"] } })).toThrow(
+      expect(() => build({ scope: "project", writable: { fields: ["name", "nickname"] } })).toThrow(
         /chat\.writable field "nickname", which is not a described field/i,
       );
     });
 
     it("throws when a writable relationship does not exist", () => {
-      expect(() => build({ scope: "campaign", writable: { fields: ["name"], relationships: ["places"] } })).toThrow(
+      expect(() => build({ scope: "project", writable: { fields: ["name"], relationships: ["places"] } })).toThrow(
         /chat\.writable relationship "places", which is not a catalogued relationship/i,
       );
     });
 
     it("throws when a writable relationship is a reverse one", () => {
-      // `npcs` is materialised on scenes, not on npcs — but a reverse name on the
-      // entity ITSELF must be refused too, so this uses scenes' own reverse view.
+      // `articles` is materialised on issues, not on articles — but a reverse name on the
+      // entity ITSELF must be refused too, so this uses issues' own reverse view.
       const svc = new GraphCatalogService({
         loadAll: () => [
-          campaign,
-          { ...sceneWithScope, chat: { scope: "campaign", writable: { fields: ["name"], relationships: ["npcs"] } } },
-          npcDescriptor({ scope: "campaign" }),
+          project,
+          {
+            ...issueWithScope,
+            chat: { scope: "project", writable: { fields: ["name"], relationships: ["articles"] } },
+          },
+          articleDescriptor({ scope: "project" }),
         ],
       } as any);
       expect(() => svc.buildCatalog()).toThrow(
-        /chat\.writable relationship "npcs", which is read-only and cannot be written/i,
+        /chat\.writable relationship "articles", which is read-only and cannot be written/i,
       );
     });
 
     it("throws when a writable relationship is the polymorphic related traversal", () => {
       const svc = new GraphCatalogService({
         loadAll: () => [
-          campaign,
+          project,
           {
-            ...sceneWithScope,
-            chat: { scope: "campaign", related: true, writable: { fields: ["name"], relationships: ["related"] } },
+            ...issueWithScope,
+            chat: { scope: "project", related: true, writable: { fields: ["name"], relationships: ["related"] } },
           },
-          npcDescriptor({ scope: "campaign" }),
+          articleDescriptor({ scope: "project" }),
         ],
       } as any);
       expect(() => svc.buildCatalog()).toThrow(
@@ -686,114 +689,116 @@ describe("GraphCatalogService", () => {
     });
 
     it("throws when a writable relationship is the scope relationship", () => {
-      expect(() => build({ scope: "campaign", writable: { fields: ["name"], relationships: ["campaign"] } })).toThrow(
-        /chat\.writable relationship "campaign", which is the scope relationship/i,
+      expect(() => build({ scope: "project", writable: { fields: ["name"], relationships: ["project"] } })).toThrow(
+        /chat\.writable relationship "project", which is the scope relationship/i,
       );
     });
 
-    /** `npcDescriptor` with extra options on its `scenes` relationship. */
-    const npcWithScenes = (chat: any, scenesExtra: Record<string, unknown>) => {
-      const base = npcDescriptor(chat);
+    /** `articleDescriptor` with extra options on its `issues` relationship. */
+    const articleWithIssues = (chat: any, issuesExtra: Record<string, unknown>) => {
+      const base = articleDescriptor(chat);
       return {
         ...base,
-        relationships: { ...base.relationships, scenes: { ...base.relationships.scenes, ...scenesExtra } },
+        relationships: { ...base.relationships, issues: { ...base.relationships.issues, ...issuesExtra } },
       };
     };
 
     it("compiles linksOnly and single", () => {
       const entity = build({
-        scope: "campaign",
-        writable: { linksOnly: true, relationships: ["scenes"], single: ["scenes"] },
+        scope: "project",
+        writable: { linksOnly: true, relationships: ["issues"], single: ["issues"] },
       });
       expect(entity.linksOnly).toBe(true);
       expect(entity.writable).toBe(true);
       expect(entity.writableFields).toEqual([]);
-      expect(entity.writableRelationships).toEqual(["scenes"]);
-      expect(entity.singleRelationships).toEqual(["scenes"]);
+      expect(entity.writableRelationships).toEqual(["issues"]);
+      expect(entity.singleRelationships).toEqual(["issues"]);
     });
 
     it("leaves linksOnly and singleRelationships absent when not set", () => {
-      const entity = build({ scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"] } });
+      const entity = build({ scope: "project", writable: { fields: ["name"], relationships: ["issues"] } });
       expect("linksOnly" in entity).toBe(false);
       expect("singleRelationships" in entity).toBe(false);
     });
 
     it("throws when linksOnly declares fields", () => {
       expect(() =>
-        build({ scope: "campaign", writable: { linksOnly: true, fields: ["name"], relationships: ["scenes"] } }),
-      ).toThrow(/Entity "npcs" declares chat\.writable linksOnly with fields/);
+        build({ scope: "project", writable: { linksOnly: true, fields: ["name"], relationships: ["issues"] } }),
+      ).toThrow(/Entity "articles" declares chat\.writable linksOnly with fields/);
     });
 
     it("throws when single names a relationship not in relationships", () => {
       expect(() =>
-        build({ scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"], single: ["campaign"] } }),
-      ).toThrow(/chat\.writable single "campaign", which is not in its writable relationships/);
+        build({ scope: "project", writable: { fields: ["name"], relationships: ["issues"], single: ["project"] } }),
+      ).toThrow(/chat\.writable single "project", which is not in its writable relationships/);
     });
 
     it("throws when a writable relationship is readOnly", () => {
       const svc = new GraphCatalogService({
         loadAll: () => [
-          campaign,
-          sceneWithScope,
-          npcWithScenes(
-            { scope: "campaign", writable: { fields: ["name"], relationships: ["scenes"] } },
+          project,
+          issueWithScope,
+          articleWithIssues(
+            { scope: "project", writable: { fields: ["name"], relationships: ["issues"] } },
             { readOnly: true },
           ),
         ],
       } as any);
-      expect(() => svc.buildCatalog()).toThrow(/chat\.writable relationship "scenes", which is read-only/);
+      expect(() => svc.buildCatalog()).toThrow(/chat\.writable relationship "issues", which is read-only/);
     });
 
     it("carries edge fields and readOnly", () => {
       const svc = new GraphCatalogService({
         loadAll: () => [
-          campaign,
-          sceneWithScope,
-          npcWithScenes(
-            { scope: "campaign" },
-            { fields: [{ name: "tensionDescription", type: "string", required: true }], readOnly: true },
+          project,
+          issueWithScope,
+          articleWithIssues(
+            { scope: "project" },
+            { fields: [{ name: "highlightDescription", type: "string", required: true }], readOnly: true },
           ),
         ],
       } as any);
       svc.buildCatalog();
-      const scenes = svc.getEntityDetail("npcs", [writableModuleId])!.relationships.find((r) => r.name === "scenes")!;
-      expect(scenes.edgeFields).toEqual([{ name: "tensionDescription", type: "string", required: true }]);
-      expect(scenes.readOnly).toBe(true);
+      const issues = svc
+        .getEntityDetail("articles", [writableModuleId])!
+        .relationships.find((r) => r.name === "issues")!;
+      expect(issues.edgeFields).toEqual([{ name: "highlightDescription", type: "string", required: true }]);
+      expect(issues.readOnly).toBe(true);
     });
 
     it("defaults an edge field's required to false and leaves plain relationships without the new keys", () => {
       const svc = new GraphCatalogService({
         loadAll: () => [
-          campaign,
-          sceneWithScope,
-          npcWithScenes({ scope: "campaign" }, { fields: [{ name: "note", type: "string" }] }),
+          project,
+          issueWithScope,
+          articleWithIssues({ scope: "project" }, { fields: [{ name: "note", type: "string" }] }),
         ],
       } as any);
       svc.buildCatalog();
-      const npc = svc.getEntityDetail("npcs", [writableModuleId])!;
-      expect(npc.relationships.find((r) => r.name === "scenes")!.edgeFields).toEqual([
+      const article = svc.getEntityDetail("articles", [writableModuleId])!;
+      expect(article.relationships.find((r) => r.name === "issues")!.edgeFields).toEqual([
         { name: "note", type: "string", required: false },
       ]);
-      const campaignRel = npc.relationships.find((r) => r.name === "campaign")!;
-      expect("edgeFields" in campaignRel).toBe(false);
-      expect("readOnly" in campaignRel).toBe(false);
+      const projectRel = article.relationships.find((r) => r.name === "project")!;
+      expect("edgeFields" in projectRel).toBe(false);
+      expect("readOnly" in projectRel).toBe(false);
     });
 
     it("marks related createOnly only when a writer lists the type", () => {
-      const load = () => [campaign, sceneWithScope, npcDescriptor({ scope: "campaign", related: true })];
+      const load = () => [project, issueWithScope, articleDescriptor({ scope: "project", related: true })];
       const related = (svc: GraphCatalogService, type: string) =>
         svc.getEntityDetail(type, [writableModuleId])!.relationships.find((r) => r.name === "related")!;
 
-      const writer = { types: ["npcs"], check: async () => null, link: async () => undefined };
+      const writer = { types: ["articles"], check: async () => null, link: async () => undefined };
       const bound = new GraphCatalogService({ loadAll: load } as any, writer);
       bound.buildCatalog();
-      expect(related(bound, "npcs").createOnly).toBe(true);
-      expect("createOnly" in related(bound, "scenes")).toBe(false);
+      expect(related(bound, "articles").createOnly).toBe(true);
+      expect("createOnly" in related(bound, "issues")).toBe(false);
 
       const unbound = new GraphCatalogService({ loadAll: load } as any);
       unbound.buildCatalog();
-      expect("createOnly" in related(unbound, "npcs")).toBe(false);
-      expect("createOnly" in related(unbound, "scenes")).toBe(false);
+      expect("createOnly" in related(unbound, "articles")).toBe(false);
+      expect("createOnly" in related(unbound, "issues")).toBe(false);
     });
   });
 

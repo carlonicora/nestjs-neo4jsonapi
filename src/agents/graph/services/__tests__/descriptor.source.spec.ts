@@ -13,14 +13,14 @@ describe("GraphDescriptorRegistry", () => {
   it("register forwards the service under descriptor.model.type", () => {
     const entityServices = new EntityServiceRegistry();
     const graphRegistry = new GraphDescriptorRegistry(entityServices);
-    const service = serviceWithType("npcs");
+    const service = serviceWithType("articles");
 
-    graphRegistry.register({ descriptor: { model: { type: "npcs" } }, moduleId: "module-npc", service });
+    graphRegistry.register({ descriptor: { model: { type: "articles" } }, moduleId: "module-article", service });
 
-    expect(entityServices.get("npcs")).toBe(service);
+    expect(entityServices.get("articles")).toBe(service);
     const all = graphRegistry.loadAll();
     expect(all).toHaveLength(1);
-    expect(all[0].moduleId).toBe("module-npc");
+    expect(all[0].moduleId).toBe("module-article");
   });
 
   it("register throws when the service belongs to another type", () => {
@@ -29,9 +29,9 @@ describe("GraphDescriptorRegistry", () => {
 
     expect(() =>
       graphRegistry.register({
-        descriptor: { model: { type: "npcs" } },
-        moduleId: "module-npc",
-        service: serviceWithType("campaigns"),
+        descriptor: { model: { type: "articles" } },
+        moduleId: "module-article",
+        service: serviceWithType("projects"),
       }),
     ).toThrow();
     expect(graphRegistry.loadAll()).toEqual([]);

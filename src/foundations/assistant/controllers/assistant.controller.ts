@@ -211,7 +211,7 @@ export class AssistantController {
    * RBAC (company + owner) is enforced by the repository's `buildUserHasAccess` override.
    *
    * `boundType` + `boundId` narrow the list to the threads bound to one
-   * resource (e.g. a campaign). Both are required together: a bound id with no
+   * resource (e.g. a project). Both are required together: a bound id with no
    * type is ambiguous, and a type with no id names no resource. Supplying them
    * is a custom filter, so it bypasses the CRUD handler and calls the service.
    */

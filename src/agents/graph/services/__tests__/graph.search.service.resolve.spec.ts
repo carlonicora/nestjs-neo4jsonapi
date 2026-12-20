@@ -606,9 +606,9 @@ describe("buildResolveRecommendation", () => {
     });
 
     it("bills the query embedding to the run's scope root, as a Neo4j label", async () => {
-      modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as never);
+      modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as never);
       const scoped = makeEntity("accounts", "Account", "11111111-1111-1111-1111-111111111111", (d: any) => d.name);
-      scoped.scope = { rootType: "campaigns", path: [] };
+      scoped.scope = { rootType: "projects", path: [] };
       const scopedCatalog: any = { getAllChatEnabledEntities: vi.fn(() => [scoped]) };
 
       const embedder = { vectoriseText: vi.fn().mockResolvedValue([0.1]) };
@@ -628,13 +628,13 @@ describe("buildResolveRecommendation", () => {
         text: "the German guys",
         companyId: "co1",
         userModuleIds: ["11111111-1111-1111-1111-111111111111"],
-        scopeId: "campaign-1",
-        scopeType: "campaigns",
+        scopeId: "project-1",
+        scopeType: "projects",
       });
 
       expect(embedder.vectoriseText).toHaveBeenCalledWith(
         expect.objectContaining({
-          attribution: expect.objectContaining({ relationshipId: "campaign-1", relationshipType: "Campaign" }),
+          attribution: expect.objectContaining({ relationshipId: "project-1", relationshipType: "Project" }),
         }),
       );
     });

@@ -98,7 +98,7 @@ export interface FoundationsModuleConfig {
   billing?: BillingModuleConfig;
   /**
    * Foundation module classes to exclude from registration.
-   * Default [] keeps all modules registered (neural-erp behavior unchanged).
+   * Default [] keeps all modules registered (existing behavior unchanged).
    *
    * Dynamic modules are excluded by the same class reference as static ones:
    * `exclude: [ContentModule, UserActivityModule]`.
@@ -148,7 +148,7 @@ const STATIC_FOUNDATION_MODULES = [
   // Every other stripe-* foundation was registered here; this one was omitted,
   // so its controller (GET/POST/PUT/DELETE /stripe-customers plus all
   // payment-methods routes) was never mounted and its two models were never
-  // added to modelRegistry. only35 masks the bug by importing
+  // added to modelRegistry. an app can mask the bug by importing
   // StripeCustomerModule from its own company-deletion module, which mounts the
   // controller as a side effect; consumers without such a module get a 404 on
   // the billing dashboard's very first request.

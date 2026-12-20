@@ -263,7 +263,7 @@ describe("AtomicFactService", () => {
   // entity whose ingestion produced the fact, so the attribution is forwarded.
   describe("embedding cost attribution", () => {
     it("forwards the ingestion attribution to every key concept it creates", async () => {
-      const attribution = { relationshipId: "npc-1", relationshipType: "Npc" };
+      const attribution = { relationshipId: "topic-1", relationshipType: "Topic" };
 
       await service.createAtomicFact({ ...TEST_DATA, attribution });
 

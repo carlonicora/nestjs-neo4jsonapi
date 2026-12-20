@@ -119,12 +119,12 @@ describe("GraphSearchService — tier Cypher projection", () => {
   });
 
   it("keeps the scope clause inside the exact-scan query", async () => {
-    const scopeCypher = "AND EXISTS { MATCH (node)-[:PART_OF]->(:Campaign { id: $scopeId }) }";
+    const scopeCypher = "AND EXISTS { MATCH (node)-[:PART_OF]->(:Project { id: $scopeId }) }";
     const scopeGuard = {
-      buildMatchClause: vi.fn(() => ({ cypher: scopeCypher, params: { scopeId: "campaign-1" } })),
+      buildMatchClause: vi.fn(() => ({ cypher: scopeCypher, params: { scopeId: "project-1" } })),
       filter: vi.fn(async (p: any) => p.records),
     } as unknown as ScopeGuard;
-    const scopedEntity = { ...entityAccount, scope: { rootType: "campaigns", path: [] } };
+    const scopedEntity = { ...entityAccount, scope: { rootType: "projects", path: [] } };
     const scopedCatalog: any = { getAllChatEnabledEntities: vi.fn(() => [scopedEntity]) };
     const neo4j = semanticNeo4j(10);
     const embedder = { vectoriseText: vi.fn().mockResolvedValue([0.1]) };
@@ -133,8 +133,8 @@ describe("GraphSearchService — tier Cypher projection", () => {
       text: "x",
       companyId: "co1",
       userModuleIds: ["11111111-1111-1111-1111-111111111111"],
-      scopeId: "campaign-1",
-      scopeType: "campaigns",
+      scopeId: "project-1",
+      scopeType: "projects",
     });
 
     expect(scopeGuard.buildMatchClause).toHaveBeenCalledWith(expect.objectContaining({ nodeAlias: "node" }));
@@ -143,7 +143,7 @@ describe("GraphSearchService — tier Cypher projection", () => {
     expect(scanCypher).toContain(scopeCypher);
     expect(scanCypher).toContain("vector.similarity.cosine(node.name_embedding, $queryEmbedding)");
     const scanParams = (neo4j.read.mock.calls as any[][]).find((c) => c[0] === scanCypher)![1];
-    expect(scanParams.scopeId).toBe("campaign-1");
+    expect(scanParams.scopeId).toBe("project-1");
   });
 
   it("tier 1 escapes Lucene reserved characters in the search term", async () => {
@@ -185,7 +185,7 @@ describe("GraphSearchService.findNamedInText", () => {
   const named = {
     ...entityAccount,
     fields: [{ name: "name", type: "string" }],
-    scope: { rootType: "campaigns", path: [] },
+    scope: { rootType: "projects", path: [] },
   };
   const rowsOf = (rows: Array<{ id: string; name: string }>) => ({
     records: rows.map((row) => ({ get: (key: string) => (row as any)[key] })),
@@ -195,8 +195,8 @@ describe("GraphSearchService.findNamedInText", () => {
     const neo4j = { read: vi.fn().mockResolvedValue(rowsOf(rows)) };
     const scopeGuard = {
       buildMatchClause: vi.fn(() => ({
-        cypher: "AND EXISTS { (node)-[:PART_OF]->(:Campaign { id: $scopeId }) }",
-        params: { scopeId: "camp" },
+        cypher: "AND EXISTS { (node)-[:PART_OF]->(:Project { id: $scopeId }) }",
+        params: { scopeId: "proj" },
       })),
       filter: vi.fn(async (p: any) => p.records),
     } as unknown as ScopeGuard;
@@ -218,8 +218,8 @@ describe("GraphSearchService.findNamedInText", () => {
       text: "Jan is Draco's lover.",
       companyId: "co1",
       userModuleIds: [MODULE],
-      scopeId: "camp",
-      scopeType: "campaigns",
+      scopeId: "proj",
+      scopeType: "projects",
     });
 
   it("runs one company- and scope-filtered query per type that matches names contained in the text", async () => {
@@ -229,8 +229,8 @@ describe("GraphSearchService.findNamedInText", () => {
     const [cypher, params] = neo4j.read.mock.calls[0] as [string, Record<string, unknown>];
     expect(cypher).toContain("MATCH (node:Account)-[:BELONGS_TO]->(:Company { id: $companyId })");
     expect(cypher).toContain("$text CONTAINS node.name");
-    expect(cypher).toContain("(node)-[:PART_OF]->(:Campaign { id: $scopeId })");
-    expect(params).toMatchObject({ companyId: "co1", text: "Jan is Draco's lover.", minLength: 3, scopeId: "camp" });
+    expect(cypher).toContain("(node)-[:PART_OF]->(:Project { id: $scopeId })");
+    expect(params).toMatchObject({ companyId: "co1", text: "Jan is Draco's lover.", minLength: 3, scopeId: "proj" });
   });
 
   it("drops a hit the user cannot read", async () => {

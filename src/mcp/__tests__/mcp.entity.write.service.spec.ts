@@ -522,10 +522,10 @@ describe("McpEntityWriteService — link rules", () => {
   });
 
   it("mcp add_relationship refuses a target under another scope root than the record", async () => {
-    const scoped = { ...linksOnlyOrder, scope: { rootType: "campaigns", rootLabel: "Campaign", path: [] } };
+    const scoped = { ...linksOnlyOrder, scope: { rootType: "projects", rootLabel: "Project", path: [] } };
     catalog.getEntityDetail.mockReturnValue(scoped);
     const scopeGuard = {
-      findRootId: vi.fn(async () => "camp-1"),
+      findRootId: vi.fn(async () => "proj-1"),
       isInScope: vi.fn(async ({ id }: { id: string }) => id !== "o9"),
     };
     svc = new McpEntityWriteService(registry as any, catalog as any, rbac as any, undefined, scopeGuard as any);
@@ -533,13 +533,13 @@ describe("McpEntityWriteService — link rules", () => {
     const res = await add({ relatedIds: ["o9"] });
     expect(payload(res)).toMatchObject({
       code: "not_found",
-      message: "No orders record with id o9 in the same campaigns record as orders o1.",
+      message: "No orders record with id o9 in the same projects record as orders o1.",
     });
     expect(scopeGuard.findRootId).toHaveBeenCalledWith({ type: "orders", id: "o1", userModuleIds: ctx.userModuleIds });
     expect(scopeGuard.isInScope).toHaveBeenCalledWith({
       type: "orders",
       id: "o9",
-      ctx: { ...ctx, scopeId: "camp-1", scopeType: "campaigns" },
+      ctx: { ...ctx, scopeId: "proj-1", scopeType: "projects" },
     });
     expect(entityService.patchFromDTO).not.toHaveBeenCalled();
 

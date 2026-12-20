@@ -6,7 +6,7 @@ import { EntityServiceRegistry } from "../../../common/registries/entity.service
 import { isExternalSourceUnavailableError } from "../../../common/interfaces/external.entity.source.interface";
 
 export interface ExtractedMention {
-  /** JSON:API type, e.g. "npcs". */
+  /** JSON:API type, e.g. "articles". */
   type: string;
   id: string;
   /** Display text the user saw. */

@@ -136,8 +136,8 @@ describe("CacheService", () => {
     });
 
     it("gives two stacks on the same Redis different keys for the same request", async () => {
-      const dev = await buildService({ ...TEST_CONFIG.redis, queue: "avvocato360" });
-      const e2e = await buildService({ ...TEST_CONFIG.redis, queue: "avvocato360e2e" });
+      const dev = await buildService({ ...TEST_CONFIG.redis, queue: "myapp" });
+      const e2e = await buildService({ ...TEST_CONFIG.redis, queue: "myappe2e" });
 
       // Same user id, same request — the seeded e2e user ids are fixed, so this
       // is exactly the collision the namespace has to prevent.

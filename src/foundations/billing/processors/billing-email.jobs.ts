@@ -5,9 +5,7 @@ import type { CreditWarningOffer } from "../interfaces/credit-warning.interface"
 /**
  * Job types the library billing email sender handles out of the box.
  *
- * The mapping below is copied from only35's `apps/api/src/processors/email.processor.ts`
- * (every job type except the app-specific `cull-completed`), with the hard-coded
- * paths turned into the configurable `links`. `card-expiring` is new.
+ * Every link the templates use comes from the configurable `links`.
  */
 export type LibraryBillingJobType =
   | "payment-failure"

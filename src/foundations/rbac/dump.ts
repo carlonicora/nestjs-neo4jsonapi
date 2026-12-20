@@ -60,26 +60,22 @@ export interface DumpRbacMatrixOptions {
   outputPath: string;
 
   /**
-   * Import lines emitted verbatim, in order, at the head of the generated
-   * file. Supply these when your app's `RoleId` / `ModuleId` / module-paths
-   * map do not live where the package default expects them — otherwise the
-   * dump is not re-runnable, because a re-run would overwrite a hand-fixed
-   * header with imports that do not resolve in your app.
-   *
-   * Omit to keep the default header
-   * ({@link DEFAULT_IMPORT_LINES} in `serializer/matrix-to-ts`), which is the
-   * neural-erp convention and stays byte-identical.
+   * The app's permissions-file header: import lines emitted verbatim, in
+   * order, at the head of the generated file. They must bring `RoleId`,
+   * `ModuleId`, `perm`, `defineRbac` and `MODULE_USER_PATHS` into scope from
+   * wherever the app keeps them. Pass the same list to
+   * `RbacModule.register({ importLines })` so the dev editor writes the same
+   * header.
    *
    * ```ts
    * importLines: [
-   *   `import { RoleId } from "../config/enums/role.id";`,
-   *   `import { ModuleId } from "@your-org/shared";`,
+   *   `import { RoleId, ModuleId } from "@your-app/shared";`,
    *   `import { perm, defineRbac } from "@carlonicora/nestjs-neo4jsonapi";`,
    *   `import { MODULE_USER_PATHS } from "../features/rbac/module-relationships.map";`,
    * ]
    * ```
    */
-  importLines?: string[];
+  importLines: readonly string[];
 }
 
 /**
@@ -101,13 +97,8 @@ export interface DumpRbacMatrixResult {
  * development). Do not expose this from a runtime endpoint — production
  * servers should never write source files.
  *
- * By default the emitted file imports `RoleId` / `ModuleId` from
- * `@neural-erp/shared`, and `perm` / `defineRbac` from
- * `@carlonicora/nestjs-neo4jsonapi`. Apps whose enums live elsewhere MUST
- * pass {@link DumpRbacMatrixOptions.importLines} reproducing their own
- * header, otherwise re-running the dump overwrites a hand-fixed header with
- * imports that do not resolve — i.e. the dump is a one-shot instead of a
- * repeatable command.
+ * The library has no header of its own: the caller supplies the file's
+ * import lines through {@link DumpRbacMatrixOptions.importLines}.
  *
  * **Import this function from the `/foundations/rbac` subpath, NOT from the
  * package root barrel.** Loading the root barrel pulls in the whole package
@@ -128,7 +119,7 @@ export interface DumpRbacMatrixResult {
  * dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
  *
  * import neo4j from "neo4j-driver";
- * import { RoleId, ModuleId } from "@neural-erp/shared";
+ * import { RoleId, ModuleId } from "@your-app/shared";
  * // Subpath import — the package ROOT barrel breaks prettier's bundled
  * // TypeScript parser (see the note above).
  * import { dumpRbacMatrix } from "@carlonicora/nestjs-neo4jsonapi/foundations/rbac/index";
@@ -150,9 +141,9 @@ export interface DumpRbacMatrixResult {
  *       ),
  *       administratorRoleId: RoleId.Administrator,
  *       outputPath: path.resolve(__dirname, "../src/rbac/permissions.ts"),
- *       // Reproduce YOUR app's header verbatim so the dump is re-runnable.
+ *       // The app's permissions-file header.
  *       importLines: [
- *         `import { RoleId, ModuleId } from "@neural-erp/shared";`,
+ *         `import { RoleId, ModuleId } from "@your-app/shared";`,
  *         `import { perm, defineRbac } from "@carlonicora/nestjs-neo4jsonapi";`,
  *         `import { MODULE_USER_PATHS } from "../features/rbac/module-relationships.map";`,
  *       ],
@@ -208,7 +199,7 @@ export async function dumpRbacMatrix(opts: DumpRbacMatrixOptions): Promise<DumpR
     const source = await serializeMatrixToTs(matrix, {
       roleNames: opts.roleNames,
       moduleNames: opts.moduleNames,
-      ...(opts.importLines ? { importLines: opts.importLines } : {}),
+      importLines: opts.importLines,
     });
 
     const outPath = path.isAbsolute(opts.outputPath) ? opts.outputPath : path.resolve(process.cwd(), opts.outputPath);

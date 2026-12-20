@@ -12,7 +12,7 @@ import { ModulePermissionService } from "../module-permission.service";
 
 const USER_ID = "user-1";
 const COMPANY_ID = "company-1";
-const SECTION = "section-campaign";
+const SECTION = "section-project";
 const OTHER_SECTION = "section-other";
 
 @ModuleACL({ module: SECTION })

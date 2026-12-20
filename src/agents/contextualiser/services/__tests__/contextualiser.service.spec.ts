@@ -457,9 +457,9 @@ describe("ContextualiserService", () => {
     it("hands the caller's attribution to the context factory", async () => {
       await runWith({
         tokenUsageType: "responder",
-        scopeId: "campaign-1",
-        scopeType: "campaigns",
-        scopeLabel: "Campaign",
+        scopeId: "project-1",
+        scopeType: "projects",
+        scopeLabel: "Project",
         assistantId: "assistant-1",
       });
 
@@ -467,9 +467,9 @@ describe("ContextualiserService", () => {
         expect.objectContaining({
           attribution: {
             tokenUsageType: "responder",
-            scopeId: "campaign-1",
-            scopeType: "campaigns",
-            scopeLabel: "Campaign",
+            scopeId: "project-1",
+            scopeType: "projects",
+            scopeLabel: "Project",
             assistantId: "assistant-1",
           },
         }),
@@ -538,7 +538,7 @@ describe("ContextualiserService", () => {
     });
 
     it("does not warn on a billable run", async () => {
-      await runWith({ tokenUsageType: "responder", scopeId: "campaign-1", scopeLabel: "Campaign" });
+      await runWith({ tokenUsageType: "responder", scopeId: "project-1", scopeLabel: "Project" });
 
       expect(warn).not.toHaveBeenCalled();
     });

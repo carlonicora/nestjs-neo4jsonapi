@@ -3,7 +3,7 @@ import { renderSweepReport } from "../sweep-report";
 import { EndToEndSweepResult, SweepSummary } from "../retrieval-eval.types";
 
 const summary: SweepSummary<EndToEndSweepResult> = {
-  product: "a360ai",
+  product: "my-app",
   mode: "end-to-end",
   model: "gpt-5.6-luna",
   startedAt: "2026-08-21T10:00:00.000Z",

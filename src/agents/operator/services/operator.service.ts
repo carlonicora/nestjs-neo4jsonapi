@@ -239,9 +239,9 @@ export class OperatorService {
     threadId: string;
     /** Id of the scope-root node the whole run is confined to. Absent = unscoped. */
     scopeId?: string;
-    /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+    /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
     scopeType?: string;
-    /** Neo4j label of the scope root, e.g. "Campaign". Present iff scopeId is. */
+    /** Neo4j label of the scope root, e.g. "Project". Present iff scopeId is. */
     scopeLabel?: string;
     /** Id of the `Assistant` (thread) node — the cost-attribution fallback for an unscoped turn. */
     assistantId?: string;
@@ -348,9 +348,9 @@ export class OperatorService {
     messages?: MessageInterface[];
     /** Id of the scope-root node the whole run is confined to. Absent = unscoped. */
     scopeId?: string;
-    /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+    /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
     scopeType?: string;
-    /** Neo4j label of the scope root, e.g. "Campaign". Present iff scopeId is. */
+    /** Neo4j label of the scope root, e.g. "Project". Present iff scopeId is. */
     scopeLabel?: string;
     /** Id of the `Assistant` (thread) node — the cost-attribution fallback for an unscoped turn. */
     assistantId?: string;

@@ -527,7 +527,7 @@ describe("StripeWebhookProcessor", () => {
         subscriptionService.syncSubscriptionFromStripe.mockResolvedValue({} as any);
       });
 
-      it("does not deactivate the company for an unpaid attempt we cancelled because the GM retried", async () => {
+      it("does not deactivate the company for an unpaid attempt we cancelled because the customer retried", async () => {
         const job = createMockJob("customer.subscription.deleted", {
           ...MOCK_SUBSCRIPTION,
           status: "canceled",
@@ -798,7 +798,7 @@ describe("StripeWebhookProcessor", () => {
       expect(featureSyncService.removeFeaturesOnSubscriptionEnd).not.toHaveBeenCalled();
     };
 
-    it("past_due keeps access for a GM who has paid before", async () => {
+    it("past_due keeps access for a customer who has paid before", async () => {
       arrangeCompany();
       stripeInvoiceApiService.hasPaidInvoice.mockResolvedValue(true);
 

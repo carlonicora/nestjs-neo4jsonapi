@@ -317,7 +317,7 @@ describe("DiscordUserRepository", () => {
     });
   });
   describe("linkToUser", () => {
-    const linkParams = { userId: TEST_IDS.userId, discordId: TEST_IDS.discordId, name: "player" };
+    const linkParams = { userId: TEST_IDS.userId, discordId: TEST_IDS.discordId, name: "member" };
     const initQueryResult = () => ({
       query: "",
       queryParams: { companyId: TEST_IDS.companyId, currentUserId: TEST_IDS.userId } as Record<string, unknown>,
@@ -380,7 +380,7 @@ describe("DiscordUserRepository", () => {
         currentUserId: TEST_IDS.userId,
         userId: TEST_IDS.userId,
         discordId: TEST_IDS.discordId,
-        name: "player",
+        name: "member",
       });
     });
 

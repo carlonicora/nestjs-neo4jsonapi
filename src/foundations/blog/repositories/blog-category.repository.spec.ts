@@ -86,7 +86,7 @@ describe("BlogCategoryRepository", () => {
     await repo.createWithOriginal({
       id: "c",
       originalLanguage: "en",
-      translation: { id: "t", name: "Game prep", slug: "game-prep" },
+      translation: { id: "t", name: "Getting started", slug: "getting-started" },
     });
 
     const [{ query, params }] = transactionQueries();
@@ -97,7 +97,7 @@ describe("BlogCategoryRepository", () => {
       image: null,
       source: "original",
       aiStatus: "completed",
-      slug: "game-prep",
+      slug: "getting-started",
     });
   });
 

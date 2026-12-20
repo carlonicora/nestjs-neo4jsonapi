@@ -5,8 +5,8 @@ import { buildLinkPatch, readCurrentLinks, validateEdgeFields, validateTypedLink
 const relationship = (overrides: Partial<CatalogRelationship>): CatalogRelationship => ({
   name: "rel",
   dtoKey: "rel",
-  sourceType: "scenes",
-  targetType: "npcs",
+  sourceType: "issues",
+  targetType: "articles",
   cardinality: "many",
   description: "",
   cypherDirection: "out",
@@ -15,45 +15,46 @@ const relationship = (overrides: Partial<CatalogRelationship>): CatalogRelations
   ...overrides,
 });
 
-const scene = {
-  type: "scenes",
+const issue = {
+  type: "issues",
   moduleId: "m",
   description: "",
   fields: [],
   relationships: [],
-  nodeName: "scene",
-  labelName: "Scene",
+  nodeName: "issue",
+  labelName: "Issue",
   personal: false,
   generatedFields: [],
 } as CatalogEntity;
 
-const tensions = relationship({
-  name: "tensionNpcs",
-  dtoKey: "tensionNpcs",
-  edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+const highlights = relationship({
+  name: "highlightArticles",
+  dtoKey: "highlightArticles",
+  edgeFields: [{ name: "highlightDescription", type: "string", required: true }],
 });
 const location = relationship({ name: "happensAtLocation", dtoKey: "location", targetType: "locations" });
-const clueScene = relationship({ name: "containedByScene", dtoKey: "scene", targetType: "scenes", cardinality: "one" });
+const tagIssue = relationship({ name: "containedByIssue", dtoKey: "issue", targetType: "issues", cardinality: "one" });
 
 describe("readCurrentLinks", () => {
   it("reads an array of related records with their edge props", () => {
     const record = {
       id: "s1",
-      tensionNpcs: [{ id: "a", name: "A" }, { id: "b" }],
-      tensionNpcsEdgeProps: { a: { tensionDescription: "Old" } },
+      highlightArticles: [{ id: "a", name: "A" }, { id: "b" }],
+      highlightArticlesEdgeProps: { a: { highlightDescription: "Old" } },
     };
-    expect(readCurrentLinks(record, tensions)).toEqual([{ id: "a", meta: { tensionDescription: "Old" } }, { id: "b" }]);
-  });
-
-  it("reads a single object for a to-one relationship", () => {
-    expect(readCurrentLinks({ id: "c1", containedByScene: { id: "s9", name: "S" } }, clueScene)).toEqual([
-      { id: "s9" },
+    expect(readCurrentLinks(record, highlights)).toEqual([
+      { id: "a", meta: { highlightDescription: "Old" } },
+      { id: "b" },
     ]);
   });
 
+  it("reads a single object for a to-one relationship", () => {
+    expect(readCurrentLinks({ id: "c1", containedByIssue: { id: "s9", name: "S" } }, tagIssue)).toEqual([{ id: "s9" }]);
+  });
+
   it("reads nothing from a missing record or relationship", () => {
-    expect(readCurrentLinks(null, tensions)).toEqual([]);
-    expect(readCurrentLinks({ id: "s1" }, tensions)).toEqual([]);
+    expect(readCurrentLinks(null, highlights)).toEqual([]);
+    expect(readCurrentLinks({ id: "s1" }, highlights)).toEqual([]);
   });
 });
 
@@ -61,7 +62,7 @@ describe("buildLinkPatch", () => {
   it("appends to a many link, keyed by dtoKey", () => {
     expect(
       buildLinkPatch({
-        entity: scene,
+        entity: issue,
         relationship: location,
         id: "s1",
         mode: "link",
@@ -70,7 +71,7 @@ describe("buildLinkPatch", () => {
         single: false,
       }),
     ).toEqual({
-      type: "scenes",
+      type: "issues",
       id: "s1",
       relationships: {
         location: {
@@ -85,7 +86,7 @@ describe("buildLinkPatch", () => {
 
   it("removes on unlink, down to an empty list", () => {
     const patch = buildLinkPatch({
-      entity: scene,
+      entity: issue,
       relationship: location,
       id: "s1",
       mode: "unlink",
@@ -96,7 +97,7 @@ describe("buildLinkPatch", () => {
     expect(patch.relationships!.location.data).toEqual([{ type: "locations", id: "l2" }]);
 
     const emptied = buildLinkPatch({
-      entity: scene,
+      entity: issue,
       relationship: location,
       id: "s1",
       mode: "unlink",
@@ -109,7 +110,7 @@ describe("buildLinkPatch", () => {
 
   it("replaces a single link with the new record only", () => {
     const patch = buildLinkPatch({
-      entity: scene,
+      entity: issue,
       relationship: location,
       id: "s1",
       mode: "link",
@@ -122,65 +123,65 @@ describe("buildLinkPatch", () => {
 
   it("sends one data object for a to-one relationship", () => {
     const patch = buildLinkPatch({
-      entity: { ...scene, type: "clues" },
-      relationship: clueScene,
+      entity: { ...issue, type: "tags" },
+      relationship: tagIssue,
       id: "c1",
       mode: "link",
       current: [{ id: "s9" }],
       targetIds: ["s2"],
       single: true,
     });
-    expect(patch.relationships!.scene.data).toEqual({ type: "scenes", id: "s2" });
+    expect(patch.relationships!.issue.data).toEqual({ type: "issues", id: "s2" });
   });
 
   it("gives every item of an edge-field relationship its full meta", () => {
     const patch = buildLinkPatch({
-      entity: scene,
-      relationship: tensions,
+      entity: issue,
+      relationship: highlights,
       id: "s1",
       mode: "link",
-      current: [{ id: "a", meta: { tensionDescription: "Old" } }, { id: "b" }],
+      current: [{ id: "a", meta: { highlightDescription: "Old" } }, { id: "b" }],
       targetIds: ["c"],
-      edgeFields: [{ tensionDescription: "New" }],
+      edgeFields: [{ highlightDescription: "New" }],
       single: false,
     });
-    expect(patch.relationships!.tensionNpcs.data).toEqual([
-      { type: "npcs", id: "a", meta: { tensionDescription: "Old" } },
-      { type: "npcs", id: "b", meta: { tensionDescription: null } },
-      { type: "npcs", id: "c", meta: { tensionDescription: "New" } },
+    expect(patch.relationships!.highlightArticles.data).toEqual([
+      { type: "articles", id: "a", meta: { highlightDescription: "Old" } },
+      { type: "articles", id: "b", meta: { highlightDescription: null } },
+      { type: "articles", id: "c", meta: { highlightDescription: "New" } },
     ]);
   });
 });
 
 describe("validateEdgeFields", () => {
   it("refuses a blank required value", () => {
-    expect(validateEdgeFields(tensions, ["a"], [{ tensionDescription: "  " }])).toBe(
-      'Relationship "tensionNpcs" needs "tensionDescription" for every record linked.',
+    expect(validateEdgeFields(highlights, ["a"], [{ highlightDescription: "  " }])).toBe(
+      'Relationship "highlightArticles" needs "highlightDescription" for every record linked.',
     );
-    expect(validateEdgeFields(tensions, ["a"], undefined)).toBe(
-      'Relationship "tensionNpcs" needs "tensionDescription" for every record linked.',
+    expect(validateEdgeFields(highlights, ["a"], undefined)).toBe(
+      'Relationship "highlightArticles" needs "highlightDescription" for every record linked.',
     );
   });
 
   it("refuses unknown keys, wrong types, length mismatches and edge fields where none exist", () => {
-    expect(validateEdgeFields(tensions, ["a"], [{ tensionDescription: "x", mood: "y" }])).toBe(
-      'Relationship "tensionNpcs" has no edge field "mood". Edge fields: [tensionDescription].',
+    expect(validateEdgeFields(highlights, ["a"], [{ highlightDescription: "x", mood: "y" }])).toBe(
+      'Relationship "highlightArticles" has no edge field "mood". Edge fields: [highlightDescription].',
     );
-    expect(validateEdgeFields(tensions, ["a"], [{ tensionDescription: 3 }])).toBe(
-      'Edge field "tensionDescription" on relationship "tensionNpcs" must be a string.',
+    expect(validateEdgeFields(highlights, ["a"], [{ highlightDescription: 3 }])).toBe(
+      'Edge field "highlightDescription" on relationship "highlightArticles" must be a string.',
     );
-    expect(validateEdgeFields(tensions, ["a", "b"], [{ tensionDescription: "x" }])).toBe(
+    expect(validateEdgeFields(highlights, ["a", "b"], [{ highlightDescription: "x" }])).toBe(
       "edgeFields must have one entry per id in targetIds.",
     );
     expect(validateEdgeFields(location, ["a"], [{ x: 1 }])).toBe(
       'Relationship "happensAtLocation" has no edge fields.',
     );
-    expect(validateEdgeFields(tensions, ["a"], [{ tensionDescription: "ok" }])).toBeNull();
+    expect(validateEdgeFields(highlights, ["a"], [{ highlightDescription: "ok" }])).toBeNull();
   });
 });
 
 describe("validateTypedLink", () => {
-  const base = { entity: scene, id: "s1", labels: { a: "Vey", l1: "Inn" } };
+  const base = { entity: issue, id: "s1", labels: { a: "Vey", l1: "Inn" } };
 
   it("refuses an already-linked record, a missing one on unlink, duplicates and self links", () => {
     expect(
@@ -192,14 +193,14 @@ describe("validateTypedLink", () => {
     expect(
       validateTypedLink({ ...base, relationship: location, mode: "link", current: [], targetIds: ["x", "x"] }),
     ).toMatch(/more than once/);
-    const enabledBy = relationship({ name: "enabledByScenes", targetType: "scenes" });
+    const enabledBy = relationship({ name: "enabledByIssues", targetType: "issues" });
     expect(
       validateTypedLink({ ...base, relationship: enabledBy, mode: "link", current: [], targetIds: ["s1"] }),
     ).toMatch(/itself/);
   });
 
   it("applies the single-link rules", () => {
-    const single = { ...scene, singleRelationships: ["happensAtLocation"] };
+    const single = { ...issue, singleRelationships: ["happensAtLocation"] };
     expect(
       validateTypedLink({
         ...base,
@@ -219,7 +220,7 @@ describe("validateTypedLink", () => {
         current: [],
         targetIds: ["x", "y"],
       }),
-    ).toBe('Relationship "happensAtLocation" on scenes holds a single record; link exactly one.');
+    ).toBe('Relationship "happensAtLocation" on issues holds a single record; link exactly one.');
     expect(
       validateTypedLink({
         ...base,
@@ -230,7 +231,7 @@ describe("validateTypedLink", () => {
         targetIds: ["l1"],
       }),
     ).toBe(
-      'Relationship "happensAtLocation" on scenes holds a single record and cannot be cleared. Link a different record instead.',
+      'Relationship "happensAtLocation" on issues holds a single record and cannot be cleared. Link a different record instead.',
     );
   });
 });

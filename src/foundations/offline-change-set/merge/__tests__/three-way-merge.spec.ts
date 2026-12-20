@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { threeWayMerge } from "../three-way-merge";
 
 const resource = (attributes: Record<string, unknown>, relationships: Record<string, unknown> = {}) => ({
-  type: "npcs",
+  type: "articles",
   id: "n1",
   attributes,
   relationships,
@@ -130,27 +130,27 @@ describe("threeWayMerge", () => {
   });
 
   it("to-many relationship ids added or removed on only one side are applied", () => {
-    const ids = (...list: string[]) => ({ data: list.map((id) => ({ type: "factions", id })) });
+    const ids = (...list: string[]) => ({ data: list.map((id) => ({ type: "tags", id })) });
 
     const result = threeWayMerge({
-      base: resource({}, { factions: ids("f1", "f2") }),
-      mine: resource({}, { factions: ids("f1", "f3") }),
-      theirs: resource({}, { factions: ids("f1", "f2", "f4") }),
+      base: resource({}, { tags: ids("t1", "t2") }),
+      mine: resource({}, { tags: ids("t1", "t3") }),
+      theirs: resource({}, { tags: ids("t1", "t2", "t4") }),
       richTextFields: [],
     });
 
-    expect(result.changed).toEqual(["factions"]);
-    expect(result.relationships.factions).toEqual(ids("f1", "f4", "f3"));
+    expect(result.changed).toEqual(["tags"]);
+    expect(result.relationships.tags).toEqual(ids("t1", "t4", "t3"));
     expect(result.conflictFields).toEqual([]);
   });
 
   it("an unchanged to-many relationship is not in changed", () => {
-    const ids = (...list: string[]) => ({ data: list.map((id) => ({ type: "factions", id })) });
+    const ids = (...list: string[]) => ({ data: list.map((id) => ({ type: "tags", id })) });
 
     const result = threeWayMerge({
-      base: resource({}, { factions: ids("f1") }),
-      mine: resource({}, { factions: ids("f1") }),
-      theirs: resource({}, { factions: ids("f1", "f2") }),
+      base: resource({}, { tags: ids("t1") }),
+      mine: resource({}, { tags: ids("t1") }),
+      theirs: resource({}, { tags: ids("t1", "t2") }),
       richTextFields: [],
     });
 
@@ -185,25 +185,25 @@ describe("threeWayMerge", () => {
     expect(result.changed).toEqual([]);
   });
 
-  const link = (id: string, meta?: Record<string, unknown>) => ({ type: "factions", id, ...(meta ? { meta } : {}) });
+  const link = (id: string, meta?: Record<string, unknown>) => ({ type: "tags", id, ...(meta ? { meta } : {}) });
 
   it("edge props changed only on the device are applied", () => {
     const result = threeWayMerge({
-      base: resource({}, { factions: { data: [link("f1", { role: "ally" })] } }),
-      mine: resource({}, { factions: { data: [link("f1", { role: "enemy" })] } }),
-      theirs: resource({}, { factions: { data: [link("f1", { role: "ally" })] } }),
+      base: resource({}, { tags: { data: [link("t1", { role: "primary" })] } }),
+      mine: resource({}, { tags: { data: [link("t1", { role: "secondary" })] } }),
+      theirs: resource({}, { tags: { data: [link("t1", { role: "primary" })] } }),
       richTextFields: [],
     });
 
-    expect(result.changed).toEqual(["factions"]);
-    expect(result.relationships.factions).toEqual({ data: [link("f1", { role: "enemy" })] });
+    expect(result.changed).toEqual(["tags"]);
+    expect(result.relationships.tags).toEqual({ data: [link("t1", { role: "secondary" })] });
   });
 
   it("edge props changed only on the server are kept and not written", () => {
     const result = threeWayMerge({
-      base: resource({}, { factions: { data: [link("f1", { role: "ally" })] } }),
-      mine: resource({}, { factions: { data: [link("f1", { role: "ally" })] } }),
-      theirs: resource({}, { factions: { data: [link("f1", { role: "rival" })] } }),
+      base: resource({}, { tags: { data: [link("t1", { role: "primary" })] } }),
+      mine: resource({}, { tags: { data: [link("t1", { role: "primary" })] } }),
+      theirs: resource({}, { tags: { data: [link("t1", { role: "featured" })] } }),
       richTextFields: [],
     });
 
@@ -229,15 +229,15 @@ describe("threeWayMerge", () => {
 
   it("both sides changing the same link's props differently is not a conflict: the device's props win", () => {
     const result = threeWayMerge({
-      base: resource({}, { factions: { data: [link("f1", { role: "ally" })] } }),
-      mine: resource({}, { factions: { data: [link("f1", { role: "enemy" })] } }),
-      theirs: resource({}, { factions: { data: [link("f1", { role: "rival" })] } }),
+      base: resource({}, { tags: { data: [link("t1", { role: "primary" })] } }),
+      mine: resource({}, { tags: { data: [link("t1", { role: "secondary" })] } }),
+      theirs: resource({}, { tags: { data: [link("t1", { role: "featured" })] } }),
       richTextFields: [],
     });
 
     expect(result.conflictFields).toEqual([]);
-    expect(result.changed).toEqual(["factions"]);
-    expect(result.relationships.factions).toEqual({ data: [link("f1", { role: "enemy" })] });
+    expect(result.changed).toEqual(["tags"]);
+    expect(result.relationships.tags).toEqual({ data: [link("t1", { role: "secondary" })] });
   });
 
   it("a known relationship the server omits is empty: a link the server removed does not come back", () => {

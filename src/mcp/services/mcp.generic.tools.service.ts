@@ -109,7 +109,7 @@ export class McpGenericToolsService {
   async ping(ctx: McpUserContext): Promise<Record<string, unknown>> {
     const contributed = await Promise.all((this.statusContributions ?? []).map((c) => c.status(ctx)));
     return {
-      server: this.configService.get<ConfigMcpInterface>("mcp")?.serverName ?? "neural-erp",
+      server: this.configService.get<ConfigMcpInterface>("mcp")?.serverName ?? "nestjs-neo4jsonapi",
       version: readPackageVersion(),
       now: new Date().toISOString(),
       user: { userId: ctx.userId, companyId: ctx.companyId },

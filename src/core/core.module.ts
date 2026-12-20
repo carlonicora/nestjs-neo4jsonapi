@@ -19,7 +19,6 @@ import { BlockNoteModule } from "./blocknote/blocknote.module";
 import { CacheModule } from "./cache/cache.module";
 import { HealthModule } from "./health/health.module";
 import { CorsModule } from "./cors/cors.module";
-import { DebugModule } from "./debug/debug.module";
 import { EmailModule } from "./email/email.module";
 import { JsonApiModule } from "./jsonapi/jsonapi.module";
 import { LLMModule } from "./llm/llm.module";
@@ -73,7 +72,6 @@ function getCoreModules(queueIds: string[] = [], securityService?: Type<Security
     CorsModule.forRoot(),
     VersionModule.forRoot(),
     LoggingModule,
-    DebugModule,
     JsonApiModule.forRoot(),
     TracingModule.forRoot(),
     // 2. External service connections (Redis, Neo4j)
@@ -113,7 +111,6 @@ function getCoreModuleExports() {
     WebsocketModule,
     LLMModule,
     BlockNoteModule,
-    DebugModule,
     JsonApiModule,
     TracingModule,
     LoggingModule,
@@ -135,11 +132,11 @@ export interface CoreModuleOptions {
   /**
    * Optional custom SecurityService subclass.
    * When provided, the DI token SecurityService resolves to this subclass.
-   * Default undefined keeps the base SecurityService (neural-erp behavior unchanged).
+   * Default undefined keeps the base SecurityService (existing behavior unchanged).
    */
   securityService?: Type<SecurityService>;
   /** Optional custom AiSourceQueryProvider. Default keeps the generic
-   *  company-scoped behavior (neural-erp/phlow unchanged). */
+   *  company-scoped behavior (existing apps unchanged). */
   aiSourceQuery?: Type<AiSourceQueryProvider>;
   /** Set false to skip the library migrator (app provides its own). Default true. */
   migrator?: boolean;

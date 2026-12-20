@@ -74,12 +74,12 @@ describe("ChunkerService.extractNotes", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   it("md returns the file text verbatim", async () => {
-    const content = "# Old Hobb\n\nHe knows where the *ledger* is.\n";
-    const filePath = writeFixture("hobb.md", content);
+    const content = "# Ada Lovelace\n\nShe wrote the first *program*.\n";
+    const filePath = writeFixture("ada.md", content);
 
-    const notes = await makeService().extractNotes({ filePath, fileType: "md", title: "Hobb notes.md" });
+    const notes = await makeService().extractNotes({ filePath, fileType: "md", title: "Ada notes.md" });
 
-    expect(notes).toEqual([{ path: "Hobb notes.md", text: content }]);
+    expect(notes).toEqual([{ path: "Ada notes.md", text: content }]);
   });
 
   it("zip of md + docx + png returns two notes and one skipped image", async () => {
@@ -98,21 +98,21 @@ describe("ChunkerService.extractNotes", () => {
   });
 
   it("zip of csv + html returns both as notes with their whole text", async () => {
-    const csv = "name,role\nOld Hobb,fence\n";
-    const html = "<h1>Hobb</h1><p>He knows where the ledger is.</p>";
-    const filePath = writeFixture("vault-text.zip", await zipOf({ "npcs.csv": csv, "hobb.html": html }));
+    const csv = "name,role\nAda Lovelace,author\n";
+    const html = "<h1>Ada</h1><p>She wrote the first program.</p>";
+    const filePath = writeFixture("vault-text.zip", await zipOf({ "authors.csv": csv, "ada.html": html }));
 
     const notes = await makeService().extractNotes({ filePath, fileType: "zip", title: "vault.zip" });
 
     expect(notes).toEqual([
-      { path: "vault.zip/npcs.csv", text: csv },
-      { path: "vault.zip/hobb.html", text: html },
+      { path: "vault.zip/authors.csv", text: csv },
+      { path: "vault.zip/ada.html", text: html },
     ]);
   });
 
   it("json, jsonl and htm uploads are read whole as plain text", async () => {
     const cases: Array<[string, string]> = [
-      ["json", '{"name":"Old Hobb"}'],
+      ["json", '{"name":"Ada Lovelace"}'],
       ["jsonl", '{"a":1}\n{"b":2}\n'],
       ["htm", "<p>ledger</p>"],
     ];
@@ -159,7 +159,7 @@ describe("ChunkerService.extractNotes", () => {
   });
 
   it("zip with only images returns only skipped notes", async () => {
-    const filePath = writeFixture("vault-images.zip", await zipOf({ "map.png": PNG_BYTES, "npc.jpg": PNG_BYTES }));
+    const filePath = writeFixture("vault-images.zip", await zipOf({ "map.png": PNG_BYTES, "author.jpg": PNG_BYTES }));
 
     const notes = await makeService().extractNotes({ filePath, fileType: "zip", title: "vault.zip" });
 

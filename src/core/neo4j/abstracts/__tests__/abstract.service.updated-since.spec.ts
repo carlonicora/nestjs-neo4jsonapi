@@ -42,8 +42,8 @@ describe("AbstractService.findByRelated with updatedSince", () => {
     const { service, repository } = buildSut();
 
     await service.findByRelated({
-      relationship: "campaign" as never,
-      id: "campaign-1",
+      relationship: "project" as never,
+      id: "project-1",
       query: { updatedSince: "2026-10-31T10:00:00.000Z", fetchAll: "true" },
       fetchAll: true,
     });
@@ -56,7 +56,7 @@ describe("AbstractService.findByRelated with updatedSince", () => {
   it("passes no updatedSince when the query has none", async () => {
     const { service, repository } = buildSut();
 
-    await service.findByRelated({ relationship: "campaign" as never, id: "campaign-1", query: {} });
+    await service.findByRelated({ relationship: "project" as never, id: "project-1", query: {} });
 
     expect(repository.findByRelated.mock.calls[0][0].updatedSince).toBeUndefined();
   });

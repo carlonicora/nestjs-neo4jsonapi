@@ -116,7 +116,7 @@ describe("PlannerNodeService", () => {
 
   describe("usage attribution", () => {
     beforeEach(() => {
-      modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+      modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
     });
 
     it("bills the planner call to the run's scope root, translated to its Neo4j label", async () => {
@@ -129,14 +129,14 @@ describe("PlannerNodeService", () => {
       });
 
       await service.execute({
-        state: { userModuleIds: [], chatHistory: [], rawQuestion: "q", scopeId: "campaign-1", scopeType: "campaigns" },
+        state: { userModuleIds: [], chatHistory: [], rawQuestion: "q", scopeId: "project-1", scopeType: "projects" },
       } as any);
 
       expect(llm.call).toHaveBeenCalledWith(
         expect.objectContaining({
           tokenUsageType: "responder",
-          relationshipId: "campaign-1",
-          relationshipType: "Campaign",
+          relationshipId: "project-1",
+          relationshipType: "Project",
         }),
       );
     });

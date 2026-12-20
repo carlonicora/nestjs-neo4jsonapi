@@ -10,7 +10,7 @@ import { modelRegistry } from "../../../common/registries/registry";
 
 // `attachBoundContent` resolves the BOUND_TO target label from the model
 // registry, which no host app has populated inside a unit test.
-modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
 
 const COMPLETED_RESULT = {
   kind: "completed" as const,
@@ -281,7 +281,7 @@ describe("AssistantService — operator turns", () => {
     });
 
     it("binds the thread through bindContent, never through the generic create's relationships", async () => {
-      // Passing `content` to createFromDTO validates the campaign id against
+      // Passing `content` to createFromDTO validates the project id against
       // the placeholder Assistant model and 400s with "One or more related
       // nodes do not exist." — the responder path binds after create, so must this.
       const { service, repo } = buildSut();
@@ -290,12 +290,12 @@ describe("AssistantService — operator turns", () => {
         companyId: "c",
         userId: "u",
         firstMessage: "go",
-        boundContent: { type: "campaigns", id: "camp-1" },
+        boundContent: { type: "projects", id: "proj-1" },
       });
       expect(createSpy).toHaveBeenCalledTimes(1);
       expect(createSpy.mock.calls[0][0].data.relationships).toBeUndefined();
       expect(repo.bindContent).toHaveBeenCalledWith(
-        expect.objectContaining({ targetLabel: "Campaign", targetId: "camp-1" }),
+        expect.objectContaining({ targetLabel: "Project", targetId: "proj-1" }),
       );
     });
 
@@ -684,7 +684,7 @@ describe("AssistantService — operator turns", () => {
       // back normally with nothing written. `executed` would tell the user an
       // action happened that did not.
       const { service, assistantActionRepo, assistantMessages } = buildSut({
-        resumeResult: { ...COMPLETED_RESULT, actionError: 'A npcs record with id "ghost" was not found.' },
+        resumeResult: { ...COMPLETED_RESULT, actionError: 'A articles record with id "ghost" was not found.' },
       });
 
       const result = await service.resolveAction({ actionId: "act-1", approved: true });
@@ -706,7 +706,7 @@ describe("AssistantService — operator turns", () => {
       // action, so the resume returns pending_approval. The refused action is
       // still a failure — reading actionError only off `completed` lost it.
       const { service, assistantActionRepo } = buildSut({
-        resumeResult: { ...PENDING_RESULT, actionError: 'A npcs record with id "ghost" was not found.' },
+        resumeResult: { ...PENDING_RESULT, actionError: 'A articles record with id "ghost" was not found.' },
       });
 
       await service.resolveAction({ actionId: "act-1", approved: true });
@@ -771,12 +771,12 @@ describe("AssistantService — operator turns", () => {
       makePersistedAction({
         toolName: "create_entity",
         toolArgs: JSON.stringify({
-          type: "npcs",
+          type: "articles",
           fields: { name: "Marcus", description: "# Old", rank: 3, title: "" },
-          relationships: { related: "npc-2" },
+          relationships: { related: "article-2" },
         }),
         proposal: JSON.stringify({
-          type: "npcs",
+          type: "articles",
           attributes: { name: "Marcus", description: "[doc]", rank: 3, title: "" },
           editable: { name: "text", description: "richtext", title: "text" },
         }),
@@ -831,17 +831,17 @@ describe("AssistantService — operator turns", () => {
       const stored = (assistantActionRepo.updateApprovedCall as any).mock.calls[0][0];
       expect(stored.id).toBe("act-1");
       expect(JSON.parse(stored.toolArgs)).toEqual({
-        type: "npcs",
+        type: "articles",
         fields: {
           name: "Marcus the Bold",
           description: '[{"type":"paragraph","content":[{"type":"text","text":"Bold."}]}]',
           rank: 3,
           title: "",
         },
-        relationships: { related: "npc-2" },
+        relationships: { related: "article-2" },
       });
       expect(JSON.parse(stored.proposal)).toEqual({
-        type: "npcs",
+        type: "articles",
         attributes: {
           name: "Marcus the Bold",
           description: '[{"type":"paragraph","content":[{"type":"text","text":"Bold."}]}]',
@@ -879,7 +879,7 @@ describe("AssistantService — operator turns", () => {
 
     it("marks the action failed when the edited call is refused by the tool", async () => {
       const { service, assistantActionRepo } = buildSut({
-        resumeResult: { ...COMPLETED_RESULT, actionError: 'Field "name" on npcs expects string.' },
+        resumeResult: { ...COMPLETED_RESULT, actionError: 'Field "name" on articles expects string.' },
       });
       (assistantActionRepo.findById as any).mockResolvedValue(createAction());
       await service.resolveAction({ actionId: "act-1", approved: true, edits: { name: "Zed" } });
@@ -892,7 +892,7 @@ describe("AssistantService — operator turns", () => {
         toolArgs: JSON.stringify({
           type: "scenes",
           id: "S",
-          relationship: "tensionNpcs",
+          relationship: "relatedArticles",
           targetIds: ["Z"],
           edgeFields: [{ tensionDescription: "Wants" }],
         }),
@@ -916,7 +916,7 @@ describe("AssistantService — operator turns", () => {
       expect(JSON.parse(stored.toolArgs)).toEqual({
         type: "scenes",
         id: "S",
-        relationship: "tensionNpcs",
+        relationship: "relatedArticles",
         targetIds: ["Z"],
         edgeFields: [{ tensionDescription: "Edited" }],
       });
@@ -961,14 +961,14 @@ describe("AssistantService — operator turns", () => {
       threadId: "asst-9:um-9",
       ownerId: "owner-9",
       userModuleIds: JSON.stringify(["mod-9"]),
-      contentScope: JSON.stringify({ contentId: "camp-9", contentType: "campaigns" }),
+      contentScope: JSON.stringify({ contentId: "proj-9", contentType: "projects" }),
     };
 
     it("expires the action, acts as the thread owner and settles the run with the scope buildTurnContext builds", async () => {
       const { service, operator, assistantActionRepo, clsService, graphCatalog } = buildSut();
       (graphCatalog.getEntityDetail as any).mockImplementation((type: string) => ({
         type,
-        scope: { path: [], rootType: "campaigns", rootLabel: "Campaign" },
+        scope: { path: [], rootType: "projects", rootLabel: "Project" },
       }));
 
       await service.expireAndSettleAction(row);
@@ -981,8 +981,8 @@ describe("AssistantService — operator turns", () => {
         companyId: "c-9",
         userId: "owner-9",
         userModuleIds: ["mod-9"],
-        scopeId: "camp-9",
-        scopeType: "campaigns",
+        scopeId: "proj-9",
+        scopeType: "projects",
       });
       // The owner-checked read returns nothing without a request user.
       expect(assistantActionRepo.findById).not.toHaveBeenCalled();

@@ -5,7 +5,7 @@ import { AssistantService } from "../services/assistant.service";
 
 // The bound-content path resolves the target's Neo4j label from the global
 // model registry, which no host app has populated inside a unit test.
-modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
 
 const DEFAULT_TRACE = {
   planner: {
@@ -23,7 +23,7 @@ const blocksWithOneMention = [
     type: "paragraph",
     content: [
       { type: "text", text: "tell me about ", styles: {} },
-      { type: "mention", props: { id: "npc-1", entityType: "npcs", alias: "One" } },
+      { type: "mention", props: { id: "article-1", entityType: "articles", alias: "One" } },
     ],
   },
 ];
@@ -59,7 +59,7 @@ function makePersistedMessage(overrides: Partial<any> = {}) {
   };
 }
 
-describe("AssistantService — campaign binding, mentions and pinned focus", () => {
+describe("AssistantService — project binding, mentions and pinned focus", () => {
   const buildSut = (
     options: {
       dataLimitsProvider?: { forBoundContent: ReturnType<typeof vi.fn> };
@@ -123,7 +123,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       set: vi.fn(),
     } as any;
 
-    // "campaigns" is the compiled scope root (empty hop path); everything else
+    // "projects" is the compiled scope root (empty hop path); everything else
     // sits one hop below it.
     const graphCatalog = {
       // Every type is catalogued here, so a bound record's type is used as it is.
@@ -139,18 +139,18 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
         nodeName: type,
         labelName: type,
         scope:
-          type === "campaigns"
-            ? { rootType: "campaigns", rootLabel: "Campaign", path: [] }
+          type === "projects"
+            ? { rootType: "projects", rootLabel: "Project", path: [] }
             : {
-                rootType: "campaigns",
-                rootLabel: "Campaign",
+                rootType: "projects",
+                rootLabel: "Project",
                 path: [
                   {
-                    key: "campaign",
+                    key: "project",
                     cypherLabel: "PART_OF",
                     cypherDirection: "out",
-                    targetLabel: "Campaign",
-                    targetType: "campaigns",
+                    targetLabel: "Project",
+                    targetType: "projects",
                   },
                 ],
               },
@@ -169,13 +169,13 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
     } as any;
 
     const mentions = {
-      extract: vi.fn(() => [{ type: "npcs", id: "npc-1", alias: "One" }]),
+      extract: vi.fn(() => [{ type: "articles", id: "article-1", alias: "One" }]),
       validate: vi.fn(async ({ mentions: found }: any) => found),
     } as any;
 
     const blockNote = {
       convertToMarkdown: vi.fn(({ preserveMentions }: any) =>
-        preserveMentions ? "tell me about [One](mention://npcs/npc-1)" : "tell me about One",
+        preserveMentions ? "tell me about [One](mention://articles/article-1)" : "tell me about One",
       ),
     } as any;
 
@@ -234,11 +234,11 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       companyId: "c",
       userId: "u",
       firstMessage: "hello",
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     expect(repo.bindContent).toHaveBeenCalledWith(
-      expect.objectContaining({ targetLabel: "Campaign", targetId: "camp-1" }),
+      expect.objectContaining({ targetLabel: "Project", targetId: "proj-1" }),
     );
   });
 
@@ -250,11 +250,11 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       companyId: "c",
       userId: "u",
       firstMessage: messageWithOneMention,
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     const stored = assistantMessages.createFromDTO.mock.calls[0][0].data.attributes.content;
-    expect(stored).toContain("[One](mention://npcs/npc-1)");
+    expect(stored).toContain("[One](mention://articles/article-1)");
   });
 
   it("links validated mentions as REFERENCES on the USER message and pins them as focus", async () => {
@@ -265,13 +265,13 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       companyId: "c",
       userId: "u",
       firstMessage: messageWithOneMention,
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     expect(assistantMessageRepo.linkReferences).toHaveBeenCalledWith(
-      expect.objectContaining({ references: [expect.objectContaining({ type: "npcs", id: "npc-1" })] }),
+      expect.objectContaining({ references: [expect.objectContaining({ type: "articles", id: "article-1" })] }),
     );
-    expect(responder.run).toHaveBeenCalledWith(expect.objectContaining({ scopeId: "camp-1", scopeType: "campaigns" }));
+    expect(responder.run).toHaveBeenCalledWith(expect.objectContaining({ scopeId: "proj-1", scopeType: "projects" }));
   });
 
   it("hydrates a pinned mention as a focus record on the very first turn", async () => {
@@ -282,12 +282,12 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       companyId: "c",
       userId: "u",
       firstMessage: messageWithOneMention,
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     const sys = responder.run.mock.calls[0][0].messages.find((m: any) => m.type === AgentMessageType.System);
     expect(sys).toBeDefined();
-    expect(sys.content).toContain('"id": "npc-1"');
+    expect(sys.content).toContain('"id": "article-1"');
     expect(sys.content).toContain("The user named some of these entities explicitly");
   });
 
@@ -297,12 +297,12 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       makePersistedMessage({ id: "a0", role: "assistant", content: "answer", position: 1 }),
     ]);
     assistantMessageRepo.findReferencedTypeIdPairs.mockResolvedValue([
-      { messageId: "a0", type: "npcs", id: "npc-leak" },
+      { messageId: "a0", type: "articles", id: "article-leak" },
     ]);
     scopeGuard.filter.mockResolvedValue([]);
     (service as any).repository.findById = vi.fn(async () => ({
       ...makePersistedAssistant(),
-      content: { type: "campaigns", id: "camp-1" },
+      content: { type: "projects", id: "proj-1" },
     }));
 
     await service.appendMessage({
@@ -313,7 +313,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
     });
 
     expect(scopeGuard.filter).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "npcs", ctx: expect.objectContaining({ scopeId: "camp-1" }) }),
+      expect.objectContaining({ type: "articles", ctx: expect.objectContaining({ scopeId: "proj-1" }) }),
     );
     const sys = responder.run.mock.calls[0][0].messages.find((m: any) => m.type === AgentMessageType.System);
     expect(sys).toBeUndefined();
@@ -322,7 +322,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
   it("findByBoundContent walks the BOUND_TO edge with the label resolved from the model registry", async () => {
     const { service, repo } = buildSut();
 
-    await service.findByBoundContent({ boundType: "campaigns", boundId: "camp-1", query: { page: 1 } });
+    await service.findByBoundContent({ boundType: "projects", boundId: "proj-1", query: { page: 1 } });
 
     // findByRelatedEdge, not findByRelated: the `content` relationship is
     // polymorphic, so the target label cannot be derived from the descriptor.
@@ -330,8 +330,8 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
       expect.objectContaining({
         cypherLabel: "BOUND_TO",
         cypherDirection: "out",
-        relatedLabel: "Campaign",
-        relatedId: "camp-1",
+        relatedLabel: "Project",
+        relatedId: "proj-1",
       }),
     );
   });
@@ -347,7 +347,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
   describe("bound-content data limits, bind guard and inline entity links", () => {
     it("merges the data limits provider result into a bound turn's responder dataLimits", async () => {
       const dataLimitsProvider = {
-        forBoundContent: vi.fn(async () => ({ proceedingId: "p1", judgementIds: ["j1"] })),
+        forBoundContent: vi.fn(async () => ({ folderId: "p1", documentIds: ["j1"] })),
       };
       const { service, responder } = buildSut({ dataLimitsProvider });
       vi.spyOn(service as any, "createFromDTO").mockResolvedValue(undefined);
@@ -356,25 +356,25 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
         companyId: "c",
         userId: "u",
         firstMessage: "hello",
-        boundContent: { type: "campaigns", id: "camp-1" },
+        boundContent: { type: "projects", id: "proj-1" },
       });
 
       expect(dataLimitsProvider.forBoundContent).toHaveBeenCalledWith({
-        type: "campaigns",
-        id: "camp-1",
+        type: "projects",
+        id: "proj-1",
         userId: "u",
         companyId: "c",
       });
       expect(responder.run).toHaveBeenCalledWith(
         expect.objectContaining({
-          dataLimits: expect.objectContaining({ proceedingId: "p1", judgementIds: ["j1"] }),
+          dataLimits: expect.objectContaining({ folderId: "p1", documentIds: ["j1"] }),
         }),
       );
     });
 
     it("passes the same dataLimits to operator.run for a bound operator turn", async () => {
       const dataLimitsProvider = {
-        forBoundContent: vi.fn(async () => ({ proceedingId: "p1", judgementIds: ["j1"] })),
+        forBoundContent: vi.fn(async () => ({ folderId: "p1", documentIds: ["j1"] })),
       };
       const { service, operator } = buildSut({ dataLimitsProvider });
       vi.spyOn(service as any, "createFromDTO").mockResolvedValue(undefined);
@@ -383,19 +383,19 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
         companyId: "c",
         userId: "u",
         firstMessage: "hello",
-        boundContent: { type: "campaigns", id: "camp-1" },
+        boundContent: { type: "projects", id: "proj-1" },
       });
 
       expect(operator.run).toHaveBeenCalledWith(
         expect.objectContaining({
-          dataLimits: expect.objectContaining({ proceedingId: "p1", judgementIds: ["j1"] }),
+          dataLimits: expect.objectContaining({ folderId: "p1", documentIds: ["j1"] }),
         }),
       );
     });
 
     it("does not call the provider for an unbound turn", async () => {
       const dataLimitsProvider = {
-        forBoundContent: vi.fn(async () => ({ proceedingId: "p1", judgementIds: ["j1"] })),
+        forBoundContent: vi.fn(async () => ({ folderId: "p1", documentIds: ["j1"] })),
       };
       const { service, responder } = buildSut({ dataLimitsProvider });
       vi.spyOn(service as any, "createFromDTO").mockResolvedValue(undefined);
@@ -404,8 +404,8 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
 
       expect(dataLimitsProvider.forBoundContent).not.toHaveBeenCalled();
       const dataLimits = responder.run.mock.calls[0][0].dataLimits;
-      expect(dataLimits).not.toHaveProperty("proceedingId");
-      expect(dataLimits).not.toHaveProperty("judgementIds");
+      expect(dataLimits).not.toHaveProperty("folderId");
+      expect(dataLimits).not.toHaveProperty("documentIds");
     });
 
     it("attachBoundContent refuses when the bind guard says no", async () => {
@@ -418,7 +418,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
           companyId: "c",
           userId: "u",
           firstMessage: "hello",
-          boundContent: { type: "campaigns", id: "camp-1" },
+          boundContent: { type: "projects", id: "proj-1" },
         })
         .then(
           () => undefined,
@@ -427,7 +427,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
 
       expect(error).toBeDefined();
       expect(error.getStatus()).toBe(403);
-      expect(bindGuard.canBind).toHaveBeenCalledWith({ type: "campaigns", id: "camp-1", userId: "u", companyId: "c" });
+      expect(bindGuard.canBind).toHaveBeenCalledWith({ type: "projects", id: "proj-1", userId: "u", companyId: "c" });
       expect(repo.bindContent).not.toHaveBeenCalled();
       // A refused bind must not leave an unbound thread behind.
       expect(create).not.toHaveBeenCalled();
@@ -443,7 +443,7 @@ describe("AssistantService — campaign binding, mentions and pinned focus", () 
           companyId: "c",
           userId: "u",
           firstMessage: "hello",
-          boundContent: { type: "campaigns", id: "camp-1" },
+          boundContent: { type: "projects", id: "proj-1" },
         })
         .then(
           () => undefined,

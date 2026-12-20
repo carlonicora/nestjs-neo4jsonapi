@@ -55,14 +55,14 @@ describe("BlogCategoryTranslationRepository", () => {
   });
 
   it("findSlugsWithPrefix filters by language", async () => {
-    neo4jService.readMany.mockResolvedValue([{ slug: "game-prep" }] as any);
+    neo4jService.readMany.mockResolvedValue([{ slug: "getting-started" }] as any);
 
-    const slugs = await repo.findSlugsWithPrefix({ language: "it", prefix: "game-prep" });
+    const slugs = await repo.findSlugsWithPrefix({ language: "it", prefix: "getting-started" });
 
     expect(captured.query).toContain("blogCategoryTranslation.language = $language");
     expect(captured.query).toContain("STARTS WITH $prefix");
-    expect(captured.queryParams).toMatchObject({ language: "it", prefix: "game-prep" });
-    expect(slugs).toEqual(["game-prep"]);
+    expect(captured.queryParams).toMatchObject({ language: "it", prefix: "getting-started" });
+    expect(slugs).toEqual(["getting-started"]);
   });
 
   it("findOriginal finds the original of a category", async () => {

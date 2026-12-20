@@ -543,9 +543,9 @@ describe("DriftSearchService", () => {
         question: "Test",
         attribution: {
           tokenUsageType: "responder",
-          scopeId: "campaign-1",
-          scopeType: "campaigns",
-          scopeLabel: "Campaign",
+          scopeId: "project-1",
+          scopeType: "projects",
+          scopeLabel: "Project",
           assistantId: "assistant-1",
         },
       });
@@ -557,9 +557,9 @@ describe("DriftSearchService", () => {
           expect.objectContaining({
             state: expect.objectContaining({
               tokenUsageType: "responder",
-              scopeId: "campaign-1",
-              scopeType: "campaigns",
-              scopeLabel: "Campaign",
+              scopeId: "project-1",
+              scopeType: "projects",
+              scopeLabel: "Project",
               assistantId: "assistant-1",
             }),
           }),
@@ -581,11 +581,11 @@ describe("DriftSearchService", () => {
     it("forwards the attribution through quickSearch too", async () => {
       driveToEnd();
 
-      await service.quickSearch({ question: "Test", attribution: { scopeId: "campaign-1", scopeLabel: "Campaign" } });
+      await service.quickSearch({ question: "Test", attribution: { scopeId: "project-1", scopeLabel: "Project" } });
 
       expect(hydeNode.execute).toHaveBeenCalledWith(
         expect.objectContaining({
-          state: expect.objectContaining({ scopeId: "campaign-1", scopeLabel: "Campaign" }),
+          state: expect.objectContaining({ scopeId: "project-1", scopeLabel: "Project" }),
         }),
       );
     });
@@ -647,7 +647,7 @@ describe("DriftSearchService", () => {
     it("does not warn on a billable run", async () => {
       driveToEnd();
 
-      await service.search({ question: "Test", attribution: { scopeId: "campaign-1", scopeLabel: "Campaign" } });
+      await service.search({ question: "Test", attribution: { scopeId: "project-1", scopeLabel: "Project" } });
 
       expect(logger.warn).not.toHaveBeenCalled();
     });

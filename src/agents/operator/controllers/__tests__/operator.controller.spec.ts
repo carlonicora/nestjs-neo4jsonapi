@@ -144,23 +144,23 @@ describe("OperatorController", () => {
     it("binds the thread to the scope sent in relationships.content", async () => {
       // The route used to read only `data.attributes`, so the thread got no
       // BOUND_TO edge and the write tools created records outside the caller's
-      // campaign. `resolveBoundContent` validates the polymorphic type against
+      // project. `resolveBoundContent` validates the polymorphic type against
       // the model registry, so the target must be registered as at runtime.
-      modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as never);
+      modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as never);
 
       await ctl.create(
         {
           data: {
             type: assistantMeta.type,
             attributes: { content: "hello" },
-            relationships: { content: { data: { type: "campaigns", id: "c1" } } },
+            relationships: { content: { data: { type: "projects", id: "c1" } } },
           },
         } as any,
         req,
       );
 
       expect(assistants.createWithFirstMessageOperator).toHaveBeenCalledWith(
-        expect.objectContaining({ boundContent: { type: "campaigns", id: "c1" } }),
+        expect.objectContaining({ boundContent: { type: "projects", id: "c1" } }),
       );
     });
 
@@ -297,7 +297,7 @@ describe("OperatorController", () => {
         status: 404,
       });
       expect(assistants.createWithFirstMessageOperator).not.toHaveBeenCalled();
-      // 404, never 402 — a payment-required answer tells an AI-free GM that AI
+      // 404, never 402 — a payment-required answer tells an AI-free customer that AI
       // exists. The credit check must not even be reached.
       expect(validator.validateCredits).not.toHaveBeenCalled();
     });
@@ -344,7 +344,7 @@ describe("OperatorController", () => {
   });
 
   describe("AI gate (INTERACTIVE_CREDIT_VALIDATOR seam)", () => {
-    // a360ai binds only the interactive token: ingestion keeps reading
+    // An app may bind only the interactive token: ingestion keeps reading
     // CREDIT_VALIDATOR (unbound), the interactive routes read this one.
     it("POST /operator throws NotFoundException when only the interactive validator is bound and AI is off", async () => {
       const interactive = { validateCredits: vi.fn(), isAiEnabled: vi.fn(async () => false) };

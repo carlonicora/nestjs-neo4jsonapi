@@ -16,11 +16,11 @@ describe("humanizeTool", () => {
   });
   it("renders read_entity with the entity's label when it is known", () => {
     const labels = new Map([["abc-1", "Fabio"]]);
-    expect(humanizeTool("read_entity", { type: "npcs", id: "abc-1" }, labels)).toBe("Reading npcs · Fabio");
+    expect(humanizeTool("read_entity", { type: "articles", id: "abc-1" }, labels)).toBe("Reading articles · Fabio");
   });
   it("renders read_entity without the id when no label is known", () => {
-    expect(humanizeTool("read_entity", { type: "npcs", id: "b415af20-21c3-4e22-a3b5-40ffbde5a03d" })).toBe(
-      "Reading npcs",
+    expect(humanizeTool("read_entity", { type: "articles", id: "b415af20-21c3-4e22-a3b5-40ffbde5a03d" })).toBe(
+      "Reading articles",
     );
   });
   it("renders traverse from the tool's real input keys", () => {
@@ -43,7 +43,7 @@ describe("collectEntityLabels", () => {
   it("harvests id → summary from a resolve_entity result", () => {
     const labels = new Map<string, string>();
     collectEntityLabels(
-      { matchMode: "exact", items: [{ type: "npcs", id: "abc-1", summary: "Fabio", score: 3 }] },
+      { matchMode: "exact", items: [{ type: "articles", id: "abc-1", summary: "Fabio", score: 3 }] },
       labels,
     );
     expect(labels.get("abc-1")).toBe("Fabio");
@@ -59,15 +59,15 @@ describe("collectEntityLabels", () => {
     const labels = new Map<string, string>();
     collectEntityLabels(
       {
-        id: "npc-1",
-        type: "npcs",
+        id: "article-1",
+        type: "articles",
         fields: { name: "Fabio" },
-        related: { locations: [{ id: "loc-1", type: "locations", summary: "The Rusty Anchor" }] },
+        related: { locations: [{ id: "loc-1", type: "locations", summary: "Harbour Office" }] },
       },
       labels,
     );
-    expect(labels.get("npc-1")).toBe("Fabio");
-    expect(labels.get("loc-1")).toBe("The Rusty Anchor");
+    expect(labels.get("article-1")).toBe("Fabio");
+    expect(labels.get("loc-1")).toBe("Harbour Office");
   });
 
   it("ignores a summary that is just the id", () => {

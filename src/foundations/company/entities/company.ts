@@ -98,11 +98,10 @@ export const CompanyDescriptor = defineEntity<Company>()({
     name: { type: "string", required: true, sortable: true },
     logo: { type: "string" },
     logoUrl: { type: "string" },
-    // DELIBERATELY still serialised. Sibling applications (neural-erp, phlow) read
-    // this attribute off the wire to drive their subscription banner
-    // (`CommonSidebar.tsx`), so excluding it here would silently break them.
-    // Applications that do not want it on their wire exclude it in their own
-    // extension descriptor (a360ai does exactly that).
+    // DELIBERATELY still serialised. Consumer applications may read this
+    // attribute off the wire to drive their subscription banner, so excluding
+    // it here would silently break them. Applications that do not want it on
+    // their wire exclude it in their own extension descriptor.
     isActiveSubscription: { type: "boolean" },
     // Internal only: identifies the owning/admin account. Never belongs on the wire
     // (it leaks a user's email to every company reader) and has zero wire consumers

@@ -96,50 +96,52 @@ describe("EntityFactory.createGraphList — pattern-comprehension rows", () => {
   it("maps item maps with nested to-one and to-many includes, recursively, without mixing items", () => {
     modelRegistry.register(model("user", "User"));
     modelRegistry.register(
-      model("npc", "Npc", {
+      model("author", "Author", {
         single: [{ nodeName: "user", relationshipName: "owner" }],
         many: [{ nodeName: "user", relationshipName: "user" }],
       }),
     );
-    modelRegistry.register(model("turn", "Turn", { single: [{ nodeName: "npc", relationshipName: "npc" }] }));
-    const round = model("round", "Round", {
-      many: [{ nodeName: "turn", relationshipName: "turns", readAs: "list" }],
+    modelRegistry.register(
+      model("comment", "Comment", { single: [{ nodeName: "author", relationshipName: "author" }] }),
+    );
+    const article = model("article", "Article", {
+      many: [{ nodeName: "comment", relationshipName: "comments", readAs: "list" }],
     });
-    modelRegistry.register(round);
+    modelRegistry.register(article);
 
     const [entity] = factory.createGraphList({
-      model: round,
+      model: article,
       records: [
         makeRecord({
-          round: node("Round", "r1"),
-          round_turns: [
+          article: node("Article", "r1"),
+          article_comments: [
             {
-              node: node("Turn", "t1"),
-              npc: {
-                node: node("Npc", "n1"),
+              node: node("Comment", "t1"),
+              author: {
+                node: node("Author", "n1"),
                 owner: node("User", "u-owner-1"),
                 user: [node("User", "u-a"), node("User", "u-b")],
               },
             },
             {
-              node: node("Turn", "t2"),
-              npc: { node: node("Npc", "n2"), owner: null, user: [] },
+              node: node("Comment", "t2"),
+              author: { node: node("Author", "n2"), owner: null, user: [] },
             },
-            { node: node("Turn", "t3"), npc: null },
+            { node: node("Comment", "t3"), author: null },
           ],
         }),
       ],
     });
 
-    expect(ids(entity.turns)).toEqual(["t1", "t2", "t3"]);
-    const [t1, t2, t3] = entity.turns;
-    expect(t1.npc.id).toBe("n1");
-    expect(t1.npc.owner.id).toBe("u-owner-1");
-    expect(ids(t1.npc.user)).toEqual(["u-a", "u-b"]);
-    expect(t2.npc.id).toBe("n2");
-    expect(t2.npc.owner).toBeUndefined();
-    expect(t2.npc.user).toBeUndefined();
-    expect(t3.npc).toBeUndefined();
+    expect(ids(entity.comments)).toEqual(["t1", "t2", "t3"]);
+    const [t1, t2, t3] = entity.comments;
+    expect(t1.author.id).toBe("n1");
+    expect(t1.author.owner.id).toBe("u-owner-1");
+    expect(ids(t1.author.user)).toEqual(["u-a", "u-b"]);
+    expect(t2.author.id).toBe("n2");
+    expect(t2.author.owner).toBeUndefined();
+    expect(t2.author.user).toBeUndefined();
+    expect(t3.author).toBeUndefined();
   });
 
   it('ignores a list column on a relationship without readAs: "list", as before', () => {
@@ -156,43 +158,43 @@ describe("EntityFactory.createGraphList — pattern-comprehension rows", () => {
   });
 
   it('without readAs: "list", sets EdgeProps on the related entity from its own collection column, as before', () => {
-    modelRegistry.register(model("turn", "Turn"));
-    const round = model("round", "Round", { many: [{ nodeName: "turn", relationshipName: "turn" }] });
-    modelRegistry.register(round);
+    modelRegistry.register(model("comment", "Comment"));
+    const article = model("article", "Article", { many: [{ nodeName: "comment", relationshipName: "comment" }] });
+    modelRegistry.register(article);
 
     const [entity] = factory.createGraphList({
-      model: round,
+      model: article,
       records: [
         makeRecord({
-          round: node("Round", "r1"),
-          round_turn: node("Turn", "t1"),
-          round_turn_edgePropsCollection: [{ nodeId: "t1", edgeProps: { isFirst: true } }],
+          article: node("Article", "r1"),
+          article_comment: node("Comment", "t1"),
+          article_comment_edgePropsCollection: [{ nodeId: "t1", edgeProps: { isFirst: true } }],
         }),
       ],
     });
 
-    expect(entity.turnEdgeProps).toEqual({ t1: { isFirst: true } });
-    expect(entity.turn[0].EdgeProps).toEqual({ t1: { isFirst: true } });
+    expect(entity.commentEdgeProps).toEqual({ t1: { isFirst: true } });
+    expect(entity.comment[0].EdgeProps).toEqual({ t1: { isFirst: true } });
   });
 
   it("keeps the edge props of every related node, whatever the includes", () => {
     modelRegistry.register(model("user", "User"));
-    modelRegistry.register(model("turn", "Turn", { single: [{ nodeName: "user", relationshipName: "owner" }] }));
-    const round = model("round", "Round", {
-      many: [{ nodeName: "turn", relationshipName: "turn", readAs: "list" }],
+    modelRegistry.register(model("comment", "Comment", { single: [{ nodeName: "user", relationshipName: "owner" }] }));
+    const article = model("article", "Article", {
+      many: [{ nodeName: "comment", relationshipName: "comment", readAs: "list" }],
     });
-    modelRegistry.register(round);
+    modelRegistry.register(article);
 
     const [entity] = factory.createGraphList({
-      model: round,
+      model: article,
       records: [
         makeRecord({
-          round: node("Round", "r1"),
-          round_turn: [
-            { node: node("Turn", "t1"), owner: node("User", "u1") },
-            { node: node("Turn", "t2"), owner: node("User", "u2") },
+          article: node("Article", "r1"),
+          article_comment: [
+            { node: node("Comment", "t1"), owner: node("User", "u1") },
+            { node: node("Comment", "t2"), owner: node("User", "u2") },
           ],
-          round_turn_edgePropsCollection: [
+          article_comment_edgePropsCollection: [
             { nodeId: "t1", edgeProps: { isFirst: true, note: "opening" } },
             { nodeId: "t2", edgeProps: { isFirst: false, note: "closing" } },
           ],
@@ -200,14 +202,14 @@ describe("EntityFactory.createGraphList — pattern-comprehension rows", () => {
       ],
     });
 
-    expect(ids(entity.turn)).toEqual(["t1", "t2"]);
-    expect(entity.turn.map((t: any) => t.owner.id)).toEqual(["u1", "u2"]);
-    expect(entity.turnEdgeProps).toEqual({
+    expect(ids(entity.comment)).toEqual(["t1", "t2"]);
+    expect(entity.comment.map((t: any) => t.owner.id)).toEqual(["u1", "u2"]);
+    expect(entity.commentEdgeProps).toEqual({
       t1: { isFirst: true, note: "opening" },
       t2: { isFirst: false, note: "closing" },
     });
-    // The collection belongs to the round, never to the related turn.
-    expect(entity.turn[0].EdgeProps).toBeUndefined();
+    // The collection belongs to the article, never to the related comment.
+    expect(entity.comment[0].EdgeProps).toBeUndefined();
   });
 
   it("polymorphic many with edge fields: per-item hasParent and discTarget, complete edge props (P3)", () => {
@@ -252,42 +254,39 @@ describe("EntityFactory.createGraphList — pattern-comprehension rows", () => {
 
   it("gives each item its own extra columns, found first by a key-suffix lookup", () => {
     // A computed memberCount field looks up the first key ending in
-    // `faction_memberCount`: each faction must read its own count.
+    // `topic_memberCount`: each topic must read its own count.
     const memberCount = (params: { record: any }) => {
-      const key = (params.record.keys as string[]).find((k) => k.endsWith("faction_memberCount"));
+      const key = (params.record.keys as string[]).find((k) => k.endsWith("topic_memberCount"));
       return { memberCount: key ? params.record.get(key) : 0 };
     };
-    const faction = model(
-      "faction",
-      "Faction",
-      { single: [{ nodeName: "faction", relationshipName: "faction" }] },
-      memberCount,
-    );
-    modelRegistry.register(faction);
-    const npc = model("npc", "Npc", { many: [{ nodeName: "faction", relationshipName: "faction", readAs: "list" }] });
-    modelRegistry.register(npc);
+    const topic = model("topic", "Topic", { single: [{ nodeName: "topic", relationshipName: "topic" }] }, memberCount);
+    modelRegistry.register(topic);
+    const author = model("author", "Author", {
+      many: [{ nodeName: "topic", relationshipName: "topic", readAs: "list" }],
+    });
+    modelRegistry.register(author);
 
     const [entity] = factory.createGraphList({
-      model: npc,
+      model: author,
       records: [
         makeRecord({
-          npc: node("Npc", "n1"),
-          npc_faction: [
+          author: node("Author", "n1"),
+          author_topic: [
             {
-              node: node("Faction", "sub"),
+              node: node("Topic", "sub"),
               memberCount: 3,
-              faction: { node: node("Faction", "parent"), memberCount: 7 },
+              topic: { node: node("Topic", "parent"), memberCount: 7 },
             },
-            { node: node("Faction", "parent"), memberCount: 7, faction: null },
+            { node: node("Topic", "parent"), memberCount: 7, topic: null },
           ],
         }),
       ],
     });
 
-    const byId = Object.fromEntries(entity.faction.map((f: any) => [f.id, f]));
+    const byId = Object.fromEntries(entity.topic.map((f: any) => [f.id, f]));
     expect(byId.sub.memberCount).toBe(3);
     expect(byId.parent.memberCount).toBe(7);
-    expect(byId.sub.faction.id).toBe("parent");
+    expect(byId.sub.topic.id).toBe("parent");
   });
 
   it("returns one root entity per row, with every related entity, for one row per root", () => {

@@ -7,37 +7,37 @@ import { BlockNoteService } from "../../../../core/blocknote/services/blocknote.
 
 const formatter = new ToolFieldFormatterService(new BlockNoteService());
 
-const npc = {
-  type: "npcs",
-  labelName: "Npc",
-  nodeName: "npc",
-  moduleId: "m-npc",
-  description: "An npc.",
+const article = {
+  type: "articles",
+  labelName: "Article",
+  nodeName: "article",
+  moduleId: "m-article",
+  description: "An article.",
   fields: [{ name: "name", type: "string", description: "Name.", filterable: true, sortable: true }],
   relationships: [],
   scope: {
-    rootType: "campaigns",
-    rootLabel: "Campaign",
+    rootType: "projects",
+    rootLabel: "Project",
     path: [
       {
-        key: "campaign",
+        key: "project",
         cypherLabel: "PART_OF",
         cypherDirection: "out",
-        targetLabel: "Campaign",
-        targetType: "campaigns",
+        targetLabel: "Project",
+        targetType: "projects",
       },
     ],
   },
 } as any;
 
-const ctx = { companyId: "c", userId: "u", userModuleIds: ["m-npc"], scopeId: "camp-1", scopeType: "campaigns" };
+const ctx = { companyId: "c", userId: "u", userModuleIds: ["m-article"], scopeId: "proj-1", scopeType: "projects" };
 
 describe("search_entities under scope", () => {
   it("queries across the scope relationship instead of the whole company", async () => {
     const findRelatedRecords = vi.fn().mockResolvedValue([{ id: "n1", name: "A" }]);
     const findRecords = vi.fn();
     const factory = {
-      resolveEntity: () => npc,
+      resolveEntity: () => article,
       resolveService: () => ({ findRelatedRecords, findRecords }),
       capture: (_r: any, fn: any) => fn(),
     };
@@ -50,14 +50,14 @@ describe("search_entities under scope", () => {
       formatter,
     );
 
-    const recorder = [{ tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 }];
-    await tool.invoke({ type: "npcs", limit: 5 } as any, ctx as any, recorder as any);
+    const recorder = [{ tool: "describe_entity", input: { type: "articles" }, durationMs: 0 }];
+    await tool.invoke({ type: "articles", limit: 5 } as any, ctx as any, recorder as any);
 
     expect(findRecords).not.toHaveBeenCalled();
     // Single declared one-hop path: the relationship read, unchanged (no extraWhere).
     expect(findRelatedRecords).toHaveBeenCalledWith({
-      relationship: "campaign",
-      id: "camp-1",
+      relationship: "project",
+      id: "proj-1",
       filters: [],
       orderByFields: [],
       limit: 6,
@@ -68,7 +68,7 @@ describe("search_entities under scope", () => {
     const findRelatedRecords = vi.fn();
     const findRecords = vi.fn().mockResolvedValue([]);
     const factory = {
-      resolveEntity: () => npc,
+      resolveEntity: () => article,
       resolveService: () => ({ findRelatedRecords, findRecords }),
       capture: (_r: any, fn: any) => fn(),
     };
@@ -81,9 +81,9 @@ describe("search_entities under scope", () => {
       formatter,
     );
 
-    const recorder = [{ tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 }];
+    const recorder = [{ tool: "describe_entity", input: { type: "articles" }, durationMs: 0 }];
     await tool.invoke(
-      { type: "npcs", limit: 5 } as any,
+      { type: "articles", limit: 5 } as any,
       { ...ctx, scopeId: undefined, scopeType: undefined } as any,
       recorder as any,
     );
@@ -103,9 +103,9 @@ describe("search_entities under scope", () => {
       capture: (_r: any, fn: any) => fn(),
     };
     const tool = new SearchEntitiesTool(factory as any, {} as any, {} as any, {} as any, { filter } as any, formatter);
-    const recorder = [{ tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 }];
+    const recorder = [{ tool: "describe_entity", input: { type: "articles" }, durationMs: 0 }];
     const result: any = await tool.invoke(
-      { type: "npcs", limit, filters: [{ field: "name", op: "eq", value: "A" }] } as any,
+      { type: "articles", limit, filters: [{ field: "name", op: "eq", value: "A" }] } as any,
       ctx as any,
       recorder as any,
     );
@@ -113,10 +113,10 @@ describe("search_entities under scope", () => {
   };
 
   it("reads a scope with several paths with the ORed EXISTS inside the query; ScopeGuard.filter runs only as the backstop", async () => {
-    const multiNpc = {
-      ...npc,
+    const multiArticle = {
+      ...article,
       scope: {
-        ...npc.scope,
+        ...article.scope,
         alternativePaths: [
           [
             {
@@ -128,67 +128,67 @@ describe("search_entities under scope", () => {
               targetType: "parties",
               inline: true,
             },
-            { ...npc.scope.path[0] },
+            { ...article.scope.path[0] },
           ],
         ],
       },
     };
 
-    const { findRelatedRecords, findRecords, filter } = await runScoped(multiNpc);
+    const { findRelatedRecords, findRecords, filter } = await runScoped(multiArticle);
 
     expect(findRelatedRecords).not.toHaveBeenCalled();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
     expect(findRecords).toHaveBeenCalledWith({
       filters: [{ field: "name", op: "eq", value: "A" }],
       orderByFields: [],
       limit: 6,
       extraWhere: {
         clause:
-          "(EXISTS { MATCH (npc)-[:PART_OF]->(:Campaign { id: $searchScopeRootId }) } OR " +
-          "EXISTS { MATCH (npc)<-[:PARTY_OF]-(:Party)-[:PART_OF]->(:Campaign { id: $searchScopeRootId }) })",
-        params: { searchScopeRootId: "camp-1" },
+          "(EXISTS { MATCH (article)-[:PART_OF]->(:Project { id: $searchScopeRootId }) } OR " +
+          "EXISTS { MATCH (article)<-[:PARTY_OF]-(:Party)-[:PART_OF]->(:Project { id: $searchScopeRootId }) })",
+        params: { searchScopeRootId: "proj-1" },
       },
     });
   });
 
   it("a multi-path read keeps limit+1 in-scope rows and flags hasMore", async () => {
-    const multiNpc = {
-      ...npc,
-      scope: { ...npc.scope, alternativePaths: [[{ ...npc.scope.path[0], cypherLabel: "IN" }]] },
+    const multiArticle = {
+      ...article,
+      scope: { ...article.scope, alternativePaths: [[{ ...article.scope.path[0], cypherLabel: "IN" }]] },
     };
     const rows = [1, 2, 3].map((n) => ({ id: `n${n}`, name: `N${n}` }));
 
-    const { result, filter } = await runScoped(multiNpc, rows, 2);
+    const { result, filter } = await runScoped(multiArticle, rows, 2);
 
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
     expect(result.items.map((i: any) => i.id)).toEqual(["n1", "n2"]);
     expect(result.hasMore).toBe(true);
   });
 
   it("reads an inline one-hop scope with the EXISTS inside the query; ScopeGuard.filter runs only as the backstop", async () => {
-    const inlineNpc = {
-      ...npc,
+    const inlineArticle = {
+      ...article,
       scope: {
-        ...npc.scope,
-        path: [{ ...npc.scope.path[0], key: "", dtoKey: "", cypherLabel: "PART_OF|IN", inline: true }],
+        ...article.scope,
+        path: [{ ...article.scope.path[0], key: "", dtoKey: "", cypherLabel: "PART_OF|IN", inline: true }],
       },
     };
 
-    const { findRelatedRecords, findRecords, filter } = await runScoped(inlineNpc);
+    const { findRelatedRecords, findRecords, filter } = await runScoped(inlineArticle);
 
     expect(findRelatedRecords).not.toHaveBeenCalled();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
     expect(findRecords.mock.calls[0][0].extraWhere).toEqual({
-      clause: "EXISTS { MATCH (npc)-[:PART_OF|IN]->(:Campaign { id: $searchScopeRootId }) }",
-      params: { searchScopeRootId: "camp-1" },
+      clause: "EXISTS { MATCH (article)-[:PART_OF|IN]->(:Project { id: $searchScopeRootId }) }",
+      params: { searchScopeRootId: "proj-1" },
     });
   });
 
   it("reads a scope deeper than one hop with the EXISTS inside the query; ScopeGuard.filter runs only as the backstop", async () => {
-    const deepNpc = {
-      ...npc,
+    const deepArticle = {
+      ...article,
       scope: {
-        ...npc.scope,
+        ...article.scope,
         path: [
           {
             key: "party",
@@ -197,61 +197,61 @@ describe("search_entities under scope", () => {
             targetLabel: "Party",
             targetType: "parties",
           },
-          { ...npc.scope.path[0] },
+          { ...article.scope.path[0] },
         ],
       },
     };
 
-    const { findRelatedRecords, findRecords, filter } = await runScoped(deepNpc);
+    const { findRelatedRecords, findRecords, filter } = await runScoped(deepArticle);
 
     expect(findRelatedRecords).not.toHaveBeenCalled();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
     expect(findRecords.mock.calls[0][0].extraWhere).toEqual({
-      clause: "EXISTS { MATCH (npc)-[:IN_PARTY]->(:Party)-[:PART_OF]->(:Campaign { id: $searchScopeRootId }) }",
-      params: { searchScopeRootId: "camp-1" },
+      clause: "EXISTS { MATCH (article)-[:IN_PARTY]->(:Party)-[:PART_OF]->(:Project { id: $searchScopeRootId }) }",
+      params: { searchScopeRootId: "proj-1" },
     });
   });
 
   it("reads the scope root itself by id inside the query; ScopeGuard.filter runs only as the backstop", async () => {
-    const rootNpc = { ...npc, scope: { ...npc.scope, path: [] } };
+    const rootArticle = { ...article, scope: { ...article.scope, path: [] } };
 
-    const { findRelatedRecords, findRecords, filter } = await runScoped(rootNpc);
+    const { findRelatedRecords, findRecords, filter } = await runScoped(rootArticle);
 
     expect(findRelatedRecords).not.toHaveBeenCalled();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
     expect(findRecords.mock.calls[0][0].extraWhere).toEqual({
-      clause: "npc.id = $searchScopeRootId",
-      params: { searchScopeRootId: "camp-1" },
+      clause: "article.id = $searchScopeRootId",
+      params: { searchScopeRootId: "proj-1" },
     });
   });
 
   it("keeps the ScopeGuard.filter path for a service-scoped type (no Cypher scope exists)", async () => {
-    const viaServiceNpc = { ...npc, scope: { ...npc.scope, path: [], viaService: true } };
+    const viaServiceArticle = { ...article, scope: { ...article.scope, path: [], viaService: true } };
 
-    const { findRecords, filter } = await runScoped(viaServiceNpc);
+    const { findRecords, filter } = await runScoped(viaServiceArticle);
 
     expect(findRecords.mock.calls[0][0].extraWhere).toBeUndefined();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
   });
 
   it("keeps the ScopeGuard.filter path when the type's scope root is not the run's", async () => {
-    const otherRootNpc = { ...npc, scope: { ...npc.scope, rootType: "worlds" } };
+    const otherRootArticle = { ...article, scope: { ...article.scope, rootType: "worlds" } };
 
-    const { findRecords, filter } = await runScoped(otherRootNpc);
+    const { findRecords, filter } = await runScoped(otherRootArticle);
 
     expect(findRecords.mock.calls[0][0].extraWhere).toBeUndefined();
-    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "npcs" }));
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ type: "articles" }));
   });
 });
 
 describe("search_entities scopeWhere backstop", () => {
-  const deepNpc = {
-    ...npc,
+  const deepArticle = {
+    ...article,
     scope: {
-      ...npc.scope,
+      ...article.scope,
       path: [
         { key: "party", cypherLabel: "IN_PARTY", cypherDirection: "out", targetLabel: "Party", targetType: "parties" },
-        { ...npc.scope.path[0] },
+        { ...article.scope.path[0] },
       ],
     },
   };
@@ -261,13 +261,13 @@ describe("search_entities scopeWhere backstop", () => {
     const findRecords = vi.fn().mockResolvedValue(rows);
     const filter = vi.fn(async (p: any) => p.records.filter((r: any) => inScope.includes(r.id)));
     const factory = {
-      resolveEntity: () => deepNpc,
+      resolveEntity: () => deepArticle,
       resolveService: () => ({ findRelatedRecords: vi.fn(), findRecords, ...service }),
       capture: (_r: any, fn: any) => fn(),
     };
     const tool = new SearchEntitiesTool(factory as any, {} as any, {} as any, {} as any, { filter } as any, formatter);
-    const recorder = [{ tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 }];
-    const result: any = await tool.invoke({ type: "npcs", limit: 5 } as any, ctx as any, recorder as any);
+    const recorder = [{ tool: "describe_entity", input: { type: "articles" }, durationMs: 0 }];
+    const result: any = await tool.invoke({ type: "articles", limit: 5 } as any, ctx as any, recorder as any);
     return { findRecords, filter, result };
   };
 
@@ -276,7 +276,7 @@ describe("search_entities scopeWhere backstop", () => {
 
     const { filter } = await run(rows, ["n1"]);
 
-    expect(filter).toHaveBeenCalledWith({ type: "npcs", records: rows, ctx });
+    expect(filter).toHaveBeenCalledWith({ type: "articles", records: rows, ctx });
   });
 
   it("returns in-scope rows unchanged and logs nothing", async () => {
@@ -304,7 +304,7 @@ describe("search_entities scopeWhere backstop", () => {
 
     expect(result.items.map((i: any) => i.id)).toEqual(["n1"]);
     expect(error).toHaveBeenCalledTimes(1);
-    expect(error.mock.calls[0][0]).toContain('"npcs"');
+    expect(error.mock.calls[0][0]).toContain('"articles"');
     expect(error.mock.calls[0][0]).toContain("1 of 2");
     expect(error.mock.calls[0][0]).toContain("extraWhere");
     error.mockRestore();
@@ -322,8 +322,8 @@ describe("search_entities scopeWhere backstop", () => {
       orderByFields: [],
       limit: 6,
       extraWhere: {
-        clause: "EXISTS { MATCH (npc)-[:IN_PARTY]->(:Party)-[:PART_OF]->(:Campaign { id: $searchScopeRootId }) }",
-        params: { searchScopeRootId: "camp-1" },
+        clause: "EXISTS { MATCH (article)-[:IN_PARTY]->(:Party)-[:PART_OF]->(:Project { id: $searchScopeRootId }) }",
+        params: { searchScopeRootId: "proj-1" },
       },
     });
     expect(result.warnings).toEqual(["Ambiguous name."]);
@@ -335,16 +335,16 @@ describe("read_entity under scope", () => {
   it("reports an out-of-scope id as not found and never reads the record", async () => {
     const findRecordById = vi.fn();
     const factory = {
-      resolveEntity: () => npc,
+      resolveEntity: () => article,
       resolveService: () => ({ findRecordById }),
       capture: (_r: any, fn: any) => fn(),
     };
     const guard = { isInScope: vi.fn().mockResolvedValue(false), filter: async (p: any) => p.records };
     const tool = new ReadEntityTool(factory as any, {} as any, {} as any, guard as any, formatter);
 
-    const recorder = [{ tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 }];
+    const recorder = [{ tool: "describe_entity", input: { type: "articles" }, durationMs: 0 }];
     const result: any = await tool.invoke(
-      { type: "npcs", id: "other-campaign-npc" } as any,
+      { type: "articles", id: "other-project-article" } as any,
       ctx as any,
       recorder as any,
     );
@@ -352,7 +352,7 @@ describe("read_entity under scope", () => {
     // Must be the exact string a genuinely missing record produces
     // (read-entity.tool.ts: `No ${entity.type} with id ${input.id}.`), so an
     // out-of-scope id is indistinguishable from a deleted one.
-    expect(result.error).toBe("No npcs with id other-campaign-npc.");
+    expect(result.error).toBe("No articles with id other-project-article.");
     expect(findRecordById).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,7 @@ import { UserContext } from "../tools/tool.factory";
 
 /**
  * Single place a scope predicate is built or applied. Every agent data-access
- * point routes through here so "which campaign is this run confined to" has
+ * point routes through here so "which project is this run confined to" has
  * exactly one answer.
  *
  * Fail-closed rule: in a scoped run, a type with no compiled scope chain is
@@ -63,7 +63,7 @@ export class ScopeGuard {
   }
 
   /**
-   * The id of the scope root a record sits under (e.g. its campaign), for a
+   * The id of the scope root a record sits under (e.g. its project), for a
    * caller with no scope of its own that must keep a write inside the record's
    * root. `null` when the type has no scope chain, is scoped by its service,
    * or the record is not found. A type with several scope paths tries each in

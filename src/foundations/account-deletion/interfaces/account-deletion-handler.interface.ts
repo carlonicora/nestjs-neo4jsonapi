@@ -11,7 +11,7 @@ export interface AccountDeletionImpact {
  * generic library steps only.
  */
 export interface AccountDeletionHandler {
-  /** What the confirmation dialog lists: own campaigns (only when the company goes) and other GMs' campaign names. */
+  /** What the confirmation dialog lists: own projects (only when the company goes) and other owners' project names. */
   describeImpact(params: {
     userId: string;
     companyId?: string;

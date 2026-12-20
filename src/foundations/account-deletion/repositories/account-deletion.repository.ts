@@ -17,7 +17,7 @@ import { userMeta } from "../../user/entities/user.meta";
  * link, the daily cron, the login hook and the worker processor), and runs three
  * hand-written writes by user id (setRequest, clearRequest, deleteSessions).
  * A user deleting their account is not scoped to one company: a placeholder
- * player belongs to the GM's company, an administrator acts on any user, and the
+ * member belongs to the owner's company, an administrator acts on any user, and the
  * keep link and the cron run with no session at all. Every query therefore runs
  * in a fresh CLS context (`ifNested: "override"`), so `initQuery` binds no
  * caller company or user. Every id is a query parameter. User nodes come back

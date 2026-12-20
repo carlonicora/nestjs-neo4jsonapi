@@ -56,7 +56,7 @@ describe("graph call inputSchema", () => {
   it("describes every inputParams key", async () => {
     const graph = buildGraph();
 
-    await graph.service.execute({ state: { ...baseState, contentType: "campaigns", contentId: "c-1" } });
+    await graph.service.execute({ state: { ...baseState, contentType: "projects", contentId: "c-1" } });
 
     const args: any = graph.call.mock.calls[0][0];
     expect(describedKey(args.inputSchema, "question")).toBe("The user's question, refined for retrieval.");
@@ -64,6 +64,6 @@ describe("graph call inputSchema", () => {
       "type:id of the single content the conversation is bound to, or null.",
     );
     expect(Object.keys(args.inputParams).sort()).toEqual(Object.keys(args.inputSchema.shape).sort());
-    expect(args.inputParams.contentScope).toBe("campaigns:c-1");
+    expect(args.inputParams.contentScope).toBe("projects:c-1");
   });
 });

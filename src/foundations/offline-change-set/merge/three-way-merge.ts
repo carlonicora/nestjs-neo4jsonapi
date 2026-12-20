@@ -17,10 +17,10 @@ type RelationshipObject = {
   [key: string]: unknown;
 };
 
-/** Whose value a conflicting field takes once the GM has chosen. */
+/** Whose value a conflicting field takes once the user has chosen. */
 export type FieldChoice = "mine" | "theirs" | "merged";
 
-/** The GM's answer to an earlier conflict on this record. */
+/** The user's answer to an earlier conflict on this record. */
 export type MergeResolution = {
   /** Per conflicting field (attribute or relationship name). */
   choices?: Record<string, FieldChoice>;
@@ -91,11 +91,11 @@ function propsOf(rel: unknown, id: string): Record<string, unknown> | undefined 
  * - Both changed a rich-text field → block-by-block merge (`mergeBlocks`, block order included).
  * - Relationships never conflict: ids added or removed on only one side are applied; edge
  *   props (`meta`) changed on only one side are applied; when both sides changed the same
- *   link's props, the device's win (the GM's later edit).
+ *   link's props, the device's win (the user's later edit).
  * - A relationship missing from theirs (or base) is empty when it is one of
  *   `knownRelationships` (the server always answers those, and omits an empty one);
  *   otherwise it is unknown and treated as unchanged.
- * - `resolution` settles conflicts with the GM's choices: "mine" → the device's value,
+ * - `resolution` settles conflicts with the user's choices: "mine" → the device's value,
  *   "theirs" → the server's (not written), "merged" → the value in `resolution.merged`.
  */
 export function threeWayMerge(p: {

@@ -6,7 +6,7 @@ import { AiSourceQueryProvider, AiSourceQueryResult } from "./ai-source-query.pr
 /**
  * Default source-scoping: generic company-scoped retrieval with a global-content
  * (HowTo) bypass. Reproduces the package's pre-seam behavior exactly so existing
- * consumers (neural-erp/phlow) are unchanged. Apps override via the
+ * consumers are unchanged. Apps override via the
  * `aiSourceQuery` bootstrap option (see CoreModule.forRoot).
  */
 @Injectable()

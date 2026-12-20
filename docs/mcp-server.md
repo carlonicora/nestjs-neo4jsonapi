@@ -15,19 +15,19 @@ agent always acts **as an authenticated user** via OAuth 2.1: tenant isolation
 
 The MCP module composes existing library machinery. A consuming app needs:
 
-| Prerequisite | Why |
-|---|---|
-| `agents` NOT disabled in bootstrap | `GraphCatalogService`, `EntityServiceRegistry`, and the graph tools live in `AgentsModule` |
+| Prerequisite                                                                                                                                                                | Why                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agents` NOT disabled in bootstrap                                                                                                                                          | `GraphCatalogService`, `EntityServiceRegistry`, and the graph tools live in `AgentsModule`                                                                                                |
 | Entity descriptors registered via `graphRegistry.register({ descriptor, moduleId, service })` **with `description` fields**, where `service` is the entity's owning service | The catalog only exposes entities that carry a description — no description, no tool access. `EntityServiceRegistry` holds exactly the `service` passed here, and the write tools call it |
-| OAuth foundation enabled (`OAUTH_ENABLED=true`) | The MCP endpoint is an OAuth 2.1 resource server |
-| Web app with the consent page (`app/[locale]/(auth)/oauth/authorize` using `OAuthConsentScreen` from `@carlonicora/nextjs-jsonapi`) | The browser-facing `authorization_endpoint` lives on the WEB app; the API's `/oauth/authorize` is Bearer-guarded and not browser-navigable |
-| RBAC graph (`RbacModule.register` matrix, `(Role)-[:HAS_PERMISSIONS]->(Module)`, Feature/Module subscription graph) | Read visibility uses `UserModulesRepository.findModuleIdsForUser`; writes check `RbacPermissionService.can(userId, moduleId, action)` |
-| `API_URL` and `APP_URL` set | OAuth discovery metadata is composed from them |
+| OAuth foundation enabled (`OAUTH_ENABLED=true`)                                                                                                                             | The MCP endpoint is an OAuth 2.1 resource server                                                                                                                                          |
+| Web app with the consent page (`app/[locale]/(auth)/oauth/authorize` using `OAuthConsentScreen` from `@carlonicora/nextjs-jsonapi`)                                         | The browser-facing `authorization_endpoint` lives on the WEB app; the API's `/oauth/authorize` is Bearer-guarded and not browser-navigable                                                |
+| RBAC graph (`RbacModule.register` matrix, `(Role)-[:HAS_PERMISSIONS]->(Module)`, Feature/Module subscription graph)                                                         | Read visibility uses `UserModulesRepository.findModuleIdsForUser`; writes check `RbacPermissionService.can(userId, moduleId, action)`                                                     |
+| `API_URL` and `APP_URL` set                                                                                                                                                 | OAuth discovery metadata is composed from them                                                                                                                                            |
 
 > **Known limitation (v1):** `McpModule` imports `OAuthModule` and `AgentsModule`,
 > which transitively pull the library `UserModule`/`CompanyModule` controllers.
 > Apps that run `foundations: { disabled: true }` and serve their own
-> `users`/`companies` endpoints (e.g. a360ai) will crash on boot with duplicate
+> `users`/`companies` endpoints will crash on boot with duplicate
 > Fastify routes if they set `mcp: true`. Fix planned: narrow the imports to a
 > controller-less `OAuthTokenModule` (guard + token validation only) and
 > `GraphModule` instead of the full `AgentsModule` — mirroring how
@@ -86,17 +86,17 @@ at `POST /oauth/register`, and the tool surface below.
 only when the user's catalog has at least one `chat.writable` type, see
 `McpEntityWriteService.hasWritableTypes`):
 
-| Tool | Kind | Notes |
-|---|---|---|
-| `describe_entity` | read | `{ type, description, fields, relationships, detailFields?, bridge?, schema }` (`McpDescribeEntityResult` in `src/agents/graph/tools/describe-entity.tool.ts`): each field with its operators, each relationship with its cardinality, and the compact `schema` text |
-| `resolve_entity` | read | Fuzzy name → ranked entity candidates |
-| `search_entities` | read | Filters, sort, cursor pagination |
-| `read_entity` | read | One record by id, optional one-hop includes |
-| `traverse` | read | Walk a relationship from a known record |
-| `search_documents` | read | GraphRAG document retrieval with chunk citations |
-| `create_entity` | write | Generates the id, dispatches `createFromDTO` |
-| `update_entity` | write | **Partial** update via `patchFromDTO` — only provided attributes change, relationships untouched |
-| `add_relationship` / `remove_relationship` | write | To-many edge changes via the relationship handlers |
+| Tool                                       | Kind  | Notes                                                                                                                                                                                                                                                                |
+| ------------------------------------------ | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `describe_entity`                          | read  | `{ type, description, fields, relationships, detailFields?, bridge?, schema }` (`McpDescribeEntityResult` in `src/agents/graph/tools/describe-entity.tool.ts`): each field with its operators, each relationship with its cardinality, and the compact `schema` text |
+| `resolve_entity`                           | read  | Fuzzy name → ranked entity candidates                                                                                                                                                                                                                                |
+| `search_entities`                          | read  | Filters, sort, cursor pagination                                                                                                                                                                                                                                     |
+| `read_entity`                              | read  | One record by id, optional one-hop includes                                                                                                                                                                                                                          |
+| `traverse`                                 | read  | Walk a relationship from a known record                                                                                                                                                                                                                              |
+| `search_documents`                         | read  | GraphRAG document retrieval with chunk citations                                                                                                                                                                                                                     |
+| `create_entity`                            | write | Generates the id, dispatches `createFromDTO`                                                                                                                                                                                                                         |
+| `update_entity`                            | write | **Partial** update via `patchFromDTO` — only provided attributes change, relationships untouched                                                                                                                                                                     |
+| `add_relationship` / `remove_relationship` | write | To-many edge changes via the relationship handlers                                                                                                                                                                                                                   |
 
 **Write tools are conditional.** An app (or a user whose readable modules hold)
 no `chat.writable` type gets no `create_entity` / `update_entity` /
@@ -168,8 +168,8 @@ claude mcp add --transport http my-erp https://api.example.com/mcp
 
 **claude.ai custom connector:** requires the API publicly reachable over
 HTTPS; `API_URL` must be that public URL (discovery metadata is composed from
-it). The consent page (`APP_URL`) only needs to be reachable by the *user's
-browser*.
+it). The consent page (`APP_URL`) only needs to be reachable by the _user's
+browser_.
 
 All clients follow the same flow: discovery → dynamic client registration →
 browser login + consent on the web app → PKCE code exchange → Bearer-tokened
@@ -190,7 +190,7 @@ MCP session.
   Native apps (Claude Desktop, Claude Code) and server-side clients
   (claude.ai) are unaffected.
 - **`update_entity` is PATCH, not PUT — deliberately.** The framework's
-  `putFromDTO` maps *every* descriptor relationship and treats the ones absent
+  `putFromDTO` maps _every_ descriptor relationship and treats the ones absent
   from the DTO as "delete all edges". HTTP PUTs are safe because the frontend
   model always sends the full relationship set; an attributes-only MCP caller
   would silently strip every mutable relationship off the record. `patchFromDTO`

@@ -149,13 +149,13 @@ describe("ChunkVectorNodeService", () => {
   // triggers is billed to the scope the retrieval searches.
   describe("embedding cost attribution", () => {
     it("bills the retrieval to the content the run is bound to", async () => {
-      modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as never);
+      modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as never);
 
-      await build().execute({ state: createState({ contentId: "campaign-1", contentType: "campaigns" }) });
+      await build().execute({ state: createState({ contentId: "project-1", contentType: "projects" }) });
 
       expect(chunkRepository.findPotentialChunks).toHaveBeenCalledWith(
         expect.objectContaining({
-          attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+          attribution: { relationshipId: "project-1", relationshipType: "Project" },
         }),
       );
     });

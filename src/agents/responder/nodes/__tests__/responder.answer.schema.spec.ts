@@ -10,7 +10,7 @@ import {
 import { LLMService } from "../../../../core/llm/services/llm.service";
 
 /**
- * Pins the neural-erp guarantee: with no config, the responder answer node's
+ * Pins the default-consumer guarantee: with no config, the responder answer node's
  * output schema and temperature are byte-identical to the historical
  * hardcoded values; with config, only the overridden pieces change.
  */
@@ -79,7 +79,7 @@ describe("buildResponderOutputSchema", () => {
     const schema = buildResponderOutputSchema();
     expect(schema.shape.analyse.description).toBe(defaultResponderAnalyseDescription);
     expect(schema.shape.finalAnswer.description).toBe(defaultResponderFinalAnswerDescription);
-    // Sentinels pinning today's exact policy text (the neural-erp guarantee):
+    // Sentinels pinning today's exact policy text (the default-consumer guarantee):
     // these phrases MUST remain in the library defaults.
     expect(defaultResponderAnalyseDescription).toContain("majority voting strategy");
     expect(defaultResponderFinalAnswerDescription).toContain("using only information from the notebook");

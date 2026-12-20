@@ -20,7 +20,7 @@ const CATEGORY_ID = "7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d";
 const categoryDto = (attributes: Record<string, any> = {}): JsonApiDTOData => ({
   id: CATEGORY_ID,
   type: blogCategoryMeta.endpoint,
-  attributes: { originalLanguage: "en", name: "Game prep", ...attributes },
+  attributes: { originalLanguage: "en", name: "Getting started", ...attributes },
 });
 
 describe("BlogCategoryService", () => {
@@ -48,7 +48,7 @@ describe("BlogCategoryService", () => {
     translationRepo = {
       findOriginal: vi
         .fn()
-        .mockResolvedValue({ id: "t", name: "Game prep", slug: "game-prep" } as BlogCategoryTranslation),
+        .mockResolvedValue({ id: "t", name: "Getting started", slug: "getting-started" } as BlogCategoryTranslation),
       findSlugsWithPrefix: vi.fn().mockResolvedValue([]),
       updateText: vi.fn(),
     };
@@ -82,7 +82,7 @@ describe("BlogCategoryService", () => {
       expect.objectContaining({
         id: CATEGORY_ID,
         originalLanguage: "en",
-        translation: expect.objectContaining({ name: "Game prep", slug: "game-prep" }),
+        translation: expect.objectContaining({ name: "Getting started", slug: "getting-started" }),
       }),
     );
     expect(queue.enqueueCategory).toHaveBeenCalledWith({ categoryId: CATEGORY_ID, languages: ["it"] });

@@ -17,3 +17,10 @@ export const RBAC_MATRIX_TOKEN = Symbol("RBAC_MATRIX_TOKEN");
  * sets the option behaves exactly as before.
  */
 export const PERMISSIONS_ENFORCE = Symbol("PERMISSIONS_ENFORCE");
+
+/**
+ * DI token carrying the app's permissions-file header: the import lines the
+ * dev RBAC editor writes at the head of the generated matrix file. Provided
+ * by `RbacModule.register({ importLines })`.
+ */
+export const RBAC_IMPORT_LINES_TOKEN = Symbol("RBAC_IMPORT_LINES_TOKEN");

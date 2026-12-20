@@ -377,7 +377,7 @@ describe("TrialService", () => {
 
   describe("startTrialInRequest", () => {
     const TRIAL_END = new Date("2026-11-21T10:00:00.000Z");
-    const IDEMPOTENCY_KEY = "wyrdli-trial-co-1-2026-11-07T10:00:00.000Z";
+    const IDEMPOTENCY_KEY = "my-app-trial-co-1-2026-11-07T10:00:00.000Z";
     const requestParams = {
       companyId: TEST_IDS.companyId,
       userId: MOCK_USER_ID,

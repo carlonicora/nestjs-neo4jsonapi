@@ -368,23 +368,23 @@ describe("SearchEntitiesTool", () => {
     const longBio = "z".repeat(250);
     const notesCatalog: any = {
       getEntityDetail: (type: string) =>
-        type === "npcs"
+        type === "articles"
           ? {
-              type: "npcs",
+              type: "articles",
               moduleId: "55555555-5555-5555-5555-555555555555",
-              description: "An npc.",
+              description: "An article.",
               fields: [
                 { name: "name", type: "string", filterable: true, sortable: true },
                 { name: "bio", type: "string", filterable: true, sortable: true },
               ],
               relationships: [],
-              nodeName: "npc",
-              labelName: "Npc",
+              nodeName: "article",
+              labelName: "Article",
               summary: (d: any) => d.name,
             }
           : null,
     };
-    const svc = { findRecords: vi.fn(async () => [{ id: "npc1", name: "Short", bio: longBio }]) };
+    const svc = { findRecords: vi.fn(async () => [{ id: "article1", name: "Short", bio: longBio }]) };
     const stagedFactory: any = {
       resolveEntity: (t: string) => notesCatalog.getEntityDetail(t) ?? { error: "nope" },
       resolveService: () => svc,
@@ -395,8 +395,8 @@ describe("SearchEntitiesTool", () => {
       },
     };
     const tool = new SearchEntitiesTool(stagedFactory, unusedSearch, {} as any, {} as any, {} as any, formatter);
-    const out: any = await tool.invoke({ type: "npcs" }, ctx, [
-      { tool: "describe_entity", input: { type: "npcs" }, durationMs: 0 },
+    const out: any = await tool.invoke({ type: "articles" }, ctx, [
+      { tool: "describe_entity", input: { type: "articles" }, durationMs: 0 },
     ]);
     expect(out.items[0].fields.name).toBe("Short");
     expect(out.items[0].fields.bio).toBeUndefined();

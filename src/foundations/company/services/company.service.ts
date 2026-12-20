@@ -171,7 +171,7 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
    * `company:subscription_updated`, which is what makes a live browser session
    * notice. Consumers read the flag off the company carried by the current-user
    * payload, which is fetched once per session and cookie-backed, so without
-   * this a GM who upgrades keeps seeing an AI-free product (and one who
+   * this a customer who upgrades keeps seeing an AI-free product (and one who
    * downgrades keeps seeing AI controls that now 404) until they log out and
    * back in — a page reload is not enough.
    *
@@ -280,7 +280,7 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
    * RENAMED from `create` to `createCompanyFromDTO` (TS2416): the inherited
    * `AbstractService.create()` takes descriptor-driven params and returns
    * `Promise<JsonApiSingleDocument>`, so this DTO-shaped creator cannot override it.
-   * The name mirrors the shipped a360ai reference implementation.
+   * The name is kept stable for existing subclasses.
    */
   async createCompanyFromDTO(params: { data: CompanyPostDataDTO }): Promise<Company> {
     return this.companyRepository.createCompanyNode({
@@ -403,8 +403,8 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
    * `AbstractService.delete()`) because it has real extra logic — it queues a BullMQ
    * job instead of deleting synchronously. The param was renamed from `companyId` to
    * `id` to match `AbstractService.delete()`'s exact `{ id: string }` shape (required
-   * to satisfy `extends AbstractService`); this mirrors the shipped a360ai reference
-   * implementation.
+   * to satisfy `extends AbstractService`); existing subclasses
+   * already use this shape.
    */
   async delete(params: { id: string }): Promise<void> {
     const queueElement: any = {

@@ -168,14 +168,14 @@ call them; controllers keep calling services only.
 
 `assertRecordAccess({ ids, action })` checks the records alone, outside a
 transaction. Use it before a side effect that a later 403 cannot undo. A
-record hidden by the rule gives 403, a missing record 404. only35 checks the
-photograph before it spends a credit on a critique:
+record hidden by the rule gives 403, a missing record 404. Here an app checks the
+article before it spends a credit on a review:
 
 ```ts
-async critique(params: { id: string }) {
-  await this.photographRepository.assertRecordAccess({ ids: [params.id], action: "update" });
-  const photograph = await this.photographRepository.findById({ id: params.id });
-  const critique = await this.critiquerAgent.critique({ photograph });
+async review(params: { id: string }) {
+  await this.articleRepository.assertRecordAccess({ ids: [params.id], action: "update" });
+  const article = await this.articleRepository.findById({ id: params.id });
+  const review = await this.reviewerAgent.review({ article });
   await this.companyService.useCredits({ credits: 1 });
   // ...
 }
@@ -186,7 +186,7 @@ write links. It takes `{ label, ids }[]`. Any id outside the read path gives
 403:
 
 ```ts
-await this.repository.assertLinkable([{ label: "Subject", ids: [params.subjectId] }]);
+await this.repository.assertLinkable([{ label: "Project", ids: [params.projectId] }]);
 ```
 
 `withRecordAccess({ ids, action, relatedIds?, afterCheck? }, write)` runs the
@@ -196,17 +196,17 @@ in one transaction. Any failure rolls the write back. Pass `afterCheck: true`
 for updates. The callback receives the transaction (`null` when no check
 applies and the write runs as before) and must hold only database work,
 because it can be retried. Run the query with `this.runWrite(query, tx)`.
-only35's roll visibility:
+A project's visibility:
 
 ```ts
-async setPublicVisibility(params: { rollId: string; isPublic: boolean }): Promise<void> {
-  await this.withRecordAccess({ ids: [params.rollId], action: "update", afterCheck: true }, async (tx) => {
+async setPublicVisibility(params: { projectId: string; isPublic: boolean }): Promise<void> {
+  await this.withRecordAccess({ ids: [params.projectId], action: "update", afterCheck: true }, async (tx) => {
     const query = this.neo4j.initQuery();
-    query.queryParams = { ...query.queryParams, searchValue: params.rollId, isPublic: params.isPublic };
+    query.queryParams = { ...query.queryParams, searchValue: params.projectId, isPublic: params.isPublic };
     query.query += `
       ${this.buildDefaultMatch({ searchField: "id" })}
-      SET ${rollMeta.nodeName}.isPublic = $isPublic,
-          ${rollMeta.nodeName}.updatedAt = datetime()
+      SET ${projectMeta.nodeName}.isPublic = $isPublic,
+          ${projectMeta.nodeName}.updatedAt = datetime()
     `;
     await this.runWrite(query, tx);
   });
@@ -261,9 +261,9 @@ the write helpers cover them. Production never runs it.
 It runs only when CLS has a user, no `isAutomatedJob`, no `rbacSystem`, and
 `rbacRoles` is loaded. For each label whose read rule is a path for the current
 user, it looks for a node pattern that binds a variable in a top-level
-`MATCH`, such as `(exam:Exam`. If one exists and the query has neither a
-marker for that exact label (`/*rbac:Exam*/` or `/*rbac:Exam <kind>*/`; a
-marker for `ExamResult` does not count) nor `/*rbac:exempt <reason>*/`, it
+`MATCH`, such as `(article:Article`. If one exists and the query has neither a
+marker for that exact label (`/*rbac:Article*/` or `/*rbac:Article <kind>*/`; a
+marker for `ArticleRevision` does not count) nor `/*rbac:exempt <reason>*/`, it
 throws and names the label. `buildDefaultMatch()` writes the marker for you.
 
 It ignores:
@@ -290,6 +290,30 @@ import moduleIds from "../rbac/module-id.map.json";
 RbacModule.register({ moduleUserPaths: MODULE_USER_PATHS, rbac, moduleIds });
 ```
 
+With `devMode: true` it also needs `importLines`: the permissions-file
+header, the import lines the dev editor writes at the top of
+`permissions.ts`. The library has no default header. Without it, boot fails
+with `RbacModule.register: importLines is required when devMode is on`. Keep
+the list in one file and pass the same one to `dumpRbacMatrix`, so the editor
+and the dump write the same header:
+
+```ts
+// apps/api/src/rbac/rbac-import-lines.ts
+export const RBAC_IMPORT_LINES: string[] = [
+  `import { RoleId, ModuleId } from "@your-app/shared";`,
+  `import { perm, defineRbac } from "@carlonicora/nestjs-neo4jsonapi";`,
+  `import { MODULE_USER_PATHS } from "../features/rbac/module-relationships.map";`,
+];
+
+RbacModule.register({
+  moduleUserPaths: MODULE_USER_PATHS,
+  rbac,
+  moduleIds,
+  devMode: !IS_PRODUCTION,
+  importLines: RBAC_IMPORT_LINES,
+});
+```
+
 ---
 
 ## Setting it up the first time (new project, fresh checkout)
@@ -300,13 +324,13 @@ repo and you just edit it.
 ### 1. Make sure the worker can talk to Neo4j
 
 Your `.env` (at the monorepo root) needs `NEO4J_URI`, `NEO4J_USER`,
-`NEO4J_PASSWORD`, and `NEO4J_DATABASE`. If `pnpm --filter neural-erp-api
+`NEO4J_PASSWORD`, and `NEO4J_DATABASE`. If `pnpm --filter my-app-api
 dev` already starts cleanly, you're set.
 
 ### 2. If the file doesn't exist yet, generate it from the database
 
 ```bash
-pnpm --filter neural-erp-api rbac:dump
+pnpm --filter my-app-api rbac:dump
 ```
 
 You'll see something like:
@@ -318,8 +342,8 @@ Wrote 12345 bytes to /…/apps/api/src/rbac/permissions.ts
 What this does: connects to Neo4j with the credentials in your `.env`,
 reads every `Module` and every `HAS_PERMISSIONS` edge, and writes them
 out as a `defineRbac({...})` block in TypeScript. The roles and modules
-are referenced by name (`RoleId.WarehouseManager`,
-`ModuleId.Part`) instead of raw UUIDs, so the file is readable.
+are referenced by name (`RoleId.Editor`,
+`ModuleId.Article`) instead of raw UUIDs, so the file is readable.
 
 ### 3. Commit the file
 
@@ -333,7 +357,7 @@ From now on, this file is your source of truth.
 ### 4. Start the worker and watch it boot
 
 ```bash
-pnpm --filter neural-erp-api start:worker:dev
+pnpm --filter my-app-api start:worker:dev
 ```
 
 Expected log line:
@@ -357,7 +381,7 @@ making.
 
 1. Run the dev servers (`pnpm dev` in `apps/api`, the web app, and
    `dev:worker` for the worker).
-2. Open `http://neural-erp.test:3301/administration/rbac` (or the URL
+2. Open `http://localhost:3000/administration/rbac` (or the URL
    for your env).
 3. Pick a module from the left sidebar. Click any cell to open the
    picker. Set `true`, `false`, "inherit from defaults", or one or more
@@ -379,11 +403,11 @@ and edit. The shape is:
 
 ```ts
 export const rbac = defineRbac<typeof MODULE_USER_PATHS>({
-  [ModuleId.Part]: {
+  [ModuleId.Article]: {
     default: [perm.read],                              // every role can read
-    [RoleId.WarehouseManager]: [
+    [RoleId.Editor]: [
       perm.create,                                     // unconditional
-      perm.update("warehouse.managedBy"),              // scoped to a path
+      perm.update("project.manager"),                  // scoped to a path
     ],
   },
   // ...
@@ -422,7 +446,7 @@ You have two choices:
 - **Take the database's version.** Run the dump:
 
   ```bash
-  pnpm --filter neural-erp-api rbac:dump
+  pnpm --filter my-app-api rbac:dump
   git diff apps/api/src/rbac/permissions.ts
   ```
 
@@ -479,9 +503,9 @@ export const MODULE_USER_PATHS = { [moduleId]: ["assignedTo", "project.manager"]
   descriptor declares one, otherwise its key. This is the name the serialiser
   sends and the name the web check walks (see "What a scoped path does").
 - It follows forward relationships only. A `reverse:` name (an
-  `Estimate.opportunity` with `reverse: { name: "estimate" }`) exists only in
+  `Invoice.project` with `reverse: { name: "invoice" }`) exists only in
   the chatbot's graph catalogue. The serialiser never sends it, so
-  `Opportunity` gets no `estimate` step.
+  `Project` gets no `invoice` step.
 - A route never visits the same entity twice and ends at the first `User`.
 - Routes are at most `--max-depth` hops long (default 4).
 - The list is sorted shortest first, then alphabetically, so the same model
@@ -518,7 +542,7 @@ they have the same Cypher relationship type, the same direction and the same
 target label.
 
 - An owning descriptor beats a projection (`isProjection: true`, such as a
-  portal view of `Opportunity`), whatever folder each is in. The projection is
+  portal view of `Project`), whatever folder each is in. The projection is
   left out and the tool prints it.
 - When two folders both own a label, the earlier folder's owner replaces the
   later one entirely. The app's folder comes first, so the app's extension of
@@ -539,10 +563,10 @@ id. Each app builds it with its own `build-module-id-map` script from the
 `ModuleId` enum. The script assumes the enum key is the entity label, which is
 not always true, so it carries two lists:
 
-- enum keys that differ from the entity label (neural-erp `WorkOrders`), each
+- enum keys that differ from the entity label (for example `Invoices`, label `Invoice`), each
   with its label;
-- modules with no entity at all (neural-erp `ArAging`, `ApAging`,
-  `StockBalance`, `LedgerBalance`). They stay out of the map and get no paths.
+- modules with no entity at all (for example `Dashboard`, `Reports`,
+  `Analytics`, `Exports`). They stay out of the map and get no paths.
   A scoped grant on one of them fails `--check`.
 
 A label of the map that no scanned descriptor has (skip list apart) is printed
@@ -564,7 +588,7 @@ When the drop is intended (a relationship was removed or renamed), rerun with
 The tool parses the current file with the TypeScript compiler, so type
 annotations, `as const`, `satisfies`, comments and any quoting work. Keys may
 be identifiers, quoted strings or `[ModuleId.X]`. When the current file is
-keyed by module name (`opportunity: [...]`) and the new one by id, the tool
+keyed by module name (`project: [...]`) and the new one by id, the tool
 matches each old key to its module by the id map's label, lower-cased without
 spaces. An old key that matches no module is listed apart as "old key not
 matched to a module". It blocks the write like a dropped path, until
@@ -647,8 +671,8 @@ no-op.
 
 | I want to... | Run this |
 |---|---|
-| Generate `permissions.ts` from current DB state | `pnpm --filter neural-erp-api rbac:dump` |
-| Apply file changes to the DB | restart the worker (`pnpm --filter neural-erp-api start:worker:dev`) |
+| Generate `permissions.ts` from current DB state | `pnpm --filter my-app-api rbac:dump` |
+| Apply file changes to the DB | restart the worker (`pnpm --filter my-app-api start:worker:dev`) |
 | See what edges/defaults will change before applying | edit file → restart worker → read its log line |
 | Roll back an RBAC change | `git revert` the commit that touched `permissions.ts`, restart worker |
 | Verify the cell I just edited in the UI is in the file | `git diff apps/api/src/rbac/permissions.ts` |
@@ -660,7 +684,9 @@ no-op.
 
 - **The matrix file** — `apps/api/src/rbac/permissions.ts`
 - **The dump script** — `apps/api/scripts/rbac-dump.ts` (delegates to
-  the library function `dumpRbacMatrix`)
+  the library function `dumpRbacMatrix`, passing the app's `importLines`)
+- **The permissions-file header** — `apps/api/src/rbac/rbac-import-lines.ts`
+  (passed to both `dumpRbacMatrix` and `RbacModule.register`)
 - **The reconciler** —
   `packages/nestjs-neo4jsonapi/src/foundations/rbac/services/rbac-reconciler.service.ts`
 - **The dev controller** (powers the editor UI) —

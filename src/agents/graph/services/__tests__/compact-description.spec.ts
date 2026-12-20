@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { EntityDescription, renderCompactDescriptions } from "../compact-description";
 
 // Realistic lengths: the shared sentences of a real catalog are this long.
-const NAME = "The name of this record, as the game master wrote it. Use it to identify the record to the user.";
+const NAME = "The name of this record, as the editor wrote it. Use it to identify the record to the user.";
 const NOTES =
-  "The game master's full notes on this record, in rich text. The authoritative source for anything not in another field.";
+  "The editor's full notes on this record, in rich text. The authoritative source for anything not in another field.";
 const SUMMARY =
   "AI-generated summary of the notes, refreshed after every edit. Use it for an overview; quote the notes for detail.";
 const RELATED =
-  "Records of any type the game master linked to this one by hand. Each result carries its own type; read it to learn more.";
+  "Records of any type the editor linked to this one by hand. Each result carries its own type; read it to learn more.";
 const STRING_OPS = ["eq", "ne", "in", "like", "isNull", "isNotNull"];
 const NUMBER_OPS = ["eq", "ne", "in", "gt", "gte", "lt", "lte", "isNull", "isNotNull"];
 const DATE_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "isNull", "isNotNull"];
@@ -19,9 +19,9 @@ const DATE_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "isNull", "isNotNull"];
  * enum values, a money kind, a richtext field, writable flags, a list stage,
  * detail fields and a bridge.
  */
-const npcs: EntityDescription = {
-  type: "npcs",
-  description: "A non-player character.",
+const articles: EntityDescription = {
+  type: "articles",
+  description: "A published article.",
   fields: [
     {
       name: "name",
@@ -66,7 +66,7 @@ const npcs: EntityDescription = {
     {
       name: "role",
       type: "string",
-      description: "What the npc does in the story.",
+      description: "What the article covers in the project.",
       filterable: true,
       sortable: true,
       operators: STRING_OPS,
@@ -74,7 +74,7 @@ const npcs: EntityDescription = {
     {
       name: "status",
       type: "string",
-      description: "Whether the npc is alive, dead or missing.",
+      description: "Whether the article is draft, published or archived.",
       filterable: true,
       sortable: true,
       operators: STRING_OPS,
@@ -106,17 +106,17 @@ const npcs: EntityDescription = {
   ],
   relationships: [
     {
-      name: "campaign",
-      targetType: "campaigns",
+      name: "project",
+      targetType: "projects",
       cardinality: "one",
-      description: "The campaign this npc belongs to.",
+      description: "The project this article belongs to.",
       writable: false,
     },
     {
-      name: "scenes",
-      targetType: "scenes",
+      name: "issues",
+      targetType: "issues",
       cardinality: "many",
-      description: "Scenes this npc appears in.",
+      description: "Issues this article appears in.",
       writable: true,
     },
     { name: "related", targetType: "*", cardinality: "many", description: RELATED, writable: false },
@@ -125,7 +125,7 @@ const npcs: EntityDescription = {
 
 const items: EntityDescription = {
   type: "items",
-  description: "An object the characters can find or buy.",
+  description: "An object customers can find or buy.",
   fields: [
     { name: "name", type: "string", description: NAME, filterable: true, sortable: true, operators: STRING_OPS },
     {
@@ -191,15 +191,15 @@ const items: EntityDescription = {
   relationships: [{ name: "related", targetType: "*", cardinality: "many", description: RELATED }],
 };
 
-const sceneNpcs: EntityDescription = {
-  type: "scene-npcs",
-  description: "Junction between a scene and an npc.",
+const issueArticles: EntityDescription = {
+  type: "issue-articles",
+  description: "Junction between an issue and an article.",
   fields: [
     { name: "name", type: "string", description: NAME, filterable: true, sortable: true, operators: STRING_OPS },
     {
       name: "position",
       type: "number",
-      description: "Order in the scene.",
+      description: "Order in the issue.",
       filterable: false,
       sortable: true,
       operators: [],
@@ -215,7 +215,7 @@ const sceneNpcs: EntityDescription = {
     {
       name: "mood",
       type: "string",
-      description: "How the npc feels in this scene.",
+      description: "How the article is placed in this issue.",
       filterable: true,
       sortable: true,
       operators: STRING_OPS,
@@ -238,14 +238,14 @@ const sceneNpcs: EntityDescription = {
     },
   ],
   relationships: [
-    { name: "npc", targetType: "npcs", cardinality: "one", description: "The npc in the scene." },
+    { name: "article", targetType: "articles", cardinality: "one", description: "The article in the issue." },
     { name: "related", targetType: "*", cardinality: "many", description: RELATED },
   ],
   detailFields: [{ name: "transcript", type: "string", description: "What was said.", availableOn: "read_entity" }],
-  bridge: { materialiseTo: ["npc"] },
+  bridge: { materialiseTo: ["article"] },
 };
 
-const fixture = [npcs, items, sceneNpcs];
+const fixture = [articles, items, issueArticles];
 
 /** The block of one type: from its heading to the next heading. */
 function blockOf(output: string, type: string): string {
@@ -341,10 +341,10 @@ describe("renderCompactDescriptions", () => {
     for (const ops of [STRING_OPS, NUMBER_OPS]) expect(count(output, ops.join(", "))).toBe(1);
     expect(lineOf(blockOf(output, "items"), "rarity")).toMatch(/filter O\d+/);
     // Three filterable string fields share one list name.
-    const stringRef = /filter (O\d+)/.exec(lineOf(blockOf(output, "npcs"), "name"))![1];
+    const stringRef = /filter (O\d+)/.exec(lineOf(blockOf(output, "articles"), "name"))![1];
     expect(lineOf(blockOf(output, "items"), "name")).toContain(`filter ${stringRef}`);
-    expect(lineOf(blockOf(output, "scene-npcs"), "name")).toContain(`filter ${stringRef}`);
-    expect(lineOf(blockOf(output, "npcs"), "notes")).not.toMatch(/O\d/);
+    expect(lineOf(blockOf(output, "issue-articles"), "name")).toContain(`filter ${stringRef}`);
+    expect(lineOf(blockOf(output, "articles"), "notes")).not.toMatch(/O\d/);
   });
 
   it("standalone output defines every shared part it refers to", () => {
@@ -367,11 +367,11 @@ describe("renderCompactDescriptions", () => {
 
   it("the output says writable for writable fields and relationships", () => {
     const output = renderCompactDescriptions(fixture, { standalone: false });
-    const npcBlock = blockOf(output, "npcs");
-    expect(lineOf(npcBlock, "name")).toContain("writable");
-    expect(lineOf(npcBlock, "notes")).toContain("writable");
-    expect(lineOf(npcBlock, "scenes")).toContain("writable");
-    expect(lineOf(npcBlock, "tldr")).not.toContain("writable");
+    const articleBlock = blockOf(output, "articles");
+    expect(lineOf(articleBlock, "name")).toContain("writable");
+    expect(lineOf(articleBlock, "notes")).toContain("writable");
+    expect(lineOf(articleBlock, "issues")).toContain("writable");
+    expect(lineOf(articleBlock, "tldr")).not.toContain("writable");
     expect(blockOf(output, "items")).not.toContain("writable");
     expect(renderCompactDescriptions([items], { standalone: true })).not.toContain("writable");
   });
@@ -379,7 +379,7 @@ describe("renderCompactDescriptions", () => {
   it("is deterministic", () => {
     const first = renderCompactDescriptions(fixture, { standalone: false });
     expect(renderCompactDescriptions(fixture, { standalone: false })).toBe(first);
-    const reordered = renderCompactDescriptions([sceneNpcs, npcs, items], { standalone: false });
+    const reordered = renderCompactDescriptions([issueArticles, articles, items], { standalone: false });
     for (const d of fixture) expect(blockOf(reordered, d.type)).toBe(blockOf(first, d.type));
     expect(preambleOf(reordered)).toBe(preambleOf(first));
   });
@@ -397,9 +397,9 @@ describe("renderCompactDescriptions", () => {
 
   describe("link marks", () => {
     /** A links-only type: no writable field, one single link, one link with an edge field, a create-only related. */
-    const scenes: EntityDescription = {
-      type: "scenes",
-      description: "A scene.",
+    const issues: EntityDescription = {
+      type: "issues",
+      description: "An issue.",
       linksOnly: true,
       fields: [
         {
@@ -422,12 +422,12 @@ describe("renderCompactDescriptions", () => {
           single: true,
         },
         {
-          name: "tensionNpcs",
-          targetType: "npcs",
+          name: "highlightArticles",
+          targetType: "articles",
           cardinality: "many",
-          description: "Npcs adding tension.",
+          description: "Articles highlighted here.",
           writable: true,
-          edgeFields: [{ name: "tensionDescription", type: "string", required: true }],
+          edgeFields: [{ name: "highlightDescription", type: "string", required: true }],
         },
         {
           name: "related",
@@ -441,9 +441,9 @@ describe("renderCompactDescriptions", () => {
     };
 
     /** Not writable: its only writable mark is the create-only related. */
-    const factions: EntityDescription = {
-      type: "factions",
-      description: "A faction.",
+    const topics: EntityDescription = {
+      type: "topics",
+      description: "A topic.",
       fields: [
         { name: "name", type: "string", description: "Name.", filterable: true, sortable: true, operators: STRING_OPS },
       ],
@@ -460,12 +460,12 @@ describe("renderCompactDescriptions", () => {
     };
 
     it("marks links-only, single, create-only and edge fields", () => {
-      const output = renderCompactDescriptions([scenes, factions], { standalone: true });
-      const block = blockOf(output, "scenes");
+      const output = renderCompactDescriptions([issues, topics], { standalone: true });
+      const block = blockOf(output, "issues");
       expect(block.split("\n")[0]).toContain("links-only");
       expect(lineOf(block, "location")).toContain("single");
       expect(lineOf(block, "related")).toContain("create-only");
-      expect(lineOf(block, "tensionNpcs")).toContain("edge: tensionDescription (required)");
+      expect(lineOf(block, "highlightArticles")).toContain("edge: highlightDescription (required)");
       const preamble = preambleOf(output);
       expect(preamble).toContain("links-only");
       expect(preamble).toContain("single:");
@@ -474,9 +474,9 @@ describe("renderCompactDescriptions", () => {
     });
 
     it("does not mark a type writable when its only writable mark is a create-only related", () => {
-      const output = renderCompactDescriptions([factions], { standalone: true });
-      expect(blockOf(output, "factions").split("\n")[0]).toBe("## factions");
-      expect(lineOf(blockOf(output, "factions"), "related")).toContain("create-only");
+      const output = renderCompactDescriptions([topics], { standalone: true });
+      expect(blockOf(output, "topics").split("\n")[0]).toBe("## topics");
+      expect(lineOf(blockOf(output, "topics"), "related")).toContain("create-only");
     });
 
     it("marks an integer field and explains the mark only when a type uses it", () => {

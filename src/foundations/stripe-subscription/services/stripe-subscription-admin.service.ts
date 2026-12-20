@@ -475,7 +475,7 @@ export class StripeSubscriptionAdminService extends AbstractService<
     }
 
     // Paying for a trial is a first payment and can get the automatic code.
-    // A paid plan change sends no code unless the GM typed one, so an existing discount stays.
+    // A paid plan change sends no code unless the customer typed one, so an existing discount stays.
     const { promotionCode, automatic } = await this.resolvePromotionCode({
       companyId: params.companyId,
       priceId: params.newPriceId,
@@ -759,7 +759,7 @@ export class StripeSubscriptionAdminService extends AbstractService<
    * Decides which promotion code goes to Stripe and whether it is our automatic code.
    * - No code sent: on a first payment the server attaches the automatic code when it applies.
    * - Our automatic code sent (the review showed it): it goes to Stripe only when it still applies.
-   *   Otherwise the payment stops here, so the GM is never charged full price silently:
+   *   Otherwise the payment stops here, so the customer is never charged full price silently:
    *   410 `discount_sold_out` when the places ran out, 422 `discount_unavailable` for any other reason.
    * - Any other code (typed, or not ours): passed to Stripe unchanged.
    */
@@ -805,7 +805,7 @@ export class StripeSubscriptionAdminService extends AbstractService<
 
   /**
    * Runs a Stripe call. When it carries our automatic code and Stripe refuses it because the code
-   * has no places left (two GMs on the last place), answers 410 `discount_sold_out`; Stripe
+   * has no places left (two customers on the last place), answers 410 `discount_sold_out`; Stripe
    * refused the whole call, so nothing was charged. A typed code, and any other failure, is
    * re-thrown unchanged: the "last founding place" message is only true for the automatic code.
    */

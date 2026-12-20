@@ -82,7 +82,7 @@ describe("injectDraftWatermark", () => {
 
     const zip = await JSZip.loadAsync(result);
     const relsXml = await zip.file("word/_rels/document.xml.rels")!.async("text");
-    expect(relsXml).toContain("rIdNeuralErpDraftHeader");
+    expect(relsXml).toContain("rIdNjaDraftHeader");
     expect(relsXml).toContain("header1.xml");
   });
 
@@ -104,7 +104,7 @@ describe("injectDraftWatermark", () => {
     const headerXml = await zip.file("word/header1.xml")!.async("text");
 
     // The SENTINEL must appear exactly once
-    const occurrences = (headerXml.match(/___NEURAL_ERP_DRAFT_WATERMARK___/g) ?? []).length;
+    const occurrences = (headerXml.match(/___NJA_DRAFT_WATERMARK___/g) ?? []).length;
     expect(occurrences).toBe(1);
   });
 });

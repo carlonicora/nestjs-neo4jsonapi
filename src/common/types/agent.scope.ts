@@ -16,9 +16,9 @@
 export interface AgentScope {
   /** Id of the scope-root node. */
   id: string;
-  /** JSON:API type of the scope root, e.g. "campaigns". */
+  /** JSON:API type of the scope root, e.g. "projects". */
   type: string;
-  /** Neo4j label of the scope root, e.g. "Campaign". */
+  /** Neo4j label of the scope root, e.g. "Project". */
   label: string;
 }
 

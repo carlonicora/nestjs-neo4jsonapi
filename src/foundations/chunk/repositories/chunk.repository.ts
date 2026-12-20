@@ -38,10 +38,10 @@ const RELATED_READ_RULE: { action: RbacRecordAction; related: boolean } = { acti
 /**
  * Content statuses the finalisation sweep treats as in flight, per vocabulary (see `ai.status.ts`).
  * Owners store one or the other, never both:
- * - chunk vocabulary (`in_progress`, `summarising`): phlow's Article, Discussion and Document, and
+ * - chunk vocabulary (`in_progress`, `summarising`): content types such as Article, Discussion and Document, and
  *   the library's HowTo and HandbookPage;
- * - entity vocabulary (`Pending` while chunking, `Summarising` while summarising): neural-erp's
- *   Document and wyrdli's knowledge-graph entities.
+ * - entity vocabulary (`Pending` while chunking, `Summarising` while summarising): content types
+ *   such as Document, and an app's knowledge-graph entities.
  */
 const OPEN_CHUNK_VOCABULARY_STATUS: string[] = [AiStatus.InProgress, AiStatus.Summarising];
 const OPEN_ENTITY_VOCABULARY_STATUS: string[] = [EntityAiStatus.Pending, EntityAiStatus.Summarising];
@@ -504,7 +504,7 @@ export class ChunkRepository implements OnModuleInit {
    * Why `aiStatus`: the chunk pipeline drives the owner's `aiStatus` (the finalisation claims and the
    * run sweep read and write `content.aiStatus`, `markOwnerPendingCredits` sets it), so
    * every type that is chunked declares it: HowTo and HandbookPage in the library, the configured
-   * content types (neural-erp Document; phlow Article, Document, Discussion) and wyrdli's
+   * content types (such as Document, Article or Discussion) and an app's
    * knowledge-graph entities. Taking every registered descriptor instead puts one scoped `EXISTS` per
    * label of the app (well over a hundred) in the gate, which takes seconds to plan.
    *
@@ -1186,8 +1186,8 @@ export class ChunkRepository implements OnModuleInit {
   /**
    * Closes a finalisation run whose job is gone: aiStatus failed, run state removed. The failed
    * value is written in the vocabulary of the open status the node holds, the one its owner wrote:
-   * `Failed` over `Pending` / `Summarising` (entity vocabulary: neural-erp Document, which maps it
-   * for its broadcast), `failed` over `in_progress` / `summarising` (chunk vocabulary: phlow content,
+   * `Failed` over `Pending` / `Summarising` (entity vocabulary: e.g. a Document, which maps it
+   * for its broadcast), `failed` over `in_progress` / `summarising` (chunk vocabulary: e.g. Article content,
    * whose event schema accepts only lowercase). No descriptor declares a vocabulary, and the open
    * value is what the owner itself stored. One
    * lock-then-check statement that re-checks what `findStaleFinalisationRuns` selected, so a run
@@ -1255,9 +1255,9 @@ export class ChunkRepository implements OnModuleInit {
    *
    * The value is written in the vocabulary of the status the owner holds, the way
    * `closeFinalisationRun` picks its failed value: `pending_credits` (`AiStatus.PendingCredits`)
-   * over a chunk-vocabulary status (phlow content, HowTo, HandbookPage), `PendingCredits`
+   * over a chunk-vocabulary status (chunk-vocabulary content types, HowTo, HandbookPage), `PendingCredits`
    * (`EntityAiStatus.PendingCredits`) over anything else, entity vocabulary or no status at all
-   * (neural-erp Document, wyrdli entities: the value their backlogs scan for).
+   * (e.g. a Document or an app's knowledge-graph entities: the value their backlogs scan for).
    *
    * The node is matched through its descriptor's scoping (`contentMatch`, pipeline access), so no
    * company predicate is written here. `nodeType` is the job's `contentType`: a label, nodeName or

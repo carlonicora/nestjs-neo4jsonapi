@@ -214,6 +214,16 @@ describe("AbstractRepository writes — path rule", () => {
     expect(events).toContain("commit");
   });
 
+  it("delete runs companionStatements inside the record-access transaction, before the delete", async () => {
+    const { repo, txRun, events } = buildSut(examDescriptor, ["Exam|delete"]);
+    txRun.mockResolvedValueOnce([{ id: "e-1" }]);
+    await repo.delete({ id: "e-1", companionStatements: [{ query: "MATCH (o:Owned) DETACH DELETE o", params: {} }] });
+    expect(txRun).toHaveBeenCalledTimes(3);
+    expect(txRun.mock.calls[1][0]).toBe("MATCH (o:Owned) DETACH DELETE o");
+    expect(squash(txRun.mock.calls[2][0])).toContain("DETACH DELETE exam");
+    expect(events).toContain("commit");
+  });
+
   it("removeFromRelationship has the after-check and no relatedIds", async () => {
     const { repo, txRun, events, neo4j, securityService } = buildSut(topicDescriptor, ["Topic|update", "Tag|read"]);
     txRun.mockResolvedValueOnce([{ id: "t-1" }]);

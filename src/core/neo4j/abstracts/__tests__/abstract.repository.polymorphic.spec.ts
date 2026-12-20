@@ -8,7 +8,7 @@ import { EntityDescriptor, RelationshipDef } from "../../../../common/interfaces
 import { DataModelInterface } from "../../../../common/interfaces/datamodel.interface";
 
 // Shared test host exposing the protected Cypher builder so we can assert its output
-// against the three relationship shapes: non-polymorphic, phlow-style polymorphic
+// against the three relationship shapes: non-polymorphic, taxonomy-style polymorphic
 // (discriminatorRelationship), and multi-label polymorphic (no discriminatorRelationship).
 type AnyDescriptor = EntityDescriptor<any, any>;
 
@@ -115,7 +115,7 @@ describe("AbstractRepository.buildReturnStatement — relationship shapes", () =
     });
   });
 
-  describe("polymorphic with discriminatorRelationship (phlow-style taxonomy)", () => {
+  describe("polymorphic with discriminatorRelationship (taxonomy-style)", () => {
     it("emits OPTIONAL MATCH WITH the target label + EXISTS check for the discriminator edge", async () => {
       const taxMeta = model("taxonomy", "Taxonomy");
       const descriptor = baseDescriptor({
@@ -147,7 +147,7 @@ describe("AbstractRepository.buildReturnStatement — relationship shapes", () =
 
       // Label constraint on the target is KEPT — taxonomy candidates share the `Taxonomy` label
       expect(cypher).toContain("OPTIONAL MATCH (host)-[:REQUIRES]->(host_taxonomy:Taxonomy)");
-      // Existence check for the SPECIALISES edge is injected (phlow's discriminator flag)
+      // Existence check for the SPECIALISES edge is injected (the discriminator flag)
       expect(cypher).toContain("EXISTS((host_taxonomy)-[:SPECIALISES]->()) AS host_taxonomy_hasParent");
       // Multi-label path markers MUST NOT appear on this shape
       expect(cypher).not.toContain("labels(host_taxonomy)");

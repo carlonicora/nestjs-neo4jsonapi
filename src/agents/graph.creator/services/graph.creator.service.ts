@@ -580,7 +580,7 @@ export class GraphCreatorService {
       .filter(Boolean);
 
     // Dates default to [] — only populated when the configured prompt requests date extraction
-    // (the default prompt does not, keeping neural-erp/phlow behaviour unchanged).
+    // (the default prompt does not, keeping existing behaviour unchanged).
     response.dates = (llmResponse.dates ?? []).map((entry: { date: string; description: string }) => ({
       date: (entry.date || "").trim(),
       description: (entry.description || "").trim(),

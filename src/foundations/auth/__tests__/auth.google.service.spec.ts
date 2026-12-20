@@ -514,7 +514,7 @@ describe("AuthGoogleService", () => {
     it("callback redirects to invite_email_mismatch when the provider email differs from the invite", async () => {
       googleUserRepository.findByGoogleId.mockResolvedValue(null);
       useWaitlistMode();
-      waitlistService.validateInviteCode.mockResolvedValue({ email: "gm@example.com", valid: true });
+      waitlistService.validateInviteCode.mockResolvedValue({ email: "owner@example.com", valid: true });
 
       const result = await service.handleGoogleLogin({
         userDetails: { ...mockGoogleUserDetails, email: "x@example.com" },
@@ -529,11 +529,11 @@ describe("AuthGoogleService", () => {
     it("callback accepts the invited email regardless of case and surrounding spaces", async () => {
       googleUserRepository.findByGoogleId.mockResolvedValue(null);
       useWaitlistMode();
-      waitlistService.validateInviteCode.mockResolvedValue({ email: "gm@example.com", valid: true });
+      waitlistService.validateInviteCode.mockResolvedValue({ email: "owner@example.com", valid: true });
       pendingRegistrationService.create.mockResolvedValue(TEST_IDS.pendingId);
 
       const result = await service.handleGoogleLogin({
-        userDetails: { ...mockGoogleUserDetails, email: " GM@Example.com " },
+        userDetails: { ...mockGoogleUserDetails, email: " OWNER@Example.com " },
         inviteCode: "invite-abc",
       });
 

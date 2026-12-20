@@ -23,7 +23,7 @@ export type DataMeta = {
  * For polymorphic relationships whose targets span multiple Neo4j labels
  * (i.e. polymorphic WITHOUT `discriminatorRelationship`), `polymorphic`
  * carries the config so the entity factory can resolve the correct model
- * per row via the discriminator. For same-label polymorphism (phlow's
+ * per row via the discriminator. For same-label polymorphism (the
  * taxonomy case, with `discriminatorRelationship`) this field is still
  * populated, but the entity factory's existing single-mapper path applies
  * because all candidates share the same Neo4j shape.
@@ -34,7 +34,7 @@ export type RelationshipInfo = {
   relationshipName: string; // Property name on entity (for Cypher column and assignment)
   polymorphic?: PolymorphicConfig;
   direction?: "in" | "out"; // Traversal direction — emits the OPTIONAL MATCH arrow for nested includes
-  relationship?: string; // Cypher relationship type (e.g. "PLAYED_BY")
+  relationship?: string; // Cypher relationship type (e.g. "AUTHORED_BY")
   cardinality?: "one" | "many"; // Whether this hop returns one node or many
   required?: boolean; // Mirrors RelationshipDef.required (nested includes always emit OPTIONAL MATCH regardless)
   externalSource?: boolean; // Mirrors RelationshipDef.externalSource — nested includes project the node as id + labels only

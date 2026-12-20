@@ -84,9 +84,9 @@ export interface CatalogScopeHop {
   cypherLabel: string;
   /** Direction from the SOURCE node's perspective. */
   cypherDirection: "out" | "in";
-  /** Neo4j label of this hop's target, e.g. "Campaign". */
+  /** Neo4j label of this hop's target, e.g. "Project". */
   targetLabel: string;
-  /** JSON:API type of this hop's target, e.g. "campaigns". */
+  /** JSON:API type of this hop's target, e.g. "projects". */
   targetType: string;
   /**
    * True for a hop compiled from an inline `ChatScopeHop` (not a descriptor
@@ -99,9 +99,9 @@ export interface CatalogScopeHop {
 export interface CatalogScope {
   /** Ordered hops from this entity to the scope root. Empty when this entity IS the root. */
   path: CatalogScopeHop[];
-  /** JSON:API type of the scope root, e.g. "campaigns". */
+  /** JSON:API type of the scope root, e.g. "projects". */
   rootType: string;
-  /** Neo4j label of the scope root, e.g. "Campaign". */
+  /** Neo4j label of the scope root, e.g. "Project". */
   rootLabel: string;
   /**
    * Every declared path after the first, each ending at `rootType`. Absent when

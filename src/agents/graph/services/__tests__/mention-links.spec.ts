@@ -95,13 +95,13 @@ describe("pending ids", () => {
 describe("linkPlainNames", () => {
   const para = (...content: unknown[]) => [{ type: "paragraph", content }];
   const text = (value: string, styles: Record<string, unknown> = {}) => ({ type: "text", text: value, styles });
-  const draco = { id: "d1", entityType: "npcs", name: "Draco" };
+  const draco = { id: "d1", entityType: "articles", name: "Draco" };
 
   it("links the first whole-word occurrence and keeps the text around it", () => {
     const out = linkPlainNames(para(text("She thinks Draco is evil. Draco knows.", { bold: true })), [draco]) as any[];
     expect(out[0].content).toEqual([
       { type: "text", text: "She thinks ", styles: { bold: true } },
-      { type: "mention", props: { id: "d1", entityType: "npcs", alias: "Draco" } },
+      { type: "mention", props: { id: "d1", entityType: "articles", alias: "Draco" } },
       { type: "text", text: " is evil. Draco knows.", styles: { bold: true } },
     ]);
   });
@@ -112,12 +112,12 @@ describe("linkPlainNames", () => {
   });
 
   it("leaves a target the document already mentions", () => {
-    const doc = para(mention("d1", "npcs", "the heir"), text(" and Draco"));
+    const doc = para(mention("d1", "articles", "the heir"), text(" and Draco"));
     expect(linkPlainNames(doc, [draco])).toBe(doc);
   });
 
   it("prefers the longer name when one contains another", () => {
-    const full = { id: "d2", entityType: "npcs", name: "Draco Malfoy" };
+    const full = { id: "d2", entityType: "articles", name: "Draco Malfoy" };
     const out = linkPlainNames(para(text("Ask Draco Malfoy.")), [draco, full]) as any[];
     expect(out[0].content[1].props.id).toBe("d2");
     expect(out[0].content[2].text).toBe(".");
@@ -137,7 +137,7 @@ describe("linkPlainNames", () => {
   });
 
   it("links each target once, in document order, across blocks", () => {
-    const hermione = { id: "h1", entityType: "npcs", name: "Hermione" };
+    const hermione = { id: "h1", entityType: "articles", name: "Hermione" };
     const doc = [
       ...para(text("Draco and Hermione.")),
       { type: "paragraph", content: [], children: para(text("Hermione again")) },

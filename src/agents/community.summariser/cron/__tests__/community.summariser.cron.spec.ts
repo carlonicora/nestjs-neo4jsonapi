@@ -236,7 +236,7 @@ describe("CommunitySummariserCron", () => {
     });
   });
 
-  describe("an app with no community setting and no groups (a360ai)", () => {
+  describe("an app with no community setting and no groups", () => {
     it("reads every company's stale groups once, finds none and enqueues nothing", async () => {
       // No `community` key and no catalog: the company layer, resolved without error.
       const layer = new CommunityLayerService({ get: vi.fn(() => undefined) } as unknown as ConfigService);
@@ -262,7 +262,7 @@ describe("CommunitySummariserCron", () => {
         {} as AgentScopeFilterService,
         layer,
       );
-      const a360ai = new CommunitySummariserCron(
+      const bareCron = new CommunitySummariserCron(
         repository,
         summariserQueue,
         logger,
@@ -270,7 +270,7 @@ describe("CommunitySummariserCron", () => {
         creditValidator as unknown as CreditValidatorInterface,
       );
 
-      await a360ai.handleStaleCommunities();
+      await bareCron.handleStaleCommunities();
 
       expect(neo4j.readMany).toHaveBeenCalledTimes(1);
       expect(neo4j.read).not.toHaveBeenCalled();

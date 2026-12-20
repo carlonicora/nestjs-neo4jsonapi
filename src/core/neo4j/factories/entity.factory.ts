@@ -228,7 +228,7 @@ export class EntityFactory {
      * (i.e. polymorphic WITHOUT `discriminatorRelationship`), the discriminator
      * is invoked per row against the Neo4j node's labels to pick the correct
      * target model — so Order/Account/Person rows get mapped with their own
-     * mappers, not the placeholder descriptor's. For phlow's taxonomy case
+     * mappers, not the placeholder descriptor's. For the same-label taxonomy case
      * (discriminatorRelationship set) the placeholder path is used unchanged
      * because all candidates share a single Neo4j shape.
      */

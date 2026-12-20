@@ -198,7 +198,7 @@ describe("ImageLLMService", () => {
       await service.generate({ prompt: "p" });
 
       // The "1:1" default lives at the CALLER (ImageGenerationService resolves
-      // `campaign.imageAspectRatio ?? "1:1"`), not here: with no ratio the
+      // `project.imageAspectRatio ?? "1:1"`), not here: with no ratio the
       // service sends no image_config at all so the provider default applies.
       const body = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(body).not.toHaveProperty("image_config");

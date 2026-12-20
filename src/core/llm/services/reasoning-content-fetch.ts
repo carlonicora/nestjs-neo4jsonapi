@@ -145,8 +145,8 @@ const rebuild = (source: Response, text: string): Response => {
  * that outruns the budget aborts the stream while we are mid-read. Returning
  * "the original, untouched" then handed the caller a DISTURBED response, whose
  * `.text()` threw undici's `Body is unusable: Body has already been read` and
- * buried the real AbortError. Observed live 2026-08-31 on game creation, where
- * an 88s turn crossed the 120s default (the payload was in `content` all along
+ * buried the real AbortError. Observed live on a long generation, where
+ * an 88s call crossed the 120s default (the payload was in `content` all along
  * — this middleware had nothing to repair and still broke the call).
  *
  * So: one read, and a read failure PROPAGATES. The caller owns the timeout and

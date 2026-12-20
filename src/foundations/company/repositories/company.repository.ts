@@ -111,7 +111,7 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
    * RENAMED from `create` to `createCompanyNode` (TS2416): the inherited
    * `AbstractRepository.create()` is descriptor-driven and returns `Promise<void>`,
    * so this DTO-independent, domain-specific creator cannot override it. The name
-   * mirrors the shipped a360ai reference implementation, which already compiles
+   * is kept stable for existing subclasses, which already compile
    * against the abstracts.
    */
   async createCompanyNode(params: {
@@ -652,8 +652,8 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
    * Membership cascade below MUST run for every caller, including an application
    * subclass that overrides it. The param was renamed from `companyId` to `id` to
    * match `AbstractRepository.delete()`'s exact `{ id: string }` shape (required to
-   * satisfy `extends AbstractRepository`); this mirrors the shipped a360ai
-   * reference implementation.
+   * satisfy `extends AbstractRepository`); existing subclasses
+   * already use this shape.
    */
   async delete(params: { id: string }): Promise<void> {
     const query = this.neo4j.initQuery();

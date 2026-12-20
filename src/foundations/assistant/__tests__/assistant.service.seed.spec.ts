@@ -6,7 +6,7 @@ import { AssistantService } from "../services/assistant.service";
 
 // The bound-content path resolves the target's Neo4j label from the global
 // model registry, which no host app has populated inside a unit test.
-modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
 
 const DEFAULT_TRACE = {
   planner: {
@@ -92,7 +92,7 @@ describe("AssistantService — seed contexts", () => {
       set: vi.fn(),
     } as any;
 
-    // "campaigns" is the compiled scope root (empty hop path); everything else
+    // "projects" is the compiled scope root (empty hop path); everything else
     // sits one hop below it.
     const graphCatalog = {
       getEntityDetail: vi.fn((type: string) => ({
@@ -105,18 +105,18 @@ describe("AssistantService — seed contexts", () => {
         nodeName: type,
         labelName: type,
         scope:
-          type === "campaigns"
-            ? { rootType: "campaigns", rootLabel: "Campaign", path: [] }
+          type === "projects"
+            ? { rootType: "projects", rootLabel: "Project", path: [] }
             : {
-                rootType: "campaigns",
-                rootLabel: "Campaign",
+                rootType: "projects",
+                rootLabel: "Project",
                 path: [
                   {
-                    key: "campaign",
+                    key: "project",
                     cypherLabel: "PART_OF",
                     cypherDirection: "out",
-                    targetLabel: "Campaign",
-                    targetType: "campaigns",
+                    targetLabel: "Project",
+                    targetType: "projects",
                   },
                 ],
               },
@@ -187,9 +187,9 @@ describe("AssistantService — seed contexts", () => {
   });
 
   const seed = {
-    title: "CAMPAIGN TIMELINE — KEY EVENTS",
+    title: "PROJECT TIMELINE — KEY EVENTS",
     content: "- the heist",
-    references: [{ type: "events", id: "evt-1", reason: "key event on the campaign timeline" }],
+    references: [{ type: "events", id: "evt-1", reason: "key event on the project timeline" }],
   };
 
   it("collects seed contexts and passes them to the responder run", async () => {
@@ -201,11 +201,11 @@ describe("AssistantService — seed contexts", () => {
       companyId: "c",
       userId: "u",
       firstMessage: "hello",
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     expect(provider.provide).toHaveBeenCalledWith(
-      expect.objectContaining({ scopeId: "camp-1", scopeType: "campaigns", question: expect.any(String) }),
+      expect.objectContaining({ scopeId: "proj-1", scopeType: "projects", question: expect.any(String) }),
     );
     expect(responder.run).toHaveBeenCalledWith(expect.objectContaining({ seedContexts: [seed] }));
   });
@@ -223,7 +223,7 @@ describe("AssistantService — seed contexts", () => {
       companyId: "c",
       userId: "u",
       firstMessage: "hello",
-      boundContent: { type: "campaigns", id: "camp-1" },
+      boundContent: { type: "projects", id: "proj-1" },
     });
 
     expect(responder.run).toHaveBeenCalledWith(expect.objectContaining({ seedContexts: [] }));

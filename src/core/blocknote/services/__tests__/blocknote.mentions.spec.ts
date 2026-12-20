@@ -6,7 +6,7 @@ const doc = [
     type: "paragraph",
     content: [
       { type: "text", text: "what does ", styles: {} },
-      { type: "mention", props: { id: "npc-1", entityType: "npcs", alias: "The Quiet One" } },
+      { type: "mention", props: { id: "article-1", entityType: "articles", alias: "The Quiet One" } },
       { type: "text", text: " want?", styles: {} },
     ],
   },
@@ -21,7 +21,7 @@ describe("BlockNoteService.convertToMarkdown mentions", () => {
   it("emits a mention:// link when preserveMentions is set", () => {
     const service = new BlockNoteService();
     expect(service.convertToMarkdown({ nodes: doc, preserveMentions: true })).toContain(
-      "[The Quiet One](mention://npcs/npc-1)",
+      "[The Quiet One](mention://articles/article-1)",
     );
   });
 
@@ -31,7 +31,10 @@ describe("BlockNoteService.convertToMarkdown mentions", () => {
     const blocks: any[] = await service.createFromMarkdown(markdown);
     const inline = blocks.flatMap((block) => block.content ?? []);
     expect(inline).toContainEqual(
-      expect.objectContaining({ type: "mention", props: expect.objectContaining({ id: "npc-1", entityType: "npcs" }) }),
+      expect.objectContaining({
+        type: "mention",
+        props: expect.objectContaining({ id: "article-1", entityType: "articles" }),
+      }),
     );
   });
 });

@@ -40,14 +40,14 @@ describe("GraphNodeService — assistant:status", () => {
       {} as any,
       buildTool("resolve_entity", {
         matchMode: "exact",
-        items: [{ type: "npcs", id: "npc-1", summary: "Fabio", score: 9 }],
+        items: [{ type: "articles", id: "article-1", summary: "Fabio", score: 9 }],
       }),
       {
         ...buildTool("describe_entity", { fields: [], relationships: [] }),
         renderCatalog: () => ({ text: "", types: [], approxTokens: 0 }),
       },
       buildTool("search_entities", { applied: { filters: [], sort: [], limit: 10 }, items: [] }),
-      buildTool("read_entity", { id: "npc-1", type: "npcs", fields: { name: "Fabio" } }),
+      buildTool("read_entity", { id: "article-1", type: "articles", fields: { name: "Fabio" } }),
       buildTool("traverse", { items: [] }),
       { get: vi.fn(() => undefined) } as any,
       ws,
@@ -68,24 +68,24 @@ describe("GraphNodeService — assistant:status", () => {
     const { service, statuses } = buildSut(async ({ tools }: any) => {
       const call = (name: string, input: any) => tools.find((t: any) => t.name === name)!.func(input);
       await call("resolve_entity", { text: "Fabio" });
-      await call("read_entity", { type: "npcs", id: "npc-1" });
+      await call("read_entity", { type: "articles", id: "article-1" });
       return { answer: "…", entities: [], tokenUsage: { input: 1, output: 1 } };
     });
 
     await service.execute({ state });
 
-    expect(statuses).toEqual(['Resolving "Fabio"', "Reading npcs · Fabio"]);
+    expect(statuses).toEqual(['Resolving "Fabio"', "Reading articles · Fabio"]);
   });
 
   it("never prints a bare uuid when the record has not been named yet", async () => {
     const { service, statuses } = buildSut(async ({ tools }: any) => {
       const readTool = tools.find((t: any) => t.name === "read_entity")!;
-      await readTool.func({ type: "npcs", id: "b415af20-21c3-4e22-a3b5-40ffbde5a03d" });
+      await readTool.func({ type: "articles", id: "b415af20-21c3-4e22-a3b5-40ffbde5a03d" });
       return { answer: "…", entities: [], tokenUsage: { input: 1, output: 1 } };
     });
 
     await service.execute({ state });
 
-    expect(statuses).toEqual(["Reading npcs"]);
+    expect(statuses).toEqual(["Reading articles"]);
   });
 });

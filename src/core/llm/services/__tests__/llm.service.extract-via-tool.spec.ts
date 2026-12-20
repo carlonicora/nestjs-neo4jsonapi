@@ -99,42 +99,40 @@ function makeService(responses: MockResponse[]) {
 
 describe("LLMService.extractViaTool", () => {
   const tool = {
-    name: "select_responders",
-    description: "pick npcs",
-    schema: z.object({ responders: z.array(z.string()) }),
+    name: "select_items",
+    description: "pick items",
+    schema: z.object({ items: z.array(z.string()) }),
   };
 
   it("returns the validated tool-call args", async () => {
-    const { svc, model } = makeService([
-      { tool_calls: [{ name: "select_responders", args: { responders: ["Zoe"] } }] },
-    ]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({
+    const { svc, model } = makeService([{ tool_calls: [{ name: "select_items", args: { items: ["alpha"] } }] }]);
+    const out = await svc.extractViaTool<{ items: string[] }>({
       systemPrompts: ["you are a director"],
-      prompt: "who responds?",
+      prompt: "which items?",
       tool,
     });
-    expect(out).toEqual({ responders: ["Zoe"] });
-    expect(model.bindTools).toHaveBeenCalledWith(expect.any(Array), { tool_choice: "select_responders" });
+    expect(out).toEqual({ items: ["alpha"] });
+    expect(model.bindTools).toHaveBeenCalledWith(expect.any(Array), { tool_choice: "select_items" });
   });
 
   it("salvages structured output from message content when the model returns no tool call", async () => {
     // Ollama/Gemma frequently ignore the forced `tool_choice` and emit the
     // structured payload as plain JSON text instead of a real tool call.
-    const { svc, invoke } = makeService([{ content: JSON.stringify({ responders: ["Zoe"] }) }]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({
+    const { svc, invoke } = makeService([{ content: JSON.stringify({ items: ["alpha"] }) }]);
+    const out = await svc.extractViaTool<{ items: string[] }>({
       systemPrompts: [],
-      prompt: "who responds?",
+      prompt: "which items?",
       tool,
     });
-    expect(out).toEqual({ responders: ["Zoe"] });
+    expect(out).toEqual({ items: ["alpha"] });
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it("salvages JSON embedded in prose and code fences", async () => {
-    const content = 'Sure, here is the result:\n```json\n{ "responders": ["Zoe", "James"] }\n```\nLet me know!';
+    const content = 'Sure, here is the result:\n```json\n{ "items": ["alpha", "beta"] }\n```\nLet me know!';
     const { svc } = makeService([{ content }]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({ systemPrompts: [], prompt: "x", tool });
-    expect(out).toEqual({ responders: ["Zoe", "James"] });
+    const out = await svc.extractViaTool<{ items: string[] }>({ systemPrompts: [], prompt: "x", tool });
+    expect(out).toEqual({ items: ["alpha", "beta"] });
   });
 
   it('salvages Gemma\'s malformed pseudo-token tool-call text (name{key:<|"|>value<|"|>}<tool_call|>)', async () => {
@@ -168,34 +166,85 @@ describe("LLMService.extractViaTool", () => {
     // Some providers leave `args` as the raw JSON arguments string rather than a
     // parsed object.
     const { svc } = makeService([
-      { tool_calls: [{ name: "select_responders", args: JSON.stringify({ responders: ["Zoe"] }) }] },
+      { tool_calls: [{ name: "select_items", args: JSON.stringify({ items: ["alpha"] }) }] },
     ]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({ systemPrompts: [], prompt: "x", tool });
-    expect(out).toEqual({ responders: ["Zoe"] });
+    const out = await svc.extractViaTool<{ items: string[] }>({ systemPrompts: [], prompt: "x", tool });
+    expect(out).toEqual({ items: ["alpha"] });
   });
 
   it("unwraps tool-call args nested under a single wrapper key", async () => {
     // Some models wrap the payload under a single key (often the tool name):
-    // { select_responders: { responders: [...] } }.
+    // { select_items: { items: [...] } }.
     const { svc } = makeService([
-      { tool_calls: [{ name: "select_responders", args: { select_responders: { responders: ["Zoe"] } } }] },
+      { tool_calls: [{ name: "select_items", args: { select_items: { items: ["alpha"] } } }] },
     ]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({ systemPrompts: [], prompt: "x", tool });
-    expect(out).toEqual({ responders: ["Zoe"] });
+    const out = await svc.extractViaTool<{ items: string[] }>({ systemPrompts: [], prompt: "x", tool });
+    expect(out).toEqual({ items: ["alpha"] });
   });
 
   it("retries once with a nudge when the first attempt yields nothing usable", async () => {
     const { svc, invoke } = makeService([
       { content: "I'm not able to help with that." },
-      { tool_calls: [{ name: "select_responders", args: { responders: ["Zoe"] } }] },
+      { tool_calls: [{ name: "select_items", args: { items: ["alpha"] } }] },
     ]);
-    const out = await svc.extractViaTool<{ responders: string[] }>({ systemPrompts: [], prompt: "x", tool });
-    expect(out).toEqual({ responders: ["Zoe"] });
+    const out = await svc.extractViaTool<{ items: string[] }>({ systemPrompts: [], prompt: "x", tool });
+    expect(out).toEqual({ items: ["alpha"] });
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
   it("throws when neither a tool call, salvageable content, nor a retry yields output", async () => {
     const { svc } = makeService([{ content: "no." }, { content: "still no." }]);
     await expect(svc.extractViaTool({ systemPrompts: [], prompt: "x", tool })).rejects.toThrow(/did not call the tool/);
+  });
+
+  describe("user message", () => {
+    const ok = { tool_calls: [{ name: "select_items", args: { items: ["alpha"] } }] };
+    const userMessage = (invoke: ReturnType<typeof vi.fn>) => invoke.mock.calls[0][0][1].content;
+
+    it("sends the prompt unchanged when no inputParams are given", async () => {
+      const { svc, invoke } = makeService([ok]);
+      await svc.extractViaTool({ systemPrompts: ["s"], prompt: "list the {items}", tool });
+      expect(userMessage(invoke)).toBe("list the {items}");
+    });
+
+    it("renders inputParams with their inputSchema describes, in key order, when no prompt is given", async () => {
+      const { svc, invoke } = makeService([ok]);
+      const inputSchema = z.object({
+        topic: z.string().describe("The subject of the request."),
+        items: z.array(z.string()).describe("The values to consider."),
+      });
+      await svc.extractViaTool({
+        systemPrompts: ["s"],
+        inputSchema,
+        inputParams: { topic: "a value with {braces}", items: ["alpha"] },
+        tool,
+      });
+      expect(userMessage(invoke)).toBe(
+        'topic (The subject of the request.): a value with {braces}\n\nitems (The values to consider.): [\n  "alpha"\n]',
+      );
+    });
+
+    it("renders inputParams as bare key: value pairs when no inputSchema is given", async () => {
+      const { svc, invoke } = makeService([ok]);
+      await svc.extractViaTool({ systemPrompts: ["s"], inputParams: { topic: "a value" }, tool });
+      expect(userMessage(invoke)).toBe("topic: a value");
+    });
+
+    it("fills {key} placeholders in the prompt from inputParams when both are given", async () => {
+      const { svc, invoke } = makeService([ok]);
+      await svc.extractViaTool({
+        systemPrompts: ["s"],
+        prompt: "Summarise {topic} briefly.",
+        inputParams: { topic: "the report" },
+        tool,
+      });
+      expect(userMessage(invoke)).toBe("Summarise the report briefly.");
+    });
+
+    it("throws when neither a prompt nor inputParams is given", async () => {
+      const { svc, invoke } = makeService([ok]);
+      await expect(svc.extractViaTool({ systemPrompts: [], tool })).rejects.toThrow(/prompt, inputParams/);
+      expect(invoke).not.toHaveBeenCalled();
+    });
   });
 });

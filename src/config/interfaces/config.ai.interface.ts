@@ -21,8 +21,8 @@
  * LangSmith tracing (developer observability)
  *
  * LangSmith traces every LLM call as a structured run tree — the LangChain /
- * LangGraph path (call / extractViaTool / the tool loop, and the whole game-play
- * StateGraph) is traced natively, and the Vercel AI SDK streaming path (narrate
+ * LangGraph path (call / extractViaTool / the tool loop, and any app-level
+ * StateGraph) is traced natively, and the Vercel AI SDK streaming path (text
  * and structured streaming) is traced via `wrapAISDK` in `llm.service.ts`. All of
  * it is gated entirely by env vars — set none and there is zero tracing and zero
  * overhead.

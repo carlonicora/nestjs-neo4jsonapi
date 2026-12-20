@@ -17,9 +17,9 @@ export const OperatorContext = Annotation.Root({
   contentType: Annotation<string | null>({ reducer: (_, b) => b, default: () => null }),
   /** Id of the scope-root node the whole run is confined to. Absent = unscoped. */
   scopeId: Annotation<string | undefined>({ reducer: (_, b) => b, default: () => undefined }),
-  /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+  /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
   scopeType: Annotation<string | undefined>({ reducer: (_, b) => b, default: () => undefined }),
-  /** Neo4j label of the scope root, e.g. "Campaign". Present iff scopeId is. */
+  /** Neo4j label of the scope root, e.g. "Project". Present iff scopeId is. */
   scopeLabel: Annotation<string | undefined>({ reducer: (_, b) => b, default: () => undefined }),
   /**
    * Id of the `Assistant` (thread) node this turn belongs to. Cost attribution

@@ -23,15 +23,15 @@ describe("EmailAutomationTriggerService", () => {
   const now = new Date("2026-10-21T10:00:00.000Z");
 
   const userPayload = (marketingConsent: boolean) => ({
-    user: { id: "user-1", email: "gm@example.com", name: "GM", marketingConsent },
+    user: { id: "user-1", email: "owner@example.com", name: "Owner", marketingConsent },
   });
 
   const automationA = { id: "automation-a", name: "A", isActive: true, exitTrigger: "reg" } as EmailAutomation;
   const automationB = { id: "automation-b", name: "B", isActive: true, trigger: "reg" } as EmailAutomation;
   const head = { id: "step-1", subject: "Hi", body: "Body", delayHours: 24 } as EmailAutomationStep;
   const userRecipient: EmailAutomationRecipient = {
-    email: "gm@example.com",
-    name: "GM",
+    email: "owner@example.com",
+    name: "Owner",
     recipientType: "user",
     recipientId: "user-1",
     marketingConsent: true,
@@ -132,7 +132,7 @@ describe("EmailAutomationTriggerService", () => {
     });
 
     it("does not enrol an opted-out email", async () => {
-      optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "gm@example.com" } as EmailOptOut);
+      optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "owner@example.com" } as EmailOptOut);
 
       await service.handle(reg, userPayload(true));
 
@@ -180,8 +180,8 @@ describe("EmailAutomationTriggerService", () => {
       expect(params.unsubscribeToken).toMatch(UUID);
       expect(params.unsubscribeToken).not.toBe(params.id);
       expect(params.recipient).toEqual<EmailAutomationRecipient>({
-        email: "gm@example.com",
-        name: "GM",
+        email: "owner@example.com",
+        name: "Owner",
         recipientType: "user",
         recipientId: "user-1",
         marketingConsent: true,
@@ -198,7 +198,7 @@ describe("EmailAutomationTriggerService", () => {
 
       expect(automationRepository.findActiveByExitTrigger).toHaveBeenCalledWith({ exitTrigger: "reg" });
       expect(enrollmentRepository.findActiveByEmailAndAutomation).toHaveBeenCalledWith({
-        email: "gm@example.com",
+        email: "owner@example.com",
         automationId: automationA.id,
       });
       expect(enrollmentRepository.finish).toHaveBeenCalledWith({
@@ -253,8 +253,8 @@ describe("EmailAutomationTriggerService", () => {
       purpose: "marketing",
     } as EmailAutomation;
     const recipient = (marketingConsent: boolean): EmailAutomationRecipient => ({
-      email: "gm@example.com",
-      name: "GM",
+      email: "owner@example.com",
+      name: "Owner",
       recipientType: "user",
       recipientId: "user-1",
       marketingConsent,
@@ -293,7 +293,7 @@ describe("EmailAutomationTriggerService", () => {
 
     it("enter: service automation enrols an opted-out recipient", async () => {
       automationRepository.findActiveByTrigger.mockResolvedValue([service_, marketing]);
-      optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "gm@example.com" } as EmailOptOut);
+      optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "owner@example.com" } as EmailOptOut);
 
       await service.enter("reg", recipient(true));
 
@@ -334,7 +334,7 @@ describe("EmailAutomationTriggerService", () => {
     } as EmailAutomation;
     // A registered waitlist entry: its payload still says consent true, the linked user said no.
     const registeredWaitlist: EmailAutomationRecipient = {
-      email: "player@example.com",
+      email: "member@example.com",
       recipientType: "waitlist",
       recipientId: "wl-1",
       marketingConsent: true,

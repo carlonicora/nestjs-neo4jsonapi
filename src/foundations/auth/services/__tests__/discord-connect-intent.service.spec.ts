@@ -48,7 +48,7 @@ describe("DiscordConnectIntentService", () => {
     createdAt: "2026-11-07T10:00:00.000Z",
     browserKeyHash: "hash",
     launched: true,
-    discord: { id: "d-1", username: "player", avatar: "https://cdn.discordapp.com/avatars/d-1/a.png" },
+    discord: { id: "d-1", username: "member", avatar: "https://cdn.discordapp.com/avatars/d-1/a.png" },
     ...overrides,
   });
 
@@ -292,7 +292,7 @@ describe("DiscordConnectIntentService", () => {
       const doc = await service.confirm({ confirmToken: TOKEN });
 
       expect(resultOf(doc)).toBe("connected");
-      expect(doc.data.attributes.discordName).toBe("player");
+      expect(doc.data.attributes.discordName).toBe("member");
       expect(discordUserService.link).not.toHaveBeenCalled();
     });
 
@@ -315,12 +315,12 @@ describe("DiscordConnectIntentService", () => {
 
       expect(discordUserService.link).toHaveBeenCalledWith({
         userId: "u-1",
-        userDetails: { id: "d-1", username: "player", avatar: intent.discord!.avatar },
+        userDetails: { id: "d-1", username: "member", avatar: intent.discord!.avatar },
       });
       expect(doc.data.type).toBe("discord-connect-confirmations");
       expect(doc.data.id).toBe(TOKEN);
       expect(resultOf(doc)).toBe("connected");
-      expect(doc.data.attributes.discordName).toBe("player");
+      expect(doc.data.attributes.discordName).toBe("member");
     });
 
     it("a blocked link, then findByDiscordId returns another user → taken", async () => {

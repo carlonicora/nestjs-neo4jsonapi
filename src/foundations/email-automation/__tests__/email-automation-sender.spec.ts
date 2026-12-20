@@ -49,7 +49,7 @@ describe("EmailAutomationSenderService", () => {
   const buildEnrollment = (overrides: Partial<EmailAutomationEnrollment> = {}): EmailAutomationEnrollment =>
     ({
       id: "enrollment-1",
-      email: "player@example.com",
+      email: "member@example.com",
       status: "active",
       attempts: 0,
       unsubscribeToken: "token-1",
@@ -115,12 +115,12 @@ describe("EmailAutomationSenderService", () => {
     const result = await service.processDue({ now: new Date(), limit: 200 });
 
     expect(enrollmentRepository.findDue).toHaveBeenCalledWith({ now: NOW, limit: 200 });
-    expect(responseLanguage.resolveForEmail).toHaveBeenCalledWith({ email: "player@example.com" });
+    expect(responseLanguage.resolveForEmail).toHaveBeenCalledWith({ email: "member@example.com" });
     expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
     expect(emailService.sendEmail).toHaveBeenCalledWith(
       "emailAutomation",
       {
-        to: "player@example.com",
+        to: "member@example.com",
         subject: rendered.subject,
         content: rendered.content,
         replyTo: rendered.replyTo,
@@ -195,11 +195,11 @@ describe("EmailAutomationSenderService", () => {
 
   it("unsubscribes an opted-out address without sending", async () => {
     enrollmentRepository.findDue.mockResolvedValue([buildEnrollment()]);
-    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "player@example.com" } as EmailOptOut);
+    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "member@example.com" } as EmailOptOut);
 
     const result = await service.processDue({ now: new Date(), limit: 200 });
 
-    expect(optOutRepository.findByEmail).toHaveBeenCalledWith({ email: "player@example.com" });
+    expect(optOutRepository.findByEmail).toHaveBeenCalledWith({ email: "member@example.com" });
     expect(emailService.sendEmail).not.toHaveBeenCalled();
     expect(enrollmentRepository.finish).toHaveBeenCalledWith({
       enrollmentId: "enrollment-1",
@@ -237,7 +237,7 @@ describe("EmailAutomationSenderService", () => {
     enrollmentRepository.findDue.mockResolvedValue([
       buildEnrollment({ automation: { ...automation, purpose: "marketing" } as EmailAutomation }),
     ]);
-    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "player@example.com" } as EmailOptOut);
+    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "member@example.com" } as EmailOptOut);
 
     await service.processDue({ now: new Date(), limit: 200 });
 
@@ -256,7 +256,7 @@ describe("EmailAutomationSenderService", () => {
         automation: { ...automation, purpose: "service" } as EmailAutomation,
       }),
     ]);
-    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "player@example.com" } as EmailOptOut);
+    optOutRepository.findByEmail.mockResolvedValue({ id: "opt-1", email: "member@example.com" } as EmailOptOut);
 
     const result = await service.processDue({ now: new Date(), limit: 200 });
 

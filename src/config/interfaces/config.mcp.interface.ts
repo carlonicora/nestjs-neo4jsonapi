@@ -17,7 +17,7 @@ export interface ConfigMcpInterface {
 
   /**
    * Server name advertised to MCP clients during initialization.
-   * @default "neural-erp"
+   * @default "nestjs-neo4jsonapi"
    */
   serverName: string;
 

@@ -20,7 +20,7 @@ const FUTURE = new Date("2026-11-05T10:00:00.000Z");
 
 const makeUser = (overrides: Record<string, unknown> = {}) => ({
   id: "u1",
-  email: "gm@example.com",
+  email: "owner@example.com",
   name: "Gina",
   avatar: "avatars/u1.png",
   deletionScheduledAt: PAST,
@@ -211,7 +211,7 @@ describe("AccountWipeService", () => {
 
     it("placeholder user keeps the company", async () => {
       accountDeletionRepository.findTargetUser.mockResolvedValue(
-        makeUser({ email: "player-df4af9c5@narr8.local", avatar: undefined }),
+        makeUser({ email: "member-df4af9c5@my-app.local", avatar: undefined }),
       );
       accountDeletionRepository.findMembershipSummary.mockResolvedValue({ companyId: null, memberCount: 0 });
       const wipeCompany = vi.spyOn(fullCompany, "wipeCompany");
@@ -276,7 +276,7 @@ describe("AccountWipeService", () => {
 
       expect(queue.add).toHaveBeenCalledWith(
         "account-deleted-email",
-        { to: "gm@example.com", name: "Gina", locale: "it" },
+        { to: "owner@example.com", name: "Gina", locale: "it" },
         expect.objectContaining({ jobId: "account-deleted-email-u1" }),
       );
     });
@@ -374,7 +374,7 @@ describe("AccountWipeService", () => {
         userId === "p1" ? { companyId: null, memberCount: 0 } : { companyId: "c1", memberCount: 1 },
       );
       accountDeletionRepository.findTargetUser.mockImplementation(async ({ userId }: { userId: string }) =>
-        makeUser({ id: userId, email: `player-${userId}@narr8.local`, avatar: undefined }),
+        makeUser({ id: userId, email: `member-${userId}@my-app.local`, avatar: undefined }),
       );
 
       await fullCompany.wipeCompany({ companyId: "c1" });

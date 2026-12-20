@@ -214,7 +214,7 @@ describe("ChunkService", () => {
       );
     });
 
-    // phlow lists DiscussionReply (no aiStatus, never chunked) for content reads: it has no job.
+    // An app may list DiscussionReply (no aiStatus, never chunked) for content reads: it has no job.
     it("does not check a listed type the pipeline never finalises", () => {
       chunkRepository.isOwnerCandidate.mockImplementation((type: string) => type === "Content");
 
@@ -1271,7 +1271,7 @@ describe("ChunkService", () => {
   describe("embedding cost attribution", () => {
     beforeEach(() => {
       modelRegistry.register({ nodeName: "content", labelName: "Content", type: "contents" } as never);
-      modelRegistry.register({ nodeName: "npc", labelName: "Npc", type: "npcs" } as never);
+      modelRegistry.register({ nodeName: "tutorial", labelName: "Tutorial", type: "tutorials" } as never);
     });
 
     it("bills key-concept embeddings to the entity being ingested", async () => {
@@ -1310,12 +1310,12 @@ describe("ChunkService", () => {
       ] as Chunk[]);
       chunkRepository.findParentName.mockResolvedValue("Bartender");
 
-      await service.propagateAndEmbedDates({ id: "npc-1", nodeType: "Npc" });
+      await service.propagateAndEmbedDates({ id: "tutorial-1", nodeType: "Tutorial" });
 
       expect(chunkRepository.enrichContentAndEmbedBatch).toHaveBeenCalledTimes(1);
       expect(chunkRepository.enrichContentAndEmbedBatch).toHaveBeenCalledWith(expect.any(Array), {
-        relationshipId: "npc-1",
-        relationshipType: "Npc",
+        relationshipId: "tutorial-1",
+        relationshipType: "Tutorial",
       });
     });
   });

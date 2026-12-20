@@ -538,7 +538,7 @@ describe("TraverseTool — polymorphic related traversal", () => {
     sourceType: "things",
     targetType: "*",
     cardinality: "many",
-    description: "Records linked to this one by mentions or GM-drawn links. Results carry their own type.",
+    description: "Records linked to this one by mentions or user-drawn links. Results carry their own type.",
     cypherDirection: "out",
     cypherLabel: "RELATES_TO",
     isReverse: false,
@@ -750,7 +750,7 @@ describe("TraverseTool — polymorphic related traversal", () => {
     });
     const out: any = await tool.invoke(
       { fromType: "things", fromId: "id1", relationship: "related", limit: 10 },
-      { ...ctx, scopeId: "camp-1", scopeType: "campaigns" },
+      { ...ctx, scopeId: "proj-1", scopeType: "projects" },
       describedRecorder(),
     );
     expect(out.items).toHaveLength(1);
@@ -771,7 +771,7 @@ describe("TraverseTool — polymorphic related traversal", () => {
 
     await tool.invoke(
       { fromType: "things", fromId: "id1", relationship: "related", limit: 10 },
-      { ...ctx, scopeId: "camp-1", scopeType: "campaigns" },
+      { ...ctx, scopeId: "proj-1", scopeType: "projects" },
       describedRecorder(),
     );
 

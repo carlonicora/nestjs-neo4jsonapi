@@ -102,7 +102,7 @@ describe("LLMService streaming under MOCK_AI", () => {
 });
 
 describe("LLMService usage under MOCK_AI", () => {
-  const relationship = { relationshipId: "rel-1", relationshipType: "Campaign", tokenUsageType: "text" };
+  const relationship = { relationshipId: "rel-1", relationshipType: "Project", tokenUsageType: "text" };
 
   it("extractViaTool records no token usage", async () => {
     const response = { content: "", tool_calls: [{ id: "c1", name: "extract", args: { name: "mock" } }] };

@@ -23,7 +23,7 @@ import { ChunkService } from "./services/chunk.service";
  * The content-processing queue (CHUNK) is provided by the @Global QueueModule.
  * The embedding-rebuild queues backing ChunkController's @InjectQueue() and the
  * ChunkEmbeddingProcessor are registered LOCALLY here so the module is
- * self-contained — every consuming app (api/corpus/neural-erp/phlow) loads
+ * self-contained — every consuming app loads
  * ChunkModule without having to register these queues in its own config, and
  * without declaring the rebuild routes itself (which previously duplicated).
  *

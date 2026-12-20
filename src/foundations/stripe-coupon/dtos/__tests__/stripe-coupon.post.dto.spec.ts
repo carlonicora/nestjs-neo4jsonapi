@@ -11,7 +11,7 @@ const body = (attributes: Record<string, unknown>) =>
       type: stripeCouponMeta.endpoint,
       id: "6f1c1f3e-8a5b-4c3d-9e2f-1a2b3c4d5e6f",
       attributes: {
-        name: "Founding GM",
+        name: "Founding Customer",
         discountType: "percent_off",
         percentOff: 20,
         duration: "forever",

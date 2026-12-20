@@ -772,7 +772,6 @@ The library includes 19 core infrastructure modules:
 | `BlockNoteModule` | Block editor support                             |
 | `MigratorModule`  | Database migrations                              |
 | `AppModeModule`   | Application mode (API/Worker)                    |
-| `DebugModule`     | Debugging utilities                              |
 | `HealthModule`    | Health check endpoints for liveness/readiness    |
 
 ## Health Check Endpoints

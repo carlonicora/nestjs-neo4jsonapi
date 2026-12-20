@@ -24,7 +24,7 @@ describe("EmailAutomationUnsubscribeService", () => {
   const buildEnrollment = (overrides: Partial<EmailAutomationEnrollment> = {}): EmailAutomationEnrollment =>
     ({
       id: "enrollment-1",
-      email: "player@example.com",
+      email: "member@example.com",
       status: "active",
       attempts: 0,
       automation: { id: "automation-1", name: "Welcome" },
@@ -103,7 +103,7 @@ describe("EmailAutomationUnsubscribeService", () => {
 
     await service.unsubscribe({ token: "token-1", scope: "all", source: "header" });
 
-    expect(enrollmentRepository.findActiveMarketingByEmail).toHaveBeenCalledWith({ email: "player@example.com" });
+    expect(enrollmentRepository.findActiveMarketingByEmail).toHaveBeenCalledWith({ email: "member@example.com" });
     for (const enrollmentId of ["enrollment-1", "enrollment-2", "enrollment-3"]) {
       expect(enrollmentRepository.finish).toHaveBeenCalledWith({
         enrollmentId,
@@ -114,7 +114,7 @@ describe("EmailAutomationUnsubscribeService", () => {
     expect(enrollmentRepository.finish).toHaveBeenCalledTimes(3);
     expect(optOutRepository.createOptOut).toHaveBeenCalledWith({
       id: expect.any(String),
-      email: "player@example.com",
+      email: "member@example.com",
       optedOutAt: NOW,
       source: "header",
     });
@@ -129,7 +129,7 @@ describe("EmailAutomationUnsubscribeService", () => {
 
     await service.unsubscribe({ token: "token-1", scope: "all", source: "link" });
 
-    expect(enrollmentRepository.findActiveMarketingByEmail).toHaveBeenCalledWith({ email: "player@example.com" });
+    expect(enrollmentRepository.findActiveMarketingByEmail).toHaveBeenCalledWith({ email: "member@example.com" });
     expect(enrollmentRepository.finish.mock.calls.map((call) => call[0].enrollmentId).sort()).toEqual([
       "enrollment-1",
       "enrollment-m",

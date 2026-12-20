@@ -1122,7 +1122,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
   /**
    * List the threads bound to one resource (e.g. every assistant thread for a
-   * campaign). Delegates to the inherited `findByRelated` over the `content`
+   * project). Delegates to the inherited `findByRelated` over the `content`
    * relationship — the BOUND_TO traversal already exists, so there is no new
    * Cypher here and company/owner RBAC still comes from the repository.
    */
@@ -1136,7 +1136,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     // `findByRelatedEdge`, not `findByRelated`: the latter derives the target
     // label from `relationships.content.model`, which for this polymorphic edge
     // is the `assistantMeta` placeholder, so it would look for
-    // `(:Assistant { id: <campaign-uuid> })` and always return nothing. This
+    // `(:Assistant { id: <project-uuid> })` and always return nothing. This
     // variant takes the edge spec explicitly, with the label resolved from the
     // model registry.
     const data = await this.repository.findByRelatedEdge({
@@ -1181,7 +1181,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
   /**
    * Build the run's UserContext once per turn. `scopeId`/`scopeType` are set
    * only when the thread is bound to a catalogued scope ROOT (a descriptor
-   * whose compiled scope chain is empty, e.g. a campaign). A thread bound to
+   * whose compiled scope chain is empty, e.g. a project). A thread bound to
    * something further down a chain still gets content scope, but not a
    * transitive run scope — the guard has no root to confine the run to.
    */
@@ -1331,7 +1331,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
    * Deliberately NOT part of the `createFromDTO` call above: `BOUND_TO` is
    * polymorphic, so its descriptor entry carries `assistantMeta` as a
    * placeholder model. The generic create path reads `rel.model.labelName` to
-   * validate the target and to build the edge, so a Campaign id sent that way
+   * validate the target and to build the edge, so a Project id sent that way
    * is looked up as `(:Assistant { id: … })` and 400s with "One or more
    * related nodes do not exist."
    *
@@ -1418,7 +1418,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
     const content = this.blockNote.convertToMarkdown({ nodes, preserveMentions: true });
     // Alias-only rendering: what a human reads. Used for the thread title so it
-    // does not show raw `[Name](mention://npcs/<uuid>)` markup.
+    // does not show raw `[Name](mention://articles/<uuid>)` markup.
     const plainText = this.blockNote.convertToMarkdown({ nodes });
     const pinned = await this.mentions.validate({
       mentions: this.mentions.extract(nodes),
@@ -1903,7 +1903,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
       // Load focus records (full) and background records (project to label),
       // then drop anything outside the run's scope. Hydration is a data-access
-      // point like any tool: a record from another campaign must never reach
+      // point like any tool: a record from another project must never reach
       // the LLM just because an earlier turn referenced it.
       const focusRecords = await this.filterByScope(await this.loadFocusRecords(focusCapped, userModuleIds), ctx);
       const backgroundStubs = await this.filterByScope(

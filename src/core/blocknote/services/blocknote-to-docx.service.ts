@@ -22,8 +22,8 @@ import sharp from "sharp";
 
 // ---------------------------------------------------------------------------
 // Fiscal identifiers printed in the header band. The caller builds this from
-// its own tax record (neural-erp: InvoiceDetail); the library never parses
-// a JSON string. Property names match the app's InvoiceDetailData.
+// its own tax record (e.g. an invoice-detail record); the library never parses
+// a JSON string.
 // ---------------------------------------------------------------------------
 export interface BlockNoteFiscalHeader {
   /** Printed as "P.IVA: …". */

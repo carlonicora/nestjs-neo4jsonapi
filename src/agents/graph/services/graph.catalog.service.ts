@@ -245,7 +245,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
           sourceType: d.model.type,
           targetType: "*",
           cardinality: "many",
-          description: "Records linked to this one by mentions or GM-drawn links. Results carry their own type.",
+          description: "Records linked to this one by mentions or user-drawn links. Results carry their own type.",
           cypherDirection: "out",
           cypherLabel: "RELATES_TO",
           isReverse: false,
@@ -807,7 +807,7 @@ export class GraphCatalogService implements OnApplicationBootstrap {
    * scope and permission are different questions. A type the caller cannot
    * reach is already excluded by the permission layer; leaving it out of the
    * scope predicate as well would silently narrow retrieval for reasons that
-   * have nothing to do with which campaign the run is in.
+   * have nothing to do with which project the run is in.
    */
   getAllEntities(): CatalogEntity[] {
     return Array.from(this.entities.values());

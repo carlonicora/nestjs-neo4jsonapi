@@ -21,15 +21,15 @@ describe("OfflineChangeSetPostDTO", () => {
   it("accepts a valid package", async () => {
     const errors = await errorsOf(
       document([
-        { seq: 1, method: "POST", path: "npcs", body: { data: { type: "npcs", id: "n1" } } },
+        { seq: 1, method: "POST", path: "articles", body: { data: { type: "articles", id: "a1" } } },
         {
           seq: 2,
           method: "PATCH",
-          path: "npcs/n1",
-          body: { data: { type: "npcs", id: "n1" } },
-          recordType: "npcs",
-          recordId: "n1",
-          base: { type: "npcs", id: "n1", attributes: {} },
+          path: "articles/a1",
+          body: { data: { type: "articles", id: "a1" } },
+          recordType: "articles",
+          recordId: "a1",
+          base: { type: "articles", id: "a1", attributes: {} },
           resolution: { kind: "merged" },
         },
       ]),
@@ -46,13 +46,13 @@ describe("OfflineChangeSetPostDTO", () => {
   });
 
   it("rejects a method outside the four", async () => {
-    const errors = await errorsOf(document([{ seq: 1, method: "GET", path: "npcs" }]));
+    const errors = await errorsOf(document([{ seq: 1, method: "GET", path: "articles" }]));
     expect(flatten(errors)).toEqual(["isIn"]);
   });
 
   it("rejects a package of another type", async () => {
     const plain = document([]);
-    plain.data.type = "npcs";
+    plain.data.type = "articles";
     expect(flatten(await errorsOf(plain))).toEqual(["equals"]);
   });
 
@@ -61,11 +61,11 @@ describe("OfflineChangeSetPostDTO", () => {
       {
         seq: 1,
         method: "PATCH",
-        path: "npcs/n1",
-        body: { data: { type: "npcs", id: "n1" } },
-        recordType: "npcs",
-        recordId: "n1",
-        base: { type: "npcs", id: "n1", attributes: {} },
+        path: "articles/a1",
+        body: { data: { type: "articles", id: "a1" } },
+        recordType: "articles",
+        recordId: "a1",
+        base: { type: "articles", id: "a1", attributes: {} },
         resolution,
       },
     ]);
@@ -75,7 +75,7 @@ describe("OfflineChangeSetPostDTO", () => {
       resolved({
         kind: "merged",
         choices: { name: "mine", level: "theirs", description: "merged" },
-        mergedBody: { data: { type: "npcs", id: "n1", attributes: { description: "[]" } } },
+        mergedBody: { data: { type: "articles", id: "a1", attributes: { description: "[]" } } },
       }),
     );
     expect(errors).toEqual([]);

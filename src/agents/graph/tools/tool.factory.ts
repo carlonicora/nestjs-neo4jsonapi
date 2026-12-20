@@ -13,10 +13,10 @@ export interface UserContext {
   userModuleIds: string[];
   /** Id of the scope-root node the whole run is confined to. Absent = unscoped. */
   scopeId?: string;
-  /** JSON:API type of the scope root, e.g. "campaigns". Present iff scopeId is. */
+  /** JSON:API type of the scope root, e.g. "projects". Present iff scopeId is. */
   scopeType?: string;
   /**
-   * Neo4j label of the scope root, e.g. "Campaign". Carried alongside
+   * Neo4j label of the scope root, e.g. "Project". Carried alongside
    * `scopeType` (the catalog resolves both at build time) so cost attribution
    * does not have to re-derive it through the model registry.
    */

@@ -1,5 +1,5 @@
 /**
- * True when the address can receive email. Bot placeholder players carry a
+ * True when the address can receive email. Bot placeholder members carry a
  * fake `...@....local` address and Discord sign-ups without an email carry
  * their numeric Discord id: neither receives the deletion emails, and both
  * confirm with DELETE / ELIMINA instead of their address.

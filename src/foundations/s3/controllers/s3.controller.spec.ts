@@ -817,42 +817,42 @@ describe("S3Controller", () => {
       };
 
       it("lists the app origin and every resolver origin in frame-ancestors", async () => {
-        appUrl = "https://studioai.avvocato360.it/";
+        appUrl = "https://app.example.com/";
         const ctrl = await buildWithResolver({
           isTrusted: vi.fn(),
-          listOrigins: vi.fn().mockResolvedValue(["https://clienti.rossi.it"]),
+          listOrigins: vi.fn().mockResolvedValue(["https://clients.example.org"]),
         });
 
         const { headers, reply } = await frameAncestorsFor(ctrl);
 
         expect(headers["Content-Security-Policy"]).toBe(
-          "frame-ancestors https://studioai.avvocato360.it https://clienti.rossi.it",
+          "frame-ancestors https://app.example.com https://clients.example.org",
         );
         expect(reply.removeHeader).toHaveBeenCalledWith("X-Frame-Options");
       });
 
       it("drops duplicate origins", async () => {
-        appUrl = "https://studioai.avvocato360.it/";
+        appUrl = "https://app.example.com/";
         const ctrl = await buildWithResolver({
           isTrusted: vi.fn(),
           listOrigins: vi
             .fn()
             .mockResolvedValue([
-              "https://clienti.rossi.it",
-              "https://studioai.avvocato360.it",
-              "https://clienti.rossi.it",
+              "https://clients.example.org",
+              "https://app.example.com",
+              "https://clients.example.org",
             ]),
         });
 
         const { headers } = await frameAncestorsFor(ctrl);
 
         expect(headers["Content-Security-Policy"]).toBe(
-          "frame-ancestors https://studioai.avvocato360.it https://clienti.rossi.it",
+          "frame-ancestors https://app.example.com https://clients.example.org",
         );
       });
 
       it("falls back to the app origin alone when the resolver throws", async () => {
-        appUrl = "https://studioai.avvocato360.it/";
+        appUrl = "https://app.example.com/";
         const ctrl = await buildWithResolver({
           isTrusted: vi.fn(),
           listOrigins: vi.fn().mockRejectedValue(new Error("boom")),
@@ -860,22 +860,19 @@ describe("S3Controller", () => {
 
         const { headers } = await frameAncestorsFor(ctrl);
 
-        expect(headers["Content-Security-Policy"]).toBe("frame-ancestors https://studioai.avvocato360.it");
+        expect(headers["Content-Security-Policy"]).toBe("frame-ancestors https://app.example.com");
       });
     });
 
     it("falls back to the app origin alone without a resolver", async () => {
-      appUrl = "https://studioai.avvocato360.it/";
+      appUrl = "https://app.example.com/";
       cipher.verifyObjectToken.mockReturnValue({ o: "get", k: "k" });
       s3Service.downloadObject.mockResolvedValue({ stream: Readable.from(["data"]), contentType: "application/pdf" });
       const reply = makeReply();
 
       await controller.getObject(reply as any, "token");
 
-      expect(reply.header).toHaveBeenCalledWith(
-        "Content-Security-Policy",
-        "frame-ancestors https://studioai.avvocato360.it",
-      );
+      expect(reply.header).toHaveBeenCalledWith("Content-Security-Policy", "frame-ancestors https://app.example.com");
     });
 
     it("GET /s3/objects answers 404 when downloadObject returns null", async () => {

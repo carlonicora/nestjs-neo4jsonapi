@@ -80,8 +80,8 @@ describe("EntityFactory.createGraphList — polymorphic mapper selection", () =>
     expect(topicModel.mapper).toHaveBeenCalledTimes(1);
   });
 
-  it("polymorphic with discriminatorRelationship (phlow): still uses descriptor's target model mapper", () => {
-    // Phlow's taxonomy case: both candidates share the :Taxonomy Neo4j label,
+  it("polymorphic with discriminatorRelationship (taxonomy): still uses descriptor's target model mapper", () => {
+    // Taxonomy case: both candidates share the :Taxonomy Neo4j label,
     // so one mapper handles them. Resolution only affects JSON:API type at
     // serialization time, not entity mapping.
     const taxonomyModel = trackedModel("taxonomy", "Taxonomy");
@@ -108,14 +108,14 @@ describe("EntityFactory.createGraphList — polymorphic mapper selection", () =>
     const record = makeRecord({
       host: makeNode(["Host"], { id: "h1" }),
       host_taxonomies: makeNode(["Taxonomy"], { id: "tx1", name: "TypeScript" }),
-      // Simulate phlow's injected hasParent flag from the EXISTS(...-[:SPECIALISES]->())
+      // Simulate the injected hasParent flag from the EXISTS(...-[:SPECIALISES]->())
       host_taxonomies_hasParent: true,
     });
 
     const [hostEntity] = factory.createGraphList({ model: hostModel, records: [record] });
 
     expect(hostEntity.taxonomies).toHaveLength(1);
-    // Phlow uses the single (placeholder) model's mapper — discriminator runs
+    // Uses the single (placeholder) model's mapper — discriminator runs
     // at SERIALIZE time, not map time
     expect(hostEntity.taxonomies[0].__mappedBy).toBe("taxonomy");
     expect(taxonomyModel.mapper).toHaveBeenCalledTimes(1);

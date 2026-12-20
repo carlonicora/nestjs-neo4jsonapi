@@ -46,7 +46,7 @@ export interface AudioCallParams {
    * Opt-in cost attribution, exactly like `LLMCallParams`: BOTH of these must
    * be present or no usage record is written at all. The package stays
    * domain-agnostic — the caller decides what the transcription is billed
-   * against (narr8: the Session the recording belongs to).
+   * against (e.g. the Project the recording belongs to).
    */
   relationshipId?: string;
   relationshipType?: string;

@@ -15,12 +15,12 @@ import { modelRegistry } from "../../../common/registries/registry";
 describe("usage attribution", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+    modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
   });
 
   describe("resolveScopeLabel", () => {
     it("translates a JSON:API type into its Neo4j label", () => {
-      expect(resolveScopeLabel("campaigns")).toBe("Campaign");
+      expect(resolveScopeLabel("projects")).toBe("Project");
     });
 
     it("returns undefined — and WARNS — for a type no model claims", () => {
@@ -46,18 +46,18 @@ describe("usage attribution", () => {
       expect(
         buildScopeAttribution({
           tokenUsageType: "responder",
-          scopeId: "campaign-1",
-          scopeType: "campaigns",
-          scopeLabel: "Campaign",
+          scopeId: "project-1",
+          scopeType: "projects",
+          scopeLabel: "Project",
           assistantId: "assistant-1",
         }),
-      ).toEqual({ tokenUsageType: "responder", relationshipId: "campaign-1", relationshipType: "Campaign" });
+      ).toEqual({ tokenUsageType: "responder", relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("falls back to the registry when the caller supplies only the JSON:API type", () => {
       expect(
-        buildScopeAttribution({ tokenUsageType: "responder", scopeId: "campaign-1", scopeType: "campaigns" }),
-      ).toEqual({ tokenUsageType: "responder", relationshipId: "campaign-1", relationshipType: "Campaign" });
+        buildScopeAttribution({ tokenUsageType: "responder", scopeId: "project-1", scopeType: "projects" }),
+      ).toEqual({ tokenUsageType: "responder", relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("falls back to the assistant thread when the turn has no scope root", () => {
@@ -88,16 +88,16 @@ describe("usage attribution", () => {
 
   describe("buildEmbedderAttribution", () => {
     it("translates a JSON:API type into the Neo4j label the USED_FOR edge is matched on", () => {
-      expect(buildEmbedderAttribution({ entityId: "campaign-1", entityIdentifier: "campaigns" })).toEqual({
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+      expect(buildEmbedderAttribution({ entityId: "project-1", entityIdentifier: "projects" })).toEqual({
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
     });
 
     it("passes a label straight through", () => {
-      expect(buildEmbedderAttribution({ entityId: "campaign-1", entityIdentifier: "Campaign" })).toEqual({
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+      expect(buildEmbedderAttribution({ entityId: "project-1", entityIdentifier: "Project" })).toEqual({
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
     });
 
@@ -120,30 +120,30 @@ describe("usage attribution", () => {
     it("does NOT warn when the identifier resolves", () => {
       const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
 
-      buildEmbedderAttribution({ entityId: "campaign-1", entityIdentifier: "campaigns" });
-      buildEmbedderAttribution({ entityId: "campaign-1", entityIdentifier: "Campaign" });
+      buildEmbedderAttribution({ entityId: "project-1", entityIdentifier: "projects" });
+      buildEmbedderAttribution({ entityId: "project-1", entityIdentifier: "Project" });
 
       expect(warn).not.toHaveBeenCalled();
     });
 
     it("carries an explicit tokenUsageType when the caller overrides the default", () => {
       expect(
-        buildEmbedderAttribution({ entityId: "campaign-1", entityIdentifier: "campaigns", tokenUsageType: "custom" }),
-      ).toEqual({ relationshipId: "campaign-1", relationshipType: "Campaign", tokenUsageType: "custom" });
+        buildEmbedderAttribution({ entityId: "project-1", entityIdentifier: "projects", tokenUsageType: "custom" }),
+      ).toEqual({ relationshipId: "project-1", relationshipType: "Project", tokenUsageType: "custom" });
     });
 
     it("returns undefined — recording nothing — when either half is missing", () => {
-      expect(buildEmbedderAttribution({ entityIdentifier: "campaigns" })).toBeUndefined();
-      expect(buildEmbedderAttribution({ entityId: "campaign-1" })).toBeUndefined();
+      expect(buildEmbedderAttribution({ entityIdentifier: "projects" })).toBeUndefined();
+      expect(buildEmbedderAttribution({ entityId: "project-1" })).toBeUndefined();
       expect(buildEmbedderAttribution({ entityId: "", entityIdentifier: "" })).toBeUndefined();
     });
   });
 
   describe("buildRetrievalAttribution", () => {
     it("bills a retrieval to the content the run is bound to", () => {
-      expect(buildRetrievalAttribution({ contentId: "campaign-1", contentType: "campaigns", dataLimits: {} })).toEqual({
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+      expect(buildRetrievalAttribution({ contentId: "project-1", contentType: "projects", dataLimits: {} })).toEqual({
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
     });
 
@@ -162,11 +162,11 @@ describe("usage attribution", () => {
     it("prefers the bound content over the HowTo limit", () => {
       expect(
         buildRetrievalAttribution({
-          contentId: "campaign-1",
-          contentType: "campaigns",
+          contentId: "project-1",
+          contentType: "projects",
           dataLimits: { limitToHowToId: "howto-1" },
         }),
-      ).toEqual({ relationshipId: "campaign-1", relationshipType: "Campaign" });
+      ).toEqual({ relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("records nothing for an unbound company-wide search", () => {
@@ -183,17 +183,17 @@ describe("usage attribution", () => {
       expect(
         buildRetrievalAttribution({
           contentId: "content-1",
-          contentType: "campaigns",
+          contentType: "projects",
           dataLimits: { limitToHowToId: "howto-1" },
-          scope: { scopeId: "campaign-1", scopeLabel: "Campaign" },
+          scope: { scopeId: "project-1", scopeLabel: "Project" },
         }),
-      ).toEqual({ relationshipId: "campaign-1", relationshipType: "Campaign" });
+      ).toEqual({ relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("ignores an empty caller scope and falls through to the existing branches", () => {
       expect(
-        buildRetrievalAttribution({ contentId: "campaign-1", contentType: "campaigns", dataLimits: {}, scope: {} }),
-      ).toEqual({ relationshipId: "campaign-1", relationshipType: "Campaign" });
+        buildRetrievalAttribution({ contentId: "project-1", contentType: "projects", dataLimits: {}, scope: {} }),
+      ).toEqual({ relationshipId: "project-1", relationshipType: "Project" });
     });
   });
 
@@ -202,13 +202,13 @@ describe("usage attribution", () => {
       expect(
         buildCallerAttribution({
           tokenUsageType: "responder",
-          source: { scopeId: "campaign-1", scopeType: "campaigns", scopeLabel: "Campaign", assistantId: "a-1" },
+          source: { scopeId: "project-1", scopeType: "projects", scopeLabel: "Project", assistantId: "a-1" },
         }),
       ).toEqual({
         tokenUsageType: "responder",
-        scopeId: "campaign-1",
-        scopeType: "campaigns",
-        scopeLabel: "Campaign",
+        scopeId: "project-1",
+        scopeType: "projects",
+        scopeLabel: "Project",
         assistantId: "a-1",
       });
     });
@@ -226,8 +226,8 @@ describe("usage attribution", () => {
 
   describe("classifyCallerAttribution", () => {
     it('is "billable" when the caller named an entity the record can point at', () => {
-      expect(classifyCallerAttribution({ scopeId: "campaign-1", scopeLabel: "Campaign" })).toBe("billable");
-      expect(classifyCallerAttribution({ scopeId: "campaign-1", scopeType: "campaigns" })).toBe("billable");
+      expect(classifyCallerAttribution({ scopeId: "project-1", scopeLabel: "Project" })).toBe("billable");
+      expect(classifyCallerAttribution({ scopeId: "project-1", scopeType: "projects" })).toBe("billable");
       expect(classifyCallerAttribution({ assistantId: "a-1" })).toBe("billable");
     });
 
@@ -247,9 +247,9 @@ describe("usage attribution", () => {
       // Looks attributed, records nothing — the failure the helper exists for.
       expect(classifyCallerAttribution({ scopeId: "widget-1", scopeType: "widgets" })).toBe("unresolvable");
       // Half an attribution: an id with no way to name its label.
-      expect(classifyCallerAttribution({ scopeId: "campaign-1" })).toBe("unresolvable");
+      expect(classifyCallerAttribution({ scopeId: "project-1" })).toBe("unresolvable");
       // A label with no id.
-      expect(classifyCallerAttribution({ scopeLabel: "Campaign" })).toBe("unresolvable");
+      expect(classifyCallerAttribution({ scopeLabel: "Project" })).toBe("unresolvable");
 
       warn.mockRestore();
     });
@@ -268,21 +268,21 @@ describe("usage attribution", () => {
   describe("buildInheritedAttribution", () => {
     it("uses the CALLER's category, never one of the sub-agent's own", () => {
       expect(
-        buildInheritedAttribution({ tokenUsageType: "responder", scopeId: "campaign-1", scopeLabel: "Campaign" }),
-      ).toEqual({ tokenUsageType: "responder", relationshipId: "campaign-1", relationshipType: "Campaign" });
+        buildInheritedAttribution({ tokenUsageType: "responder", scopeId: "project-1", scopeLabel: "Project" }),
+      ).toEqual({ tokenUsageType: "responder", relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("translates a bare JSON:API scopeType into the label the USED_FOR edge matches", () => {
       expect(
-        buildInheritedAttribution({ tokenUsageType: "operator", scopeId: "campaign-1", scopeType: "campaigns" }),
-      ).toEqual({ tokenUsageType: "operator", relationshipId: "campaign-1", relationshipType: "Campaign" });
+        buildInheritedAttribution({ tokenUsageType: "operator", scopeId: "project-1", scopeType: "projects" }),
+      ).toEqual({ tokenUsageType: "operator", relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("falls back to the library default category, not to a sub-agent name", () => {
-      expect(buildInheritedAttribution({ scopeId: "campaign-1", scopeLabel: "Campaign" })).toEqual({
+      expect(buildInheritedAttribution({ scopeId: "project-1", scopeLabel: "Project" })).toEqual({
         tokenUsageType: "text_generation",
-        relationshipId: "campaign-1",
-        relationshipType: "Campaign",
+        relationshipId: "project-1",
+        relationshipType: "Project",
       });
       expect(buildInheritedAttribution(undefined)).toEqual({ tokenUsageType: "text_generation" });
     });
@@ -293,12 +293,12 @@ describe("usage attribution", () => {
       expect(
         buildInheritedEmbedderAttribution({
           tokenUsageType: "responder",
-          scopeId: "campaign-1",
-          scopeLabel: "Campaign",
+          scopeId: "project-1",
+          scopeLabel: "Project",
         }),
         // No tokenUsageType: the recorder's `embedding` default classifies the
         // OPERATION; the caller's identity is the entity it points at.
-      ).toEqual({ relationshipId: "campaign-1", relationshipType: "Campaign" });
+      ).toEqual({ relationshipId: "project-1", relationshipType: "Project" });
     });
 
     it("falls back to the caller's assistant thread", () => {

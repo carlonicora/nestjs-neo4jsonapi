@@ -7,7 +7,7 @@ export type OfflineChange = {
   method: "POST" | "PUT" | "PATCH" | "DELETE";
   /** Relative to the API base, as EndpointCreator built it. */
   path: string;
-  /** The JSON:API document the model built when the GM saved. */
+  /** The JSON:API document the model built when the user saved. */
   body?: Record<string, unknown>;
   /** Set for an edit or delete of one record. */
   recordType?: string;
@@ -15,7 +15,7 @@ export type OfflineChange = {
   /** The record's JSON:API resource as of the last sync. */
   base?: Record<string, unknown> | null;
   /**
-   * The GM's answer to an earlier conflict. The change keeps its original method, path, body
+   * The user's answer to an earlier conflict. The change keeps its original method, path, body
    * and base; the server merges again and settles each conflicting field by its choice.
    */
   resolution?: OfflineChangeResolution;

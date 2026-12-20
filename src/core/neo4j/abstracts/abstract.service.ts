@@ -9,6 +9,7 @@ import { JsonApiService } from "../../jsonapi/services/jsonapi.service";
 import { parseJsonApiSort } from "../helpers/parse-jsonapi-sort";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
 import { AbstractRepository } from "./abstract.repository";
+import { TransactionStatement } from "../services/neo4j.service";
 import { JsonApiListDocument, JsonApiSingleDocument } from "../../jsonapi/interfaces/jsonapi.document.interface";
 
 /**
@@ -290,8 +291,22 @@ export abstract class AbstractService<
   }
 
   /**
+   * Statements to run in the same transaction as the delete of entity `id`, before it (for
+   * example the cleanup of nodes the entity owns that its repository's delete does not reach).
+   * Called by {@link delete} after the existence and ownership checks pass. Override it to add
+   * them; the default adds none, and the repository delete then runs as a single write.
+   *
+   * @param params.id - The entity being deleted
+   * @returns Parameterised statements, run in order before the delete
+   */
+  protected async buildDeleteCompanionStatements(_params: { id: string }): Promise<TransactionStatement[]> {
+    return [];
+  }
+
+  /**
    * Delete an entity
-   * Validates ownership before deletion
+   * Validates ownership before deletion, then deletes it together with the statements from
+   * {@link buildDeleteCompanionStatements} (one transaction).
    */
   async delete(params: { id: string }): Promise<void> {
     const entity = await this.repository.findById({ id: params.id });
@@ -312,7 +327,10 @@ export abstract class AbstractService<
       throw new ForbiddenException();
     }
 
-    await this.repository.delete({ id: params.id });
+    const companionStatements = await this.buildDeleteCompanionStatements({ id: params.id });
+    await this.repository.delete(
+      companionStatements.length > 0 ? { id: params.id, companionStatements } : { id: params.id },
+    );
 
     if (this.auditService) {
       await this.auditService.logDelete({

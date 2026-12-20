@@ -72,7 +72,7 @@ export interface ConfigPromptsInterface {
    * Domain layer for the graph retrieval branch.
    *
    * The kernel prompt states no domain: it serves an ERP, a legal practice
-   * system and a campaign planner, and a prompt that names one of them is
+   * system and a publishing platform, and a prompt that names one of them is
    * wrong for the other two. Every slot is optional and falls back to the
    * kernel; an app that supplies nothing gets a generic but complete prompt,
    * not a broken one.

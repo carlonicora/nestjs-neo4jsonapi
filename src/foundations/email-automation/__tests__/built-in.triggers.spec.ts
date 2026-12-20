@@ -19,11 +19,11 @@ describe("built-in email automation triggers", () => {
 
     it("maps the waitlist entry to a recipient", () => {
       const recipient = waitlistConfirmedTrigger("x").toRecipient({
-        waitlist: { id: "waitlist-1", email: "gm@example.com", marketingConsent: true },
+        waitlist: { id: "waitlist-1", email: "owner@example.com", marketingConsent: true },
       });
 
       expect(recipient).toEqual({
-        email: "gm@example.com",
+        email: "owner@example.com",
         recipientType: "waitlist",
         recipientId: "waitlist-1",
         marketingConsent: true,
@@ -32,7 +32,7 @@ describe("built-in email automation triggers", () => {
 
     it("treats a missing marketing consent as false", () => {
       const recipient = waitlistConfirmedTrigger("x").toRecipient({
-        waitlist: { id: "waitlist-1", email: "gm@example.com" },
+        waitlist: { id: "waitlist-1", email: "owner@example.com" },
       });
 
       expect(recipient?.marketingConsent).toBe(false);
@@ -59,12 +59,12 @@ describe("built-in email automation triggers", () => {
 
     it("maps the user to a recipient with the name", () => {
       const recipient = userActivatedTrigger("y").toRecipient({
-        user: { id: "user-1", email: "gm@example.com", name: "GM", marketingConsent: true },
+        user: { id: "user-1", email: "owner@example.com", name: "Owner", marketingConsent: true },
       });
 
       expect(recipient).toEqual({
-        email: "gm@example.com",
-        name: "GM",
+        email: "owner@example.com",
+        name: "Owner",
         recipientType: "user",
         recipientId: "user-1",
         marketingConsent: true,
@@ -73,7 +73,7 @@ describe("built-in email automation triggers", () => {
 
     it("treats a missing marketing consent as false", () => {
       const recipient = userActivatedTrigger("y").toRecipient({
-        user: { id: "user-1", email: "gm@example.com", name: "GM" },
+        user: { id: "user-1", email: "owner@example.com", name: "Owner" },
       });
 
       expect(recipient?.marketingConsent).toBe(false);

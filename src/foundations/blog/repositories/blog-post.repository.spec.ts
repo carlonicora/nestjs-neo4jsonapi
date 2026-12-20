@@ -102,11 +102,11 @@ describe("BlogPostRepository", () => {
     });
 
     it("filters by a category slug of any language", async () => {
-      await repo.findPublished({ language: "en", categorySlug: "game-prep", cursor: {} as any });
+      await repo.findPublished({ language: "en", categorySlug: "getting-started", cursor: {} as any });
 
       expect(captured.query).toContain("IN_BLOG_CATEGORY");
       expect(captured.query).toContain("{slug: $categorySlug}");
-      expect(captured.queryParams.categorySlug).toBe("game-prep");
+      expect(captured.queryParams.categorySlug).toBe("getting-started");
     });
 
     it("never returns the author User node", async () => {

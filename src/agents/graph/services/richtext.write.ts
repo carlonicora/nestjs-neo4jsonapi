@@ -22,7 +22,7 @@ export const OPERATOR_RICHTEXT_LINKS_HINT =
 /**
  * A BlockNote-backed field is stored as a JSON string in its own string
  * attribute — the convention every host-app entity already uses (e.g.
- * `Npc.description`: `JSON.stringify` out, `JSON.parse` back). Detect that
+ * `Article.description`: `JSON.stringify` out, `JSON.parse` back). Detect that
  * shape without trusting it: plain prose must never be mistaken for a
  * document, so this requires an array whose first entry is an object with a
  * string `type`, which is the minimal shape of a BlockNote block.

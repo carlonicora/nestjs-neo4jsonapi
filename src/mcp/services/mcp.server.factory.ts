@@ -29,7 +29,7 @@ export class McpServerFactory {
   create(ctx: McpUserContext): Server {
     const mcp = this.configService.get<ConfigMcpInterface>("mcp");
     const server = new Server(
-      { name: mcp?.serverName ?? "neural-erp", version: "1.0.0" },
+      { name: mcp?.serverName ?? "nestjs-neo4jsonapi", version: "1.0.0" },
       { capabilities: { tools: {} }, instructions: mcp?.instructions },
     );
 

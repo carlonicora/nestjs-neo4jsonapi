@@ -31,7 +31,7 @@ import { StripeCouponService } from "./services/stripe-coupon.service";
  * - Coupons and codes are created in Stripe first and mirrored as nodes
  *   (`StripeCoupon` -[:HAS_CODE]-> `StripeCouponCode`), like products
  * - One code at a time can be "Apply automatically"; the subscription service
- *   attaches it at a GM's first payment (`StripeCouponCodeCheckoutService`)
+ *   attaches it at a customer's first payment (`StripeCouponCodeCheckoutService`)
  * - A public read of the automatic code's places left (`StripeCouponPublicController`)
  */
 @Module({

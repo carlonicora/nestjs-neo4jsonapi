@@ -16,7 +16,7 @@ const ADMIN_COMPANY_ID = "44444444-4444-4444-8444-444444444444";
 
 const makeUser = (overrides: Record<string, any> = {}) => ({
   id: USER_ID,
-  email: "gm@example.com",
+  email: "owner@example.com",
   name: "Gina",
   company: { id: COMPANY_ID },
   ...overrides,
@@ -126,7 +126,7 @@ describe("AccountDeletionService", () => {
   describe("request", () => {
     it("self request with matching email sets a 7-day date, deletes sessions, cancels active subscriptions immediately and sends accountDeletionRequested", async () => {
       const result: any = await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "  GM@Example.com " }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "  OWNER@Example.com " }),
       );
 
       expect(repository.setRequest).toHaveBeenCalledWith({
@@ -145,7 +145,7 @@ describe("AccountDeletionService", () => {
       expect(emailService.sendEmail).toHaveBeenCalledWith(
         "accountDeletionRequested",
         {
-          to: "gm@example.com",
+          to: "owner@example.com",
           name: "Gina",
           deletionDate: SEVEN_DAYS_LATER.toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" }),
           keepUrl: expect.stringContaining("account/keep?token="),
@@ -158,7 +158,7 @@ describe("AccountDeletionService", () => {
 
     it("the stored hash is the sha256 of the token in the keep link", async () => {
       await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
       );
 
       const keepUrl: string = emailService.sendEmail.mock.calls[0][1].keepUrl;
@@ -173,7 +173,7 @@ describe("AccountDeletionService", () => {
       );
 
       await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
       );
 
       expect(stripeSubscriptionRepository.update).toHaveBeenCalledWith(
@@ -201,7 +201,7 @@ describe("AccountDeletionService", () => {
       });
 
       await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
       );
 
       expect(securityService.runAsSystem).toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe("AccountDeletionService", () => {
 
       await expect(
         asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-          service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+          service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
         ),
       ).rejects.toThrow("stripe down");
 
@@ -242,7 +242,7 @@ describe("AccountDeletionService", () => {
     it.each(["DELETE", "elimina", " Delete "])(
       "undeliverable email accepts DELETE and ELIMINA, sends no email, stores no undo token (%s)",
       async (confirmation) => {
-        repository.findTargetUser.mockResolvedValue(makeUser({ email: "player-df4af9c5@narr8.local" }));
+        repository.findTargetUser.mockResolvedValue(makeUser({ email: "member-df4af9c5@my-app.local" }));
 
         await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
           service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation }),
@@ -266,7 +266,7 @@ describe("AccountDeletionService", () => {
     it("non-administrator targeting another user is forbidden", async () => {
       await expect(
         asCaller({ userId: ADMIN_ID, companyId: ADMIN_COMPANY_ID, roles: [] }, () =>
-          service.request({ targetUserId: USER_ID, actingUserId: ADMIN_ID, confirmation: "gm@example.com" }),
+          service.request({ targetUserId: USER_ID, actingUserId: ADMIN_ID, confirmation: "owner@example.com" }),
         ),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
@@ -276,7 +276,7 @@ describe("AccountDeletionService", () => {
 
     it("an administrator can request for another user", async () => {
       await asCaller({ userId: ADMIN_ID, companyId: ADMIN_COMPANY_ID, roles: [SystemRoles.Administrator] }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: ADMIN_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: ADMIN_ID, confirmation: "owner@example.com" }),
       );
 
       expect(repository.setRequest).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID }));
@@ -286,7 +286,7 @@ describe("AccountDeletionService", () => {
       repository.findMembershipSummary.mockResolvedValue({ companyId: null, memberCount: 0 });
 
       await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
       );
 
       expect(stripeCustomerRepository.findByCompanyId).not.toHaveBeenCalled();
@@ -306,7 +306,7 @@ describe("AccountDeletionService", () => {
       );
 
       const result: any = await asCaller({ userId: USER_ID, companyId: COMPANY_ID }, () =>
-        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "gm@example.com" }),
+        service.request({ targetUserId: USER_ID, actingUserId: USER_ID, confirmation: "owner@example.com" }),
       );
 
       expect(result.data.scheduledAt).toEqual(storedScheduledAt);

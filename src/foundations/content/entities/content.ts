@@ -80,7 +80,7 @@ export function buildContentDescriptor(
   };
 
   // Default true — the package wire has always carried `author`. Apps whose
-  // content has no distinct author (a360ai) switch it off via config.
+  // content has no distinct author switch it off via config.
   if (config?.serialiseAuthor !== false) {
     relationships.author = {
       model: authorMeta,

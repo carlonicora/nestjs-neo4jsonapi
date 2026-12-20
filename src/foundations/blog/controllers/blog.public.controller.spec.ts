@@ -49,12 +49,12 @@ describe("BlogPublicController", () => {
   it("findPublished forwards language, category and search", async () => {
     const query = { page: { size: "12" } };
 
-    await controller.findPublished(reply, query, "it", "game-prep", "fiume");
+    await controller.findPublished(reply, query, "it", "getting-started", "fiume");
 
     expect(blogPostService.findPublishedList).toHaveBeenCalledWith({
       query,
       language: "it",
-      categorySlug: "game-prep",
+      categorySlug: "getting-started",
       search: "fiume",
     });
     expect(replyMock.send).toHaveBeenCalledWith({ data: [] });

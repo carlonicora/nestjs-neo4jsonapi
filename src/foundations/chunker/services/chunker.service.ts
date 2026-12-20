@@ -805,8 +805,8 @@ export class ChunkerService {
        * receives a path and a file type, no entity id or label, so a usage row
        * written here would carry no `USED_FOR` edge and bill nobody.
        *
-       * UNREACHABLE FROM narr8, which never ingests files through the chunker,
-       * so no narr8 spend goes unrecorded. It IS live for library consumers that
+       * UNREACHABLE FROM consumers that never ingest files through the chunker,
+       * so none of their spend goes unrecorded. It IS live for library consumers that
        * do ingest files; metering it needs an attribution parameter threaded
        * through the chunker's public entry points, which is out of scope here.
        */

@@ -3,7 +3,7 @@ import { UserActivityDescriptor } from "../user-activity";
 import { userActivityMeta } from "../user-activity.meta";
 
 /**
- * Descriptor parity: ported from the a360ai local module's
+ * Descriptor parity: ported from an app-local module's
  * `user-activity.parity.spec.ts`. These pins are the wire contract the
  * wholesale move into the library must not disturb.
  */

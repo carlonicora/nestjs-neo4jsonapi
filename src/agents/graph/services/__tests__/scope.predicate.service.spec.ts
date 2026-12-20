@@ -122,9 +122,9 @@ describe("ScopePredicateService", () => {
   });
 
   it("ORs every path of a multi-path type inside its label branch", () => {
-    const multiNpc = {
-      type: "npcs",
-      labelName: "Npc",
+    const multiArticle = {
+      type: "articles",
+      labelName: "Article",
       scope: {
         rootType: "roots",
         rootLabel: "Root",
@@ -137,12 +137,12 @@ describe("ScopePredicateService", () => {
         ],
       },
     } as any;
-    catalog.getAllEntities.mockReturnValue([multiNpc]);
+    catalog.getAllEntities.mockReturnValue([multiArticle]);
 
     const result = service.build({ alias: "data", scope: SCOPE });
 
     expect(result?.cypher).toContain(
-      "(data:Npc AND (EXISTS { MATCH (data)-[:PART_OF]->(:Root { id: $agentScopeId }) } OR EXISTS { MATCH (data)-[:IN]->(:Child)-[:PART_OF]->(:Root { id: $agentScopeId }) }))",
+      "(data:Article AND (EXISTS { MATCH (data)-[:PART_OF]->(:Root { id: $agentScopeId }) } OR EXISTS { MATCH (data)-[:IN]->(:Child)-[:PART_OF]->(:Root { id: $agentScopeId }) }))",
     );
   });
 

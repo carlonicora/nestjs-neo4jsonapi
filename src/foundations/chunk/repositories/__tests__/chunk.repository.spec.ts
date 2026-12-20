@@ -79,8 +79,8 @@ const rowsFor =
 // Every content label the specs below chunk under, as a real descriptor. `ChunkRepository` reads
 // the model from the model registry and the descriptor of its label from the descriptor registry,
 // and scopes the content node through `buildDescriptorMatch`, so a label the app never registered
-// is refused. "Content", "Article", "Glossary", "Document" and "Npc" are company-scoped (the
-// default: neural-erp / phlow documents, wyrdli knowledge-graph entities); "Guide" is global
+// is refused. "Content", "Article", "Glossary", "Document" and "Tutorial" are company-scoped (the
+// default: an app's documents and knowledge-graph entities); "Guide" is global
 // content like HowTo.
 const contentDescriptor = (labelName: string, scope: "company" | "global") => {
   const nodeName = labelName.toLowerCase();
@@ -96,7 +96,7 @@ const contentDescriptor = (labelName: string, scope: "company" | "global") => {
   });
 };
 const CONTENT_DESCRIPTORS = [
-  ...["Content", "Article", "Glossary", "Document", "Npc"].map((label) => contentDescriptor(label, "company")),
+  ...["Content", "Article", "Glossary", "Document", "Tutorial"].map((label) => contentDescriptor(label, "company")),
   contentDescriptor("Guide", "global"),
 ];
 const registerContentLabels = () => {
@@ -1030,7 +1030,7 @@ describe("ChunkRepository", () => {
       );
     });
 
-    // neural-erp's Document stores the entity vocabulary: `Pending` while chunking, `Summarising`
+    // A Document can store the entity vocabulary: `Pending` while chunking, `Summarising`
     // while summarising. A Document stuck in either must be swept like the lowercase states.
     it.each([EntityAiStatus.Pending, EntityAiStatus.Summarising, AiStatus.InProgress, AiStatus.Summarising])(
       "treats content stored as %s as open",
@@ -1147,10 +1147,10 @@ describe("ChunkRepository", () => {
       expect(mockQuery.query).toContain(
         "SET content.aiStatus = CASE WHEN content.aiStatus IN $entityOpenStatus THEN $entityFailed ELSE $failed END",
       );
-      // Entity vocabulary (neural-erp Document, wyrdli entities): `Pending` / `Summarising` close as `Failed`.
+      // Entity vocabulary (e.g. a Document or a knowledge-graph entity): `Pending` / `Summarising` close as `Failed`.
       expect(mockQuery.queryParams.entityOpenStatus).toEqual([EntityAiStatus.Pending, EntityAiStatus.Summarising]);
       expect(mockQuery.queryParams.entityFailed).toBe("Failed");
-      // Chunk vocabulary (phlow content, HowTo, HandbookPage): `in_progress` / `summarising` close as `failed`.
+      // Chunk vocabulary (content, HowTo, HandbookPage): `in_progress` / `summarising` close as `failed`.
       expect(mockQuery.queryParams.failed).toBe("failed");
       expect(mockQuery.queryParams.entityOpenStatus).not.toContain(AiStatus.InProgress);
       expect(mockQuery.queryParams.entityOpenStatus).not.toContain(AiStatus.Summarising);
@@ -1220,11 +1220,11 @@ describe("ChunkRepository", () => {
 
       expect(mockQuery.queryParams.pendingCredits).toBe("pending_credits");
       expect(mockQuery.queryParams.entityPendingCredits).toBe("PendingCredits");
-      // phlow content, HowTo, HandbookPage: every lowercase value is the chunk vocabulary.
+      // Content, HowTo, HandbookPage: every lowercase value is the chunk vocabulary.
       for (const status of [AiStatus.Pending, AiStatus.InProgress, AiStatus.Summarising, AiStatus.Completed]) {
         expect(mockQuery.queryParams.chunkVocabularyStatus).toContain(status);
       }
-      // neural-erp Document, wyrdli entities: the entity vocabulary falls to the ELSE branch.
+      // Entity-vocabulary types (e.g. a Document): the entity vocabulary falls to the ELSE branch.
       for (const status of [
         EntityAiStatus.Pending,
         EntityAiStatus.Summarising,
@@ -1647,7 +1647,7 @@ describe("ChunkRepository", () => {
   // JSON:API type passed verbatim writes a record that is billed against nothing.
   describe("embedding cost attribution", () => {
     beforeEach(() => {
-      modelRegistry.register({ nodeName: "npc", labelName: "Npc", type: "npcs" } as never);
+      modelRegistry.register({ nodeName: "tutorial", labelName: "Tutorial", type: "tutorials" } as never);
     });
 
     it("attributes a chunk embedding to the chunk's owning entity", async () => {
@@ -1657,15 +1657,15 @@ describe("ChunkRepository", () => {
 
       await repository.createChunk({
         id: TEST_IDS.chunkId,
-        nodeId: "npc-1",
-        nodeType: "Npc",
+        nodeId: "tutorial-1",
+        nodeType: "Tutorial",
         content: "x",
         position: 0,
       });
 
       expect(embedderService.vectoriseText).toHaveBeenCalledWith(
         expect.objectContaining({
-          attribution: expect.objectContaining({ relationshipId: "npc-1", relationshipType: "Npc" }),
+          attribution: expect.objectContaining({ relationshipId: "tutorial-1", relationshipType: "Tutorial" }),
         }),
       );
     });
@@ -1677,15 +1677,15 @@ describe("ChunkRepository", () => {
 
       await repository.createChunk({
         id: TEST_IDS.chunkId,
-        nodeId: "npc-1",
-        nodeType: "npcs",
+        nodeId: "tutorial-1",
+        nodeType: "tutorials",
         content: "x",
         position: 0,
       });
 
       expect(embedderService.vectoriseText).toHaveBeenCalledWith(
         expect.objectContaining({
-          attribution: expect.objectContaining({ relationshipId: "npc-1", relationshipType: "Npc" }),
+          attribution: expect.objectContaining({ relationshipId: "tutorial-1", relationshipType: "Tutorial" }),
         }),
       );
     });
@@ -1697,17 +1697,17 @@ describe("ChunkRepository", () => {
       await repository.findPotentialChunks({
         question: "test question",
         dataLimits: {},
-        attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+        attribution: { relationshipId: "project-1", relationshipType: "Project" },
       });
 
       expect(embedderService.vectoriseText).toHaveBeenCalledWith({
         text: "test question",
-        attribution: { relationshipId: "campaign-1", relationshipType: "Campaign" },
+        attribution: { relationshipId: "project-1", relationshipType: "Project" },
       });
     });
 
     it("records NOTHING for an empty batch — zero tokens must write no row", async () => {
-      await repository.enrichContentAndEmbedBatch([], { relationshipId: "npc-1", relationshipType: "Npc" });
+      await repository.enrichContentAndEmbedBatch([], { relationshipId: "tutorial-1", relationshipType: "Tutorial" });
 
       expect(embedderService.vectoriseTextBatch).not.toHaveBeenCalled();
       expect(neo4jService.writeOne).not.toHaveBeenCalled();
@@ -1723,13 +1723,13 @@ describe("ChunkRepository", () => {
           { chunkId: "c1", enrichedContent: "a" },
           { chunkId: "c2", enrichedContent: "b" },
         ],
-        { relationshipId: "npc-1", relationshipType: "Npc" },
+        { relationshipId: "tutorial-1", relationshipType: "Tutorial" },
       );
 
       expect(embedderService.vectoriseTextBatch).toHaveBeenCalledTimes(1);
       expect(embedderService.vectoriseTextBatch).toHaveBeenCalledWith(["a", "b"], {
-        relationshipId: "npc-1",
-        relationshipType: "Npc",
+        relationshipId: "tutorial-1",
+        relationshipType: "Tutorial",
       });
     });
   });
@@ -2201,7 +2201,7 @@ describe("ChunkRepository", () => {
   });
 
   describe("owner candidates", () => {
-    // A described, registered type with no `aiStatus` (phlow's DiscussionReply): never chunked.
+    // A described, registered type with no `aiStatus` (e.g. a DiscussionReply): never chunked.
     const ReplyDescriptor = defineEntity<{ name: string }>()({
       type: "replies",
       endpoint: "replies",
@@ -2353,7 +2353,7 @@ describe("ChunkRepository", () => {
         await repository.findChunkById({ chunkId: "c1" });
 
         expect(flat(mockQuery.query)).toContain(
-          "WHERE (chunkOwner:Article OR chunkOwner:Content OR chunkOwner:Document OR chunkOwner:Glossary OR chunkOwner:Guide OR chunkOwner:Npc) AND",
+          "WHERE (chunkOwner:Article OR chunkOwner:Content OR chunkOwner:Document OR chunkOwner:Glossary OR chunkOwner:Guide OR chunkOwner:Tutorial) AND",
         );
         expect(mockQuery.query).not.toContain("chunkOwner:Chunk");
       });

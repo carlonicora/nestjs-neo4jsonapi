@@ -103,7 +103,7 @@ export const HowToDescriptor = defineEntity<HowTo>()({
     contextualKeys: {
       type: "string[]",
       description:
-        'Application context keys (e.g. "npc.editor") naming the in-app surfaces this article explains; used to offer the article contextually from where the user is working.',
+        'Application context keys (e.g. "article.editor") naming the in-app surfaces this article explains; used to offer the article contextually from where the user is working.',
     },
     draft: {
       type: "boolean",

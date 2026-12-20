@@ -34,7 +34,7 @@ import {
   CodeOrderBy,
 } from "../helpers/build-order-by";
 import { updateRelationshipQuery } from "../queries/update.relationship";
-import { Neo4jService, Neo4jWriteTransaction, QueryType } from "../services/neo4j.service";
+import { Neo4jService, Neo4jWriteTransaction, QueryType, TransactionStatement } from "../services/neo4j.service";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
 
 /** Keys every include item map writes beside its segments (`node`, `hasParent`, `discTarget`); EntityFactory reads them. */
@@ -302,7 +302,7 @@ export abstract class AbstractRepository<
       // The descriptor's `rel.model` is a placeholder here; constraining on its
       // label would make the MATCH unable to hit any real edge. Instead we drop
       // the label, then filter via a WHERE that intersects labels(target) with
-      // the registered candidate labels. Phlow's `discriminatorRelationship`
+      // the registered candidate labels. The `discriminatorRelationship`
       // case stays on the existing single-label path.
       const isMultiLabelPoly = !!(rel.polymorphic && !rel.polymorphic.discriminatorRelationship);
       const labelConstraint = isMultiLabelPoly ? "" : `:${rel.model.labelName}`;
@@ -1491,6 +1491,29 @@ export abstract class AbstractRepository<
     else await this.neo4j.writeOne(query);
   }
 
+  /**
+   * Runs `statements` and then `query` so they commit together: through `tx` when
+   * `withRecordAccess` opened one, otherwise in one new write transaction. With no statements it
+   * is exactly {@link runWrite} (one `writeOne` when there is no `tx`).
+   *
+   * @param query - The repository's own write, run last
+   * @param statements - Parameterised statements to run first, in order
+   * @param tx - The open transaction, or `null`
+   */
+  protected async runWriteWithStatements(
+    query: QueryType<any>,
+    statements: TransactionStatement[],
+    tx: Neo4jWriteTransaction | null,
+  ): Promise<void> {
+    if (statements.length === 0) return this.runWrite(query, tx);
+    const runAll = async (transaction: Neo4jWriteTransaction): Promise<void> => {
+      for (const statement of statements) await transaction.run(statement.query, statement.params);
+      await transaction.run(query.query, query.queryParams);
+    };
+    if (tx) await runAll(tx);
+    else await this.neo4j.runInWriteTransaction(runAll);
+  }
+
   /** Tells the cache invalidator which relationship types a committed write changed (spec §5.10). */
   private async afterRecordWrite(relationshipTypes: string[]): Promise<void> {
     await this.rbacCacheInvalidator?.afterWrite({
@@ -1924,9 +1947,14 @@ export abstract class AbstractRepository<
   }
 
   /**
-   * Delete an entity and all its relationships
+   * Delete an entity and all its relationships.
+   *
+   * @param params.id - The entity to delete
+   * @param params.companionStatements - Optional parameterised statements (for example the cleanup
+   *   of nodes owned by the entity) run before the delete in the same transaction, so both commit
+   *   or neither does. Omitted or empty: the delete runs as a single write, as before.
    */
-  async delete(params: { id: string }): Promise<void> {
+  async delete(params: { id: string; companionStatements?: TransactionStatement[] }): Promise<void> {
     const { nodeName, labelName } = this.descriptor.model;
     this.assertCompanyBindable();
     const query = this.neo4j.initQuery();
@@ -1946,7 +1974,9 @@ export abstract class AbstractRepository<
       DETACH DELETE ${nodeName};
     `;
 
-    await this.withRecordAccess({ ids: [params.id], action: "delete" }, (tx) => this.runWrite(query, tx));
+    await this.withRecordAccess({ ids: [params.id], action: "delete" }, (tx) =>
+      this.runWriteWithStatements(query, params.companionStatements ?? [], tx),
+    );
   }
 
   /**

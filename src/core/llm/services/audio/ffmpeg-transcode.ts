@@ -70,14 +70,14 @@ function buildAudioFilters(options: TranscodeOptions): string[] {
 /**
  * Transcode the source audio file to a normalised 16 kHz mono mp3 in a
  * unique temp path. Always re-encodes — never trusts the source container
- * framing (the narr8 recorder writes OGG via a hand-rolled encoder, and
+ * framing (a client recorder may write OGG via a hand-rolled encoder, and
  * STT endpoints can be brittle about non-standard containers).
  *
  * `options` enables optional in-pass cleanup (high-pass, silence trim). When
  * omitted the behaviour is unchanged.
  */
 export async function transcodeForDirect(srcPath: string, options: TranscodeOptions = {}): Promise<TranscodeResult> {
-  const outDir = join(tmpdir(), "narr8", "audio-direct");
+  const outDir = join(tmpdir(), "nestjs-neo4jsonapi", "audio-direct");
   await mkdir(outDir, { recursive: true });
   const format = options.outputFormat === "wav" ? "wav" : "mp3";
   const outPath = join(outDir, `${randomUUID()}.${format}`);

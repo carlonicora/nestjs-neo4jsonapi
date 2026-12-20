@@ -53,7 +53,7 @@ describe("ChunkStatusRepository", () => {
       neo4j.readMany.mockResolvedValue(chunks);
 
       const result = await repository.findByStatusForContent({
-        contentIds: ["npc-1", "loc-1"],
+        contentIds: ["topic-1", "loc-1"],
         aiStatus: [AiStatus.NotGraphed],
       });
 
@@ -65,7 +65,7 @@ describe("ChunkStatusRepository", () => {
       expect(query.query).toContain("chunk.aiStatus IN $aiStatus");
       expect(query.query).not.toMatch(/\(chunk[^)]*\)-\[:BELONGS_TO\]/);
       expect(query.queryParams).toEqual(
-        expect.objectContaining({ companyId: "co-1", contentIds: ["npc-1", "loc-1"], aiStatus: ["not_graphed"] }),
+        expect.objectContaining({ companyId: "co-1", contentIds: ["topic-1", "loc-1"], aiStatus: ["not_graphed"] }),
       );
     });
 

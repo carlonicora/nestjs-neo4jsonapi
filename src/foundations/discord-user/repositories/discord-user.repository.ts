@@ -33,7 +33,7 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
    *
    * The inverse of {@link findByDiscordId}, for the paths that start from an
    * authenticated web user rather than from a Discord interaction (listing the
-   * servers that user shares with the bot, resolving a recording's game master
+   * servers that user shares with the bot, resolving a recording's owner
    * when it was started from the web). Undefined when the user has never
    * linked Discord — callers degrade rather than fail.
    *

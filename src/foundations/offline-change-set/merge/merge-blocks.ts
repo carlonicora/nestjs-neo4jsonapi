@@ -3,7 +3,7 @@ import { jsonEqual } from "./deep-equal";
 /** One top-level BlockNote block; its children are part of it. Only `id` is read. */
 export type Block = { id: string; [key: string]: unknown };
 
-/** Which side wins a conflicting block (and a conflicting order) once the GM has chosen. */
+/** Which side wins a conflicting block (and a conflicting order) once the user has chosen. */
 export type BlockPreference = "mine" | "theirs";
 
 /**
@@ -21,7 +21,7 @@ export type BlockPreference = "mine" | "theirs";
  *   (the blocks' content still merges as above); when both sides moved blocks into different
  *   orders, `orderConflict` is true and the server's order is kept.
  *
- * With `prefer: "mine"` (the GM chose this device's version of the field) every conflict
+ * With `prefer: "mine"` (the user chose this device's version of the field) every conflict
  * resolves to the device's side instead (its block, its removal, its order) and nothing is
  * reported; `prefer: "theirs"` resolves them to the server's side.
  */

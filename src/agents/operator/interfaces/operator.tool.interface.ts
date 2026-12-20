@@ -13,7 +13,7 @@ import { ToolCallRecord, UserContext } from "../../graph/tools/tool.factory";
  */
 export interface ProposalRef {
   id: string;
-  /** JSON:API type, e.g. "npcs". */
+  /** JSON:API type, e.g. "articles". */
   type: string;
   /** Display name; `"(not found)"` when the id is unknown or out of scope. */
   label: string;
@@ -38,7 +38,7 @@ export type OperatorActionProposal = {
    * absent when the relationship has no edge fields.
    */
   attributes?: Record<string, unknown>;
-  /** create: related records, resolved. The scope relationship (e.g. campaign) is STRIPPED here. */
+  /** create: related records, resolved. The scope relationship (e.g. project) is STRIPPED here. */
   relationships?: Record<string, ProposalRef[]>;
   /** link / unlink: the relationship name. */
   relationship?: string;

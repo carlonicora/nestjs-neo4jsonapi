@@ -3,14 +3,14 @@ import { BlockNoteService } from "./blocknote.service";
 describe("BlockNoteService – mention links", () => {
   const service = new BlockNoteService();
 
-  it("converts [alias](mention://npc/abc-123) into a mention inline", async () => {
-    const blocks = await service.createFromMarkdown("Hello [Mara](mention://npc/abc-123).");
+  it("converts [alias](mention://article/abc-123) into a mention inline", async () => {
+    const blocks = await service.createFromMarkdown("Hello [Mara](mention://article/abc-123).");
     const paragraph = blocks[0];
     expect(paragraph.type).toBe("paragraph");
     const mention = paragraph.content.find((c: any) => c.type === "mention");
     expect(mention).toEqual({
       type: "mention",
-      props: { id: "abc-123", entityType: "npc", alias: "Mara" },
+      props: { id: "abc-123", entityType: "article", alias: "Mara" },
     });
   });
 
@@ -22,11 +22,11 @@ describe("BlockNoteService – mention links", () => {
   });
 
   it("supports mention links inside list items", async () => {
-    const blocks = await service.createFromMarkdown("- [Mara](mention://npc/abc) bargained.");
+    const blocks = await service.createFromMarkdown("- [Mara](mention://article/abc) bargained.");
     const item = blocks[0];
     expect(item.type).toBe("bulletListItem");
     const mention = item.content.find((c: any) => c.type === "mention");
-    expect(mention?.props?.entityType).toBe("npc");
+    expect(mention?.props?.entityType).toBe("article");
   });
 });
 

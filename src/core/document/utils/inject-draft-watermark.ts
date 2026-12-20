@@ -12,9 +12,9 @@
 
 import JSZip from "jszip";
 
-const SENTINEL = "___NEURAL_ERP_DRAFT_WATERMARK___";
+const SENTINEL = "___NJA_DRAFT_WATERMARK___";
 const DEFAULT_HEADER_PATH = "word/header1.xml";
-const INJECTED_FLAG = "__neuralErpDraftWatermarkInjected";
+const INJECTED_FLAG = "__njaDraftWatermarkInjected";
 
 /**
  * Inject an idempotent "BOZZA" watermark into the document's default header.
@@ -79,7 +79,7 @@ async function _injectWatermarkIntoZip(zip: JSZip, text: string): Promise<void> 
     : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 </Relationships>`;
-  const relId = "rIdNeuralErpDraftHeader";
+  const relId = "rIdNjaDraftHeader";
   if (!relsXml.includes(relId)) {
     relsXml = relsXml.replace(
       "</Relationships>",

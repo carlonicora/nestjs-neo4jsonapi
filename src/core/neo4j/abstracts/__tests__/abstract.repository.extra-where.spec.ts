@@ -28,8 +28,8 @@ const buildSut = (overrides: { fulltextIndexName?: string; initParams?: Record<s
   const descriptor = {
     model: { nodeName: "x", type: "xs", labelName: "X" },
     relationships: {
-      campaign: {
-        model: { nodeName: "campaign", labelName: "Campaign", type: "campaigns" },
+      project: {
+        model: { nodeName: "project", labelName: "Project", type: "projects" },
         direction: "out",
         relationship: "BELONGS_TO",
         cardinality: "one",
@@ -52,7 +52,7 @@ describe("AbstractRepository.findByRelated with extraWhere", () => {
     const { repo, captured } = buildSut();
 
     await repo.findByRelated({
-      relationship: "campaign",
+      relationship: "project",
       id: "c-1",
       filters: [{ field: "clueType", op: "eq", value: "clue" }],
       extraWhere,
@@ -67,7 +67,7 @@ describe("AbstractRepository.findByRelated with extraWhere", () => {
   it("default branch: extraWhere alone produces a WHERE", async () => {
     const { repo, captured } = buildSut();
 
-    await repo.findByRelated({ relationship: "campaign", id: "c-1", extraWhere });
+    await repo.findByRelated({ relationship: "project", id: "c-1", extraWhere });
 
     expect(captured.query!.query).toContain("WHERE (x.flag = $extraFlag)");
     expect(captured.query!.queryParams.extraFlag).toBe(true);
@@ -76,7 +76,7 @@ describe("AbstractRepository.findByRelated with extraWhere", () => {
   it("full-text branch: extraWhere reaches the post-hit WHERE", async () => {
     const { repo, captured } = buildSut({ fulltextIndexName: "idx" });
 
-    await repo.findByRelated({ relationship: "campaign", id: "c-1", term: "foo", extraWhere });
+    await repo.findByRelated({ relationship: "project", id: "c-1", term: "foo", extraWhere });
 
     const text = captured.query!.query;
     const fulltextAt = text.indexOf("CALL db.index.fulltext.queryNodes");
@@ -91,14 +91,14 @@ describe("AbstractRepository.findByRelated with extraWhere", () => {
   it("omitted extraWhere builds the same query as before", async () => {
     const without = buildSut();
     await without.repo.findByRelated({
-      relationship: "campaign",
+      relationship: "project",
       id: "c-1",
       filters: [{ field: "clueType", op: "eq", value: "clue" }],
     });
 
     const withUndefined = buildSut();
     await withUndefined.repo.findByRelated({
-      relationship: "campaign",
+      relationship: "project",
       id: "c-1",
       filters: [{ field: "clueType", op: "eq", value: "clue" }],
       extraWhere: undefined,
@@ -206,7 +206,7 @@ describe("AbstractRepository extraWhere params that collide with framework param
         const { repo, captured } = buildSut({ fulltextIndexName, initParams });
 
         await repo.findByRelated({
-          relationship: "campaign",
+          relationship: "project",
           id: "c-1",
           term: fulltextIndexName ? "foo" : undefined,
           filters: [{ field: "clueType", op: "eq", value: "clue" }],
@@ -225,7 +225,7 @@ describe("AbstractRepository extraWhere params that collide with framework param
     const { repo, captured } = buildSut({ initParams });
 
     await repo.find({ extraWhere });
-    await repo.findByRelated({ relationship: "campaign", id: "c-1", extraWhere });
+    await repo.findByRelated({ relationship: "project", id: "c-1", extraWhere });
 
     expect(captured.query!.queryParams).toMatchObject({ companyId: "c-1", currentUserId: "u-1", extraFlag: true });
     expect(error).not.toHaveBeenCalled();

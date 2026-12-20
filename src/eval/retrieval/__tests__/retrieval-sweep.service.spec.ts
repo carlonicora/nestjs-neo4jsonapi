@@ -5,11 +5,11 @@ import { RetrievalSweepService } from "../retrieval-sweep.service";
 
 const set: EvalQuestionSet = {
   version: 1,
-  product: "a360ai",
+  product: "my-app",
   questions: [
     {
       id: "loc-01",
-      corpus: "a360ai/P10",
+      corpus: "my-app/P10",
       question: "Termini di diffida?",
       mustRetrieve: ["quindici (15) giorni", "Legge 392/1978"],
       rubric: "Must state the cure period.",

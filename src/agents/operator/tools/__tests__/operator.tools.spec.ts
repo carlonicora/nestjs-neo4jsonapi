@@ -187,8 +187,8 @@ describe("SearchCommunitiesTool", () => {
 
     const answer = await tool.invoke({ question: "What do communities say?" }, recorder, {
       ...ctx,
-      scopeId: "campaign-1",
-      scopeLabel: "Campaign",
+      scopeId: "project-1",
+      scopeLabel: "Project",
     });
 
     // DRIFT bills its CALLER: the operator's category, the operator turn's entity (Task 10).
@@ -196,9 +196,9 @@ describe("SearchCommunitiesTool", () => {
       question: "What do communities say?",
       attribution: {
         tokenUsageType: "operator",
-        scopeId: "campaign-1",
+        scopeId: "project-1",
         scopeType: undefined,
-        scopeLabel: "Campaign",
+        scopeLabel: "Project",
         assistantId: undefined,
       },
     });

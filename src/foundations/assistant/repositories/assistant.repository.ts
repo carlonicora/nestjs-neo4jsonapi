@@ -41,8 +41,8 @@ export class AssistantRepository extends AbstractRepository<Assistant, typeof As
    * `relationships.content.model` is only a placeholder — `assistantMeta`.
    * `AbstractRepository.create` reads `rel.model.labelName` both to validate the
    * target exists (abstract.repository.ts:713) and to build the edge MATCH
-   * (:822), so routing a Campaign id through it looks for
-   * `(:Assistant { id: <campaign-uuid> })` and fails with "One or more related
+   * (:822), so routing a Project id through it looks for
+   * `(:Assistant { id: <project-uuid> })` and fails with "One or more related
    * nodes do not exist."
    *
    * The caller resolves the real label from the model registry, so the label

@@ -8,7 +8,7 @@ import type { AssistantSkillProvider } from "../../../common/interfaces/assistan
 
 // `attachBoundContent` resolves the BOUND_TO target label from the model
 // registry, which no host app has populated inside a unit test.
-modelRegistry.register({ nodeName: "campaign", labelName: "Campaign", type: "campaigns" } as any);
+modelRegistry.register({ nodeName: "project", labelName: "Project", type: "projects" } as any);
 
 const ACTIVE = [
   { name: "email", description: "How we write emails" },
@@ -42,7 +42,7 @@ function makePersistedMessage(overrides: Partial<any> = {}) {
     id: "m-1",
     type: "assistant-messages",
     role: "user",
-    content: "the stored [Marta](mention://npcs/n-1) message",
+    content: "the stored [Marta](mention://articles/n-1) message",
     position: 0,
     company: { id: "c" },
     createdAt: new Date(),
@@ -130,7 +130,7 @@ describe("AssistantService — skills", () => {
     // plain text is what the user typed.
     const blockNote = {
       convertToMarkdown: vi.fn(({ preserveMentions }: { preserveMentions?: boolean }) =>
-        preserveMentions ? "send an [Marta](mention://npcs/n-1) note" : "send an /email to Marta",
+        preserveMentions ? "send an [Marta](mention://articles/n-1) note" : "send an /email to Marta",
       ),
     } as unknown as BlockNoteService;
     const mentions = {

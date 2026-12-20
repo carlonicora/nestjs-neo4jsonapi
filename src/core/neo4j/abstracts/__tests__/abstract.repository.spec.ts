@@ -666,7 +666,7 @@ describe("AbstractRepository", () => {
     });
 
     it("should never SET an immutable field on full update (preserves server-managed value)", async () => {
-      // A PUT must not overwrite immutable fields (e.g. game.intro / game.originPlot),
+      // A PUT must not overwrite immutable fields (e.g. article.intro / article.originSummary),
       // even when they are part of the descriptor's fieldNames.
       class ImmutableFieldRepository extends AbstractRepository<TestEntity, TestRelationships> {
         protected readonly descriptor = {
@@ -927,6 +927,45 @@ describe("AbstractRepository", () => {
       expect(mockQuery.query).toContain("MATCH (testEntity:TestEntity {id: $id})");
       expect(mockQuery.query).not.toContain("BELONGS_TO");
       expect(mockQuery.query).toContain("DETACH DELETE testEntity");
+    });
+
+    it("runs a single write when companionStatements is empty", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      const runInWriteTransaction = vi.fn();
+      (neo4jService as any).runInWriteTransaction = runInWriteTransaction;
+
+      await repository.delete({ id: TEST_IDS.entityId, companionStatements: [] });
+
+      expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
+      expect(runInWriteTransaction).not.toHaveBeenCalled();
+    });
+
+    it("runs companionStatements before the delete in one transaction", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      const txRun = vi.fn().mockResolvedValue([]);
+      const runInWriteTransaction = vi.fn(async (work: (tx: any) => Promise<unknown>) => work({ run: txRun }));
+      (neo4jService as any).runInWriteTransaction = runInWriteTransaction;
+
+      await repository.delete({
+        id: TEST_IDS.entityId,
+        companionStatements: [
+          { query: "MATCH (a:Owned {ownerId: $id}) DETACH DELETE a", params: { id: TEST_IDS.entityId } },
+          { query: "MATCH (b:Other) DETACH DELETE b" },
+        ],
+      });
+
+      expect(runInWriteTransaction).toHaveBeenCalledTimes(1);
+      expect(neo4jService.writeOne).not.toHaveBeenCalled();
+      expect(txRun).toHaveBeenCalledTimes(3);
+      expect(txRun.mock.calls[0]).toEqual([
+        "MATCH (a:Owned {ownerId: $id}) DETACH DELETE a",
+        { id: TEST_IDS.entityId },
+      ]);
+      expect(txRun.mock.calls[1]).toEqual(["MATCH (b:Other) DETACH DELETE b", undefined]);
+      expect(txRun.mock.calls[2][0]).toContain("DETACH DELETE testEntity");
+      expect(txRun.mock.calls[2][1]).toBe(mockQuery.queryParams);
     });
   });
 

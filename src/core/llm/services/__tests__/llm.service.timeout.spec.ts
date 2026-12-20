@@ -6,7 +6,7 @@ import { LLMService, LLMTimeoutError } from "../llm.service";
 /**
  * A provider that accepts a request and never answers used to freeze the caller
  * indefinitely: no timeout was configured anywhere, so the only bound was the
- * OpenAI SDK's own 600s default (game e51493e4 r002 — a 639s plotter stall with
+ * OpenAI SDK's own 600s default (a 639s stall of a long generation call with
  * no log, no dump and no error). These tests pin the two guarantees that
  * replaced that silence: every attempt carries a budget, and the call ALWAYS
  * settles.
@@ -110,7 +110,7 @@ const callParams = {
   systemPrompts: ["s"],
   inputParams: { a: 1 },
   outputSchema: OUTPUT,
-  metadata: { nodeName: "plotter" },
+  metadata: { nodeName: "summariser" },
 };
 
 describe("LLMService request bounds", () => {
@@ -162,7 +162,7 @@ describe("LLMService request bounds", () => {
 
     // 3 ticks at 10s — the stall is visible while it is happening, not after.
     expect(warn.mock.calls.length).toBeGreaterThanOrEqual(3);
-    expect(String(warn.mock.calls[0][0])).toContain("plotter:m");
+    expect(String(warn.mock.calls[0][0])).toContain("summariser:m");
     expect(String(warn.mock.calls[0][0])).toContain("still pending");
 
     await vi.advanceTimersByTimeAsync(70_000);

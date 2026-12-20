@@ -209,7 +209,6 @@ This document lists all testable files that do not yet have associated test file
 - [ ] `src/core/blocknote/blocknote.module.ts`
 - [ ] `src/core/cache/cache.module.ts`
 - [ ] `src/core/cors/cors.module.ts`
-- [ ] `src/core/debug/debug.module.ts`
 - [ ] `src/core/email/email.module.ts`
 - [ ] `src/core/jsonapi/jsonapi.module.ts`
 - [ ] `src/core/llm/llm.module.ts`

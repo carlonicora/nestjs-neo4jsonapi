@@ -76,14 +76,14 @@ describe("GraphNodeService — entity fields from the recorder", () => {
         tool: "read_entity",
         input: {},
         durationMs: 1,
-        entities: [{ type: "npcs", id: "n-1", fields: { name: "A" }, stage: "detail" }],
+        entities: [{ type: "articles", id: "n-1", fields: { name: "A" }, stage: "detail" }],
       },
       { tool: "traverse", input: {}, durationMs: 1, error: "boom" },
     ];
 
-    const out = fillEntityFields([{ type: "npcs", id: "n-2", reason: "named only" }], recorder);
+    const out = fillEntityFields([{ type: "articles", id: "n-2", reason: "named only" }], recorder);
 
-    expect(out).toEqual([{ type: "npcs", id: "n-2", reason: "named only" }]);
+    expect(out).toEqual([{ type: "articles", id: "n-2", reason: "named only" }]);
     expect("fields" in out[0]).toBe(false);
   });
 
@@ -94,7 +94,7 @@ describe("GraphNodeService — entity fields from the recorder", () => {
 
     await factory.capture(
       { tool: "read_entity", input: { id: "a" } },
-      async () => ({ id: "a", type: "npcs", fields: { name: "A" } }),
+      async () => ({ id: "a", type: "articles", fields: { name: "A" } }),
       recorder,
     );
     await factory.capture(
@@ -109,11 +109,11 @@ describe("GraphNodeService — entity fields from the recorder", () => {
     );
     await factory.capture(
       { tool: "read_entity", input: { id: "x" } },
-      async () => ({ error: "No npcs with id x." }),
+      async () => ({ error: "No articles with id x." }),
       recorder,
     );
 
-    expect(recorder[0].entities).toEqual([{ type: "npcs", id: "a", fields: { name: "A" }, stage: "detail" }]);
+    expect(recorder[0].entities).toEqual([{ type: "articles", id: "a", fields: { name: "A" }, stage: "detail" }]);
     expect(recorder[1].entities).toEqual([{ type: "locations", id: "b", fields: { name: "B" }, stage: "list" }]);
     expect(recorder[2].entities).toBeUndefined();
   });
