@@ -70,6 +70,7 @@ class TestRepo extends AbstractRepository<any, any> {
     searchField?: string;
     blockCompanyAndUser?: boolean;
     action?: "read" | "update" | "delete";
+    skipRule?: { reason: string };
   }): string {
     return this.buildDefaultMatch(options);
   }
@@ -132,6 +133,29 @@ describe("AbstractRepository reads — path rule", () => {
     const { repo, securityService } = buildSut(companyDescriptor);
     repo.defaultMatch({ action: "update" });
     expect(securityService.recordAccess).toHaveBeenCalledWith({ label: "Exam", alias: "exam", action: "update" });
+  });
+
+  it("skipRule replaces the rule with the exempt marker and keeps the company match", () => {
+    const { repo, securityService } = buildSut(companyDescriptor);
+    const cypher = squash(repo.defaultMatch({ skipRule: { reason: "document numbering" } }));
+    expect(cypher).toContain("WHERE ($companyId IS NULL OR EXISTS { MATCH (exam)-[:BELONGS_TO]-(company) })");
+    expect(cypher).toContain("AND /*rbac:exempt document numbering*/ true");
+    expect(cypher).not.toContain("(P)");
+    expect(cypher).toContain("WITH exam, company, currentUser");
+    expect(securityService.recordAccess).not.toHaveBeenCalled();
+  });
+
+  it("skipRule keeps the tenancy predicate", () => {
+    const { repo } = buildSut(tenancyDescriptor);
+    const cypher = squash(repo.defaultMatch({ skipRule: { reason: "document numbering" } }));
+    expect(cypher).toContain(
+      "WHERE ($companyId IS NULL OR EXISTS { MATCH (exam)<-[:TAKEN_BY]-(:User)-[:BELONGS_TO]->(company) }) AND /*rbac:exempt document numbering*/ true",
+    );
+  });
+
+  it("without skipRule no exempt marker is emitted", () => {
+    const { repo } = buildSut(companyDescriptor);
+    expect(repo.defaultMatch()).not.toContain("rbac:exempt");
   });
 
   it("blockCompanyAndUser keeps the rule", () => {

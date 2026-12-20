@@ -183,12 +183,15 @@ export abstract class AbstractRepository<
   /**
    * Builds the default MATCH query for the entity: the company / tenancy predicate and the record
    * path rule for `action` (default "read", spec §5.5). `blockCompanyAndUser` carries no request
-   * alias in the `WITH` and keeps the rule.
+   * alias in the `WITH` and keeps the rule. `skipRule` replaces the rule with the
+   * `/*rbac:exempt <reason>*\/` marker for a read that must see every record of the company
+   * whatever the caller may read (e.g. document numbering); the company / tenancy match stays.
    */
   protected buildDefaultMatch(options?: {
     searchField?: string;
     blockCompanyAndUser?: boolean;
     action?: RbacRecordAction;
+    skipRule?: { reason: string };
   }): string {
     return this.buildDefaultMatchInternal({ ...options, existenceCheck: this.existenceCheckActive });
   }
@@ -223,6 +226,7 @@ export abstract class AbstractRepository<
     blockCompanyAndUser?: boolean;
     action?: RbacRecordAction;
     existenceCheck?: boolean;
+    skipRule?: { reason: string };
   }): string {
     this.assertCompanyBindable();
     return buildDescriptorMatch({
@@ -231,6 +235,7 @@ export abstract class AbstractRepository<
       searchField: options?.searchField,
       action: options?.action,
       existenceCheck: options?.existenceCheck,
+      ...(options?.skipRule ? { skipRule: options.skipRule } : {}),
       aliases: options?.blockCompanyAndUser ? [] : this.boundRequestAliases(),
       securityService: this.securityService,
     });
