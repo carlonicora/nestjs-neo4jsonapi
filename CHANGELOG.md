@@ -1,3 +1,9 @@
+## [8.57.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.56.0...v8.57.0) (2026-12-20)
+
+### 🚀 Features
+
+* **llm:** extractViaTool takes an optional inputSchema and inputParams, rendered as call() renders them; a service can add statements to its delete through buildDeleteCompanionStatements, and they run in the same transaction; the RBAC dump and the dev RBAC editor take the app's own importLines, now required, in place of a built-in header; DebugModule and DebugLoggerService are removed, with DEBUG_LOGGING_ENABLED and DEBUG_LOG_PATH; defaults no longer name an app: the OpenAI-compatible provider falls back to "openai-compatible", the MCP server name to "nestjs-neo4jsonapi", the S3 encryption labels and the draft watermark markers carry the library's name, OAuth reads api.url with no hard-coded fallback, and the referral email templates read generically ([a611c7d](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/a611c7d1a5199b53ec9ceeaaad6b6447df390d4d))
+
 ## [8.56.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.55.0...v8.56.0) (2026-12-19)
 
 ### 🚀 Features
