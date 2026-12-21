@@ -1,3 +1,9 @@
+## [8.59.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.58.0...v8.59.0) (2026-12-21)
+
+### 🚀 Features
+
+* **entity:** a projection (isProjection: true) derives no index or constraint, so two projections of one label no longer clash at boot, and every generic write on it (create, put, patch, delete, relationship writes, withRecordAccess) throws naming its label and owner; projections are left out of the graph catalog and never answer modelRegistry.getByLabelName for their label; restrictedTo fails closed: the application refuses to start when a field or edge field is restricted and no FIELD_ACCESS_RESOLVER is registered, jsonApiService.fieldAccessResolver is never undefined, and stripRestrictedWrites takes a required resolver; a repository supplies the values its return statement uses through returnStatementParams(), bound on every generic read, and custom reads call appendReturnStatement(query, tail?, { returnStatement? }), which appends the statement and binds its parameters together and throws on a colliding parameter name; the library's own custom reads use it; a migration step { kind: "schema", query } runs alone in its own transaction before the other steps, so a migration can drop or create an index or constraint, and the Migration record is written last ([2629c5d](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/2629c5d2f02911390c12f8118e56d1c5bea126ec))
+
 ## [8.58.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.57.0...v8.58.0) (2026-12-20)
 
 ### 🚀 Features
