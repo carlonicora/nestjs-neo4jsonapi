@@ -60,8 +60,8 @@ export class BlogCategoryRepository extends AbstractRepository<
         scoreVariable: "score",
       })}
       {CURSOR}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 

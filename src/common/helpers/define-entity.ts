@@ -474,11 +474,14 @@ export function defineEntity<T>() {
       virtualFields,
       injectServices,
 
-      // Auto-generated database config
-      constraints: [{ property: "id", type: "UNIQUE" }],
+      // Auto-generated database config. A projection derives none: its fields are columns a
+      // custom query returns, not stored properties of the label, and the owner descriptor alone
+      // defines the label's schema (two projections of one label would otherwise derive the
+      // same index under two names, which Neo4j refuses at boot).
+      constraints: isProjection ? [] : [{ property: "id", type: "UNIQUE" }],
 
       indexes:
-        stringFields.length > 0
+        !isProjection && stringFields.length > 0
           ? [
               {
                 name: fulltextIndexName,
@@ -488,7 +491,7 @@ export function defineEntity<T>() {
             ]
           : [],
 
-      fulltextIndexName: stringFields.length > 0 ? fulltextIndexName : "",
+      fulltextIndexName: !isProjection && stringFields.length > 0 ? fulltextIndexName : "",
       defaultOrderBy: "updatedAt DESC",
 
       description,
@@ -512,6 +515,8 @@ export function defineEntity<T>() {
       childrenTokens,
       singleChildrenRelationships,
       childrenRelationships,
+      // Set only on a projection, so a label lookup never resolves the label to it (see ModelRegistry).
+      ...(isProjection ? { isProjection: true } : {}),
     };
 
     // Assign model to descriptor

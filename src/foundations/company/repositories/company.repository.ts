@@ -1005,8 +1005,8 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
       SET company.creditWarningSentAt = datetime(),
           company.creditWarningOffer = $offer
       WITH company
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }

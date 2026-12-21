@@ -13,7 +13,8 @@ export class ModelRegistry {
 
   public register(model: DataModelInterface<any>): void {
     this.models.set(model.nodeName, model);
-    this.labelNameIndex.set(model.labelName.toLowerCase(), model);
+    // A projection is another view of a label owned by a different model: it never answers for the label.
+    if (!model.isProjection) this.labelNameIndex.set(model.labelName.toLowerCase(), model);
     this.typeIndex.set(model.type.toLowerCase(), model);
   }
 

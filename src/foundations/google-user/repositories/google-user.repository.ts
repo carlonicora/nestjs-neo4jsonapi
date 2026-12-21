@@ -36,8 +36,8 @@ export class GoogleUserRepository extends AbstractRepository<GoogleUser, typeof 
 
     query.query = `
       MATCH (${GoogleUserDescriptor.model.nodeName}:${GoogleUserDescriptor.model.labelName} { googleId: $googleId })
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

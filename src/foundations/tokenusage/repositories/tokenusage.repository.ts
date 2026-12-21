@@ -189,8 +189,8 @@ export class TokenUsageRepository extends AbstractRepository<TokenUsage, typeof 
       ORDER BY ${tokenUsageMeta.nodeName}.createdAt DESC
       {CURSOR}
 
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }

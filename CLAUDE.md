@@ -99,6 +99,15 @@ Off by default; an app with it off behaves exactly as before. Switch it on in `b
 - **Before switching on**, the app must: seed a `(Module)` node for every section its mounted controllers reference (including the `CoreModuleId` ones); declare a section on every session-guarded write route; give every role, the platform Administrator included, its grants in the `RbacMatrix` (the reconciler writes Administrator edges only while the gate is on).
 - `RbacPermissionService.can()` delegates to the same resolver while the gate is on, so tool calls and HTTP routes never disagree.
 
+### Projections, field restriction, return statement params, schema migrations
+
+Full text in README.md ("Projections", "Field-level restriction", "Return statement parameters", "Migrations").
+
+- **Projection (`isProjection: true`)**: derives no constraint, index or fulltext name; every generic write (`create`/`put`/`patch`/`delete`/`addToRelationship`/`removeFromRelationship`/`withRecordAccess`) throws naming the descriptor, its label and the owner; left out of the graph catalog; its model never answers `modelRegistry.getByLabelName`. `restrictedTo` and `kind` on its fields work as on any descriptor. A consumer that walks descriptors as descriptions of a label skips projections (or picks the owner first).
+- **`restrictedTo` fails closed**: `JsonApiService.onApplicationBootstrap` throws when a registered descriptor declares `restrictedTo` and no `FIELD_ACCESS_RESOLVER` is registered. `jsonApiService.fieldAccessResolver` is a `FieldAccessResolver`, never undefined (`UNRESTRICTED_FIELD_ACCESS` only when nothing is restricted): call `.allows(...)` directly, never `?.allows(...) ?? true`.
+- **Return statement values are parameters**: `returnStatementParams()` supplies them; generic reads bind them; custom reads use `appendReturnStatement(query, tail?)`, never `${this.buildReturnStatement()}`. Colliding keys throw at query build.
+- **Schema migration steps**: `{ kind: "schema", query }` runs alone in its own transaction before the data steps; the `Migration` record is written last, so a failed migration reruns at next boot and schema steps must be idempotent (`IF EXISTS` / `IF NOT EXISTS`).
+
 ## Rules for Changes
 
 1. **Backward compatibility** - Breaking changes require major version bump

@@ -52,6 +52,11 @@ export interface DescriptorSource {
     isCompanyScoped: boolean;
     /** Tenant rule of an unscoped descriptor (see EntitySchemaInput.tenancy). */
     tenancy?: EntityTenancy;
+    /**
+     * `true` for an `isProjection: true` descriptor: its fields are columns a custom query
+     * returns, not properties of the label, so it never enters the catalog.
+     */
+    isProjection?: boolean;
     fields: Record<string, { type: string; description?: string; kind?: FieldKind; restrictedTo?: string }>;
     relationships: Record<
       string,
@@ -136,8 +141,9 @@ export class GraphCatalogService implements OnApplicationBootstrap {
 
     const all = this.source.loadAll();
     const byType = new Map(all.map((d) => [d.model.type, d]));
+    // A projection never describes its label: its fields are query columns, not stored properties.
     const descriptors = all.filter(
-      (d) => typeof d.description === "string" && d.description.length && d.tenancy !== "internal",
+      (d) => typeof d.description === "string" && d.description.length && d.tenancy !== "internal" && !d.isProjection,
     );
 
     // Tenancy gate: no unscoped type reaches the catalog without an explicit tenant rule,

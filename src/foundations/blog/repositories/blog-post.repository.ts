@@ -62,8 +62,8 @@ export class BlogPostRepository extends AbstractRepository<BlogPost, typeof Blog
         scoreVariable: "score",
       })}
       {CURSOR}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 

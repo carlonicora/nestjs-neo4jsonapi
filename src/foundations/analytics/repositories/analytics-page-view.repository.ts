@@ -48,9 +48,8 @@ export class AnalyticsPageViewRepository extends AbstractRepository<
       ${this.buildDefaultMatch()}
       MATCH (${nodeName})-[:IN_SESSION]->(:${analyticsSessionMeta.labelName} {id: $sessionId})
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
-      ORDER BY ${nodeName}.createdAt ASC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${nodeName}.createdAt ASC`);
 
     return this.neo4j.readMany(query);
   }

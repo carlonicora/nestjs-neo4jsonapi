@@ -20,7 +20,13 @@ type Migration = {
  *
  * Features:
  * - Automatic migration discovery
- * - Transaction-based migration execution
+ * - Transaction-based migration execution: every `cypher` step of a migration and its
+ *   `Migration` record commit in one transaction
+ * - Schema steps (`{ kind: "schema", query }`): an index or constraint CREATE / DROP runs alone
+ *   in its own transaction, before the S3 uploads and the data steps, because Neo4j refuses a
+ *   data write after a schema change in one transaction. The `Migration` record is written last,
+ *   so a failed step leaves the migration unrecorded and it runs again at next boot: a schema
+ *   step that already ran then runs again, so write it with `IF EXISTS` / `IF NOT EXISTS`
  * - Migration versioning with date and increment
  * - Development and production support
  * - Unique constraint enforcement
@@ -33,6 +39,14 @@ type Migration = {
  *     query: 'CREATE CONSTRAINT user_email IF NOT EXISTS FOR (u:User) REQUIRE u.email IS UNIQUE',
  *     queryParams: {},
  *   },
+ * ];
+ * ```
+ *
+ * A migration that changes the schema and the data:
+ * ```typescript
+ * export const migration: MigrationStep[] = [
+ *   { kind: "schema", query: "DROP INDEX `widget_search_index` IF EXISTS" },
+ *   { kind: "cypher", query: "MATCH (w:Widget) SET w.archived = false" },
  * ];
  * ```
  */
@@ -180,9 +194,19 @@ export class MigratorService implements OnModuleInit {
       const migrationModule = await this.loadMigrationModule(migration.path);
       const steps = this._normaliseSteps(migrationModule["migration"]);
 
+      // Schema steps first, each alone in its own transaction: Neo4j refuses a data write after a
+      // schema change in one transaction. A failure throws before the Migration record is
+      // written, so the migration runs again at next boot (schema steps must be idempotent).
+      for (const step of steps) {
+        if (step.kind !== "schema") continue;
+        await this.neo4jService.executeInTransaction([{ query: step.query }]);
+        this.logger.log(`Applied schema step of ${migration.name}: ${step.query.trim().split("\n")[0]}`);
+      }
+
       const cypherBatch: { query: string; params?: any }[] = [];
 
       for (const step of steps) {
+        if (step.kind === "schema") continue;
         if (step.kind === "s3-upload") {
           const buffer = fs.readFileSync(step.localPath);
           await this.s3Service.uploadBufferWithKey({
@@ -219,18 +243,20 @@ export class MigratorService implements OnModuleInit {
 
   /**
    * Normalise a migration's exported `migration` array to MigrationStep[].
-   * Legacy `MigrationInterface[]` (no `kind`) entries become `{ kind: "cypher" }`.
+   * A legacy `MigrationInterface` entry (no `kind`) becomes `{ kind: "cypher" }`; the two shapes
+   * may be mixed in one array.
    */
   private _normaliseSteps(raw: Array<MigrationInterface | MigrationStep>): MigrationStep[] {
     if (!raw || raw.length === 0) return [];
 
-    const isNewShape = "kind" in (raw[0] as object);
-    if (isNewShape) return raw as MigrationStep[];
-
-    return (raw as MigrationInterface[]).map((entry) => ({
-      kind: "cypher" as const,
-      query: entry.query,
-      queryParams: entry.queryParams,
-    }));
+    return raw.map((entry) =>
+      "kind" in (entry as object)
+        ? (entry as MigrationStep)
+        : {
+            kind: "cypher" as const,
+            query: (entry as MigrationInterface).query,
+            queryParams: (entry as MigrationInterface).queryParams,
+          },
+    );
   }
 }

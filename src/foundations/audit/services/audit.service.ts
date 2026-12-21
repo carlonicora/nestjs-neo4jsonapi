@@ -188,7 +188,7 @@ export class AuditService {
    */
   private async hideRestrictedValues(entries: AuditLog[]): Promise<AuditLog[]> {
     const resolver = this.builder.fieldAccessResolver;
-    if (!resolver || !Array.isArray(entries) || entries.length === 0) return entries;
+    if (!Array.isArray(entries) || entries.length === 0) return entries;
 
     const restrictedByType = new Map<string, Record<string, string>>();
     const restrictedFieldsFor = (entityType: string): Record<string, string> => {

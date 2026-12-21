@@ -63,8 +63,8 @@ export class EmailAutomationRepository extends AbstractRepository<
       WHERE ${nodeName}.isActive = true AND ${nodeName}.trigger = $trigger
       WITH ${nodeName}
       ORDER BY ${nodeName}.createdAt ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -83,8 +83,8 @@ export class EmailAutomationRepository extends AbstractRepository<
       WHERE ${nodeName}.isActive = true AND ${nodeName}.exitTrigger = $exitTrigger
       WITH ${nodeName}
       ORDER BY ${nodeName}.createdAt ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }

@@ -27,8 +27,8 @@ export class EmailOptOutRepository extends AbstractRepository<EmailOptOut, typeo
       ${this.buildDefaultMatch()}
       WHERE toLower(${nodeName}.email) = $email
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

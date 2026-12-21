@@ -39,8 +39,8 @@ export class EmailBlastRepository extends AbstractRepository<EmailBlast, typeof 
           ${nodeName}.sentAt = datetime($sentAt),
           ${nodeName}.updatedAt = datetime()
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }
@@ -68,8 +68,8 @@ export class EmailBlastRepository extends AbstractRepository<EmailBlast, typeof 
       SET ${nodeName}.status = "sent",
           ${nodeName}.updatedAt = datetime()
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }
@@ -85,8 +85,8 @@ export class EmailBlastRepository extends AbstractRepository<EmailBlast, typeof 
       ${this.buildDefaultMatch()}
       WHERE ${nodeName}.status = "sending"
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }

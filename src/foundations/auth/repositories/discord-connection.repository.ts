@@ -39,8 +39,8 @@ export class DiscordConnectionRepository extends AbstractRepository<
     query.queryParams = { ...query.queryParams, searchValue: params.id };
     query.query += `
       ${this.buildDefaultMatch({ searchField: "id" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     const result = await this.neo4j.readOne(query);
     if (!result) throw new NotFoundException(`Discord connection with id ${params.id} not found`);

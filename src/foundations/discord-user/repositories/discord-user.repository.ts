@@ -49,9 +49,8 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
 
     query.query = `
       MATCH (:${userMeta.labelName} { id: $userId })-[:HAS_DISCORD]->(${DiscordUserDescriptor.model.nodeName}:${DiscordUserDescriptor.model.labelName})
-      ${this.buildReturnStatement()}
-      LIMIT 1
     `;
+    this.appendReturnStatement(query, `LIMIT 1`);
 
     const users = await this.neo4j.readMany(query);
     return users[0];
@@ -75,9 +74,8 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
     query.query += `
       ${this.buildDefaultMatch()}
       MATCH (:${userMeta.labelName} { id: $userId })-[:HAS_DISCORD]->(${nodeName})
-      ${this.buildReturnStatement()}
-      LIMIT 1
     `;
+    this.appendReturnStatement(query, `LIMIT 1`);
 
     const users = await this.neo4j.readMany(query);
     return users[0];
@@ -92,8 +90,8 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
 
     query.query = `
       MATCH (${DiscordUserDescriptor.model.nodeName}:${DiscordUserDescriptor.model.labelName} { discordId: $discordId })
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -139,8 +137,8 @@ export class DiscordUserRepository extends AbstractRepository<DiscordUser, typeo
         updatedAt: datetime()
       })-[:BELONGS_TO]->(own_company)
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return (await this.neo4j.writeOne(query)) ?? null;
   }

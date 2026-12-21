@@ -117,8 +117,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
           ${nodeName}.claimedAt = datetime($claimedAt),
           ${nodeName}.updatedAt = datetime()
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return (await this.neo4j.writeAndReturnMany(query)) ?? [];
   }
@@ -148,8 +148,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
           ${nodeName}.updatedAt = datetime(),
           ${COUNTED_BLAST}.sentCount = coalesce(${COUNTED_BLAST}.sentCount, 0) + 1
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     await this.neo4j.writeOne(query);
   }
@@ -176,8 +176,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
           ${nodeName}.updatedAt = datetime(),
           ${COUNTED_BLAST}.failedCount = coalesce(${COUNTED_BLAST}.failedCount, 0) + 1
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     await this.neo4j.writeOne(query);
   }
@@ -200,8 +200,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
       SET ${nodeName}.status = "skipped",
           ${nodeName}.updatedAt = datetime()
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     await this.neo4j.writeOne(query);
   }
@@ -231,8 +231,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
           ${nodeName}.updatedAt = datetime(),
           ${COUNTED_BLAST}.failedCount = coalesce(${COUNTED_BLAST}.failedCount, 0) + 1
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     await this.neo4j.writeAndReturnMany(query);
   }
@@ -247,8 +247,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "unsubscribeToken" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -278,8 +278,8 @@ export class EmailBlastDeliveryRepository extends AbstractRepository<
           ${nodeName}.updatedAt = datetime(),
           ${COUNTED_BLAST}.unsubscribedCount = coalesce(${COUNTED_BLAST}.unsubscribedCount, 0) + 1
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return !!(await this.neo4j.writeOne(query));
   }

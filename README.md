@@ -770,9 +770,37 @@ The library includes 19 core infrastructure modules:
 | `StripeModule`    | Stripe payment integration                       |
 | `LLMModule`       | LLM service for AI operations                    |
 | `BlockNoteModule` | Block editor support                             |
-| `MigratorModule`  | Database migrations                              |
+| `MigratorModule`  | Database migrations (see [Migrations](#migrations)) |
 | `AppModeModule`   | Application mode (API/Worker)                    |
 | `HealthModule`    | Health check endpoints for liveness/readiness    |
+
+## Migrations
+
+`MigratorModule` runs, at boot, every file in `src/neo4j.migrations` (or `dist/neo4j.migrations`)
+named `YYYYMMDD_NN` that is newer than the last `(:Migration)` record. A file exports
+`migration`: an array of legacy `{ query, queryParams }` entries and/or typed steps
+(`MigrationStep`), mixed freely:
+
+| Step | Runs |
+| ---- | ---- |
+| `{ kind: "schema", query }` | Alone in its own transaction, before everything else in the migration |
+| `{ kind: "s3-upload", localPath, s3Key, contentType }` | Uploads the file, after the schema steps |
+| `{ kind: "cypher", query, queryParams? }` (or a legacy entry) | In the migration transaction, which also writes the `(:Migration)` record |
+
+Neo4j refuses a data write after a schema change in one transaction, so an index or constraint
+`CREATE` / `DROP` is a `schema` step. The migration is recorded only after every step succeeds;
+when any step fails it is not recorded and runs again, schema steps included, at the next boot.
+A schema step MUST therefore be idempotent: `DROP INDEX \`name\` IF EXISTS`,
+`CREATE ... IF NOT EXISTS`.
+
+```typescript
+import { MigrationStep } from "@carlonicora/nestjs-neo4jsonapi";
+
+export const migration: MigrationStep[] = [
+  { kind: "schema", query: "DROP INDEX `widgetReport_search_index` IF EXISTS" },
+  { kind: "cypher", query: "MATCH (w:Widget) WHERE w.archived IS NULL SET w.archived = false" },
+];
+```
 
 ## Health Check Endpoints
 
@@ -1538,6 +1566,70 @@ export const PhotographDescriptor = defineEntity<Photograph>()({
 - **Indexes**: FULLTEXT index on all string fields
 - **Mapper**: Entity-to-record mapping
 - **Serializer**: JSON:API compliant serialization
+
+### Projections (`isProjection: true`)
+
+A projection is a second, read-only descriptor of a label another descriptor owns: a portal
+view, a count, or report rows whose `fields` are the columns a custom query returns. The owner
+descriptor alone defines the label. A projection:
+
+- derives no schema: `constraints` and `indexes` are empty and `fulltextIndexName` is `""`, so
+  its repository creates nothing at boot and a search term never runs a fulltext query on it;
+- takes no writes: `create`, `put`, `patch`, `delete`, `addToRelationship`,
+  `removeFromRelationship` and `withRecordAccess` throw
+  `<type> is a projection of <Label> (owned by <owner type>) and takes no writes: ...` before
+  touching the database. `readOne` / `readMany`, the generic reads and custom Cypher reads work
+  as on any descriptor;
+- never describes the label: it is left out of the assistant's graph catalog (and so of the
+  graph indexes and AI tools), and its model never answers a label lookup
+  (`modelRegistry.getByLabelName`), whatever the registration order;
+- keeps `restrictedTo` and `kind` on its fields: they are serialised and stripped exactly as on a
+  stored entity.
+
+### Field-level restriction (`restrictedTo`)
+
+A field or edge field declaring `restrictedTo: <module id>` is sent only to users with Read on
+that module and written only by users with Update. The check is made by the resolver registered
+under `FIELD_ACCESS_RESOLVER`; `bootstrap()` registers `ModuleFieldAccessResolver` through
+`RbacPermissionModule`. It fails closed: when any descriptor (projections included) declares
+`restrictedTo` and no resolver is registered, `JsonApiService` refuses to start:
+
+```
+Field access is not configured: <type>.<field> (restrictedTo <module id>), ... are restricted, but no FIELD_ACCESS_RESOLVER is registered, so every user would read and write them. Register one (bootstrap() imports RbacPermissionModule, which provides ModuleFieldAccessResolver) or remove restrictedTo.
+```
+
+`jsonApiService.fieldAccessResolver` is never undefined: it is the registered resolver, else
+`UNRESTRICTED_FIELD_ACCESS` (reachable only when nothing is restricted). Call it directly:
+
+```typescript
+if (!(await this.jsonApiService.fieldAccessResolver.allows({ moduleId, action: "update" })))
+  throw new ForbiddenException();
+```
+
+### Return statement parameters
+
+A repository that overrides `buildReturnStatement()` with a value in it (a status list, a
+threshold) puts the value in a `$parameter` and supplies it from `returnStatementParams()`,
+never as a literal:
+
+```typescript
+protected buildReturnStatement(): string {
+  return `${super.buildReturnStatement()}, invoice.status IN $openInvoiceStatuses AS isOpen`;
+}
+
+protected returnStatementParams(): Record<string, unknown> {
+  return { openInvoiceStatuses: OPEN_INVOICE_STATUSES };
+}
+```
+
+Every generic read (`find`, `findById` and its existence check, `findByIds`, `findByRelated`,
+`findByRelatedEdge`) binds them. A custom read calls `this.appendReturnStatement(query, tail?)`
+in place of interpolating `${this.buildReturnStatement()}`: it appends the statement (then
+`tail`, e.g. an `ORDER BY` or `LIMIT` on returned columns) and binds its parameters, so the two
+cannot be separated. A read that carries extra columns through a variant of the statement passes
+it as `appendReturnStatement(query, tail, { returnStatement })`; the same parameters are bound. A key that collides with a parameter the query already binds, or with one
+the framework reserves (`companyId`, `currentUserId`, `term`, `cursor`, `take`, `polyLabels_*`),
+throws when the query is built.
 
 ## Customizing Agent Prompts (Optional)
 

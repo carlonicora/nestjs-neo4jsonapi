@@ -5,7 +5,7 @@ import { AuditService } from "../audit.service";
 import { AuditRepository } from "../../repositories/audit.repository";
 import { JsonApiService } from "../../../../core/jsonapi/services/jsonapi.service";
 import { EntityDescriptor } from "../../../../common/interfaces/entity.schema.interface";
-import { FieldAccessResolver } from "../../../../common/interfaces/field-access.interface";
+import { FieldAccessResolver, UNRESTRICTED_FIELD_ACCESS } from "../../../../common/interfaces/field-access.interface";
 import { entityDescriptorRegistry } from "../../../../common/registries/entity-descriptor.registry";
 import { AppLoggingService } from "../../../../core/logging/services/logging.service";
 
@@ -46,7 +46,7 @@ describe("AuditService — restricted fields", () => {
 
   let service: AuditService;
   let auditRepository: MockedObject<AuditRepository>;
-  let jsonApiService: { buildList: ReturnType<typeof vi.fn>; fieldAccessResolver: FieldAccessResolver | undefined };
+  let jsonApiService: { buildList: ReturnType<typeof vi.fn>; fieldAccessResolver: FieldAccessResolver };
   let resolver: Mocked<FieldAccessResolver>;
   let clsValues: Record<string, unknown>;
 
@@ -161,8 +161,8 @@ describe("AuditService — restricted fields", () => {
     expect(JSON.parse(rows[4].old_value)).toEqual({ name: "B", cost: 200, margin: 2 });
   });
 
-  it("with no resolver registered nothing is filtered", async () => {
-    jsonApiService.fieldAccessResolver = undefined;
+  it("with the unrestricted fallback (no resolver registered) nothing is filtered", async () => {
+    jsonApiService.fieldAccessResolver = UNRESTRICTED_FIELD_ACCESS;
     auditRepository.findByEntity.mockResolvedValue(historyRows() as any);
 
     await service.findByEntity({ entityType: LABEL, entityId: TEST_IDS.entityId, query: {} });

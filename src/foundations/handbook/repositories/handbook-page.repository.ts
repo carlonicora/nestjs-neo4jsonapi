@@ -86,8 +86,8 @@ export class HandbookPageRepository
     query.query = `
       ${this.buildDefaultMatch()}
       ORDER BY ${handbookPageMeta.nodeName}.path ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -97,8 +97,8 @@ export class HandbookPageRepository
     query.query = `
       ${this.buildDefaultMatch()}
       WHERE ${handbookPageMeta.nodeName}.path = $path
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readOne(query);
   }
 

@@ -6,7 +6,7 @@ import { Logger } from "@nestjs/common";
  * caller's param under one of these names collides with the framework value even before the
  * framework has set it.
  */
-const RESERVED_QUERY_PARAM_KEYS: ReadonlySet<string> = new Set([
+export const RESERVED_QUERY_PARAM_KEYS: ReadonlySet<string> = new Set([
   "companyId",
   "currentUserId",
   "term",

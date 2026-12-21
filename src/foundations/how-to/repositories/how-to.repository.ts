@@ -52,8 +52,8 @@ export class HowToRepository extends AbstractRepository<HowTo, typeof HowToDescr
       WHERE (${howToMeta.nodeName}.draft IS NULL OR ${howToMeta.nodeName}.draft = false)
       ${params.howToType ? `AND ${howToMeta.nodeName}.howToType = $howToType` : ""}
       ORDER BY ${howToMeta.nodeName}.order ASC, ${howToMeta.nodeName}.name ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -68,8 +68,8 @@ export class HowToRepository extends AbstractRepository<HowTo, typeof HowToDescr
       WHERE ${howToMeta.nodeName}.howToType = $howToType
         AND ${howToMeta.nodeName}.slug = $slug
         AND (${howToMeta.nodeName}.draft IS NULL OR ${howToMeta.nodeName}.draft = false)
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readOne(query);
   }
 
@@ -86,8 +86,8 @@ export class HowToRepository extends AbstractRepository<HowTo, typeof HowToDescr
       MATCH (${howToMeta.nodeName})-[:RELATED]-(origin:${howToMeta.labelName} {id: $howToId})
       WHERE (${howToMeta.nodeName}.draft IS NULL OR ${howToMeta.nodeName}.draft = false)
       ORDER BY ${howToMeta.nodeName}.order ASC, ${howToMeta.nodeName}.name ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -125,8 +125,8 @@ export class HowToRepository extends AbstractRepository<HowTo, typeof HowToDescr
     const query = this.neo4j.initQuery({ serialiser: HowToDescriptor.model });
     query.query = `
       ${this.buildDefaultMatch()}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 }

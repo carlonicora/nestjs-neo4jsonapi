@@ -38,8 +38,8 @@ export class BlogPostTranslationRepository extends AbstractRepository<
       AND EXISTS {
         MATCH (${translation})<-[:HAS_TRANSLATION]-(:${postLabel} {id: $postId})
       }
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -58,8 +58,8 @@ export class BlogPostTranslationRepository extends AbstractRepository<
       AND EXISTS {
         MATCH (${translation})<-[:HAS_TRANSLATION]-(:${postLabel} {id: $postId})
       }
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

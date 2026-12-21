@@ -95,9 +95,12 @@ describe("stripRestrictedWrites", () => {
     expect(result).toEqual(dto());
   });
 
-  it("returns data unchanged when the resolver is undefined", async () => {
+  it("returns data unchanged without asking the resolver when nothing is restricted", async () => {
     const input = dto();
-    const result = await stripRestrictedWrites({ descriptor, data: input, resolver: undefined });
+    const ask = resolver(false);
+    const unrestricted = { ...descriptor, fields: { name: { type: "string" } }, relationships: {} } as any;
+    const result = await stripRestrictedWrites({ descriptor: unrestricted, data: input, resolver: ask });
     expect(result).toBe(input);
+    expect(ask.allows).not.toHaveBeenCalled();
   });
 });

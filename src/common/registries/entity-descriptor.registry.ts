@@ -36,6 +36,18 @@ export class EntityDescriptorRegistry {
     return this.byLabel.get(label) ?? [];
   }
 
+  /**
+   * Every descriptor `defineEntity()` registered, projections included, each once, in label
+   * registration order. Read at boot by checks that must see every declared field (the
+   * field-access check of `JsonApiService`).
+   */
+  all(): EntityDescriptor<any, any>[] {
+    const seen = new Set<EntityDescriptor<any, any>>();
+    for (const descriptors of this.byLabel.values()) for (const descriptor of descriptors) seen.add(descriptor);
+    for (const descriptor of this.entries.values()) seen.add(descriptor);
+    return Array.from(seen);
+  }
+
   get(type: string): EntityDescriptor<any, any> | undefined {
     return this.entries.get(type);
   }

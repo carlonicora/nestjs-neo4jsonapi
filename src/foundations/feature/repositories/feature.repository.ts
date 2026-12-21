@@ -56,8 +56,8 @@ export class FeatureRepository extends AbstractRepository<Feature, typeof Featur
     query.query = `
       MATCH (${featureMeta.nodeName}:${featureMeta.labelName})
       WHERE toLower(${featureMeta.nodeName}.name) = toLower($name)
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

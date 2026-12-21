@@ -69,8 +69,8 @@ export class AssistantActionRepository extends AbstractRepository<
           ${assistantActionMeta.nodeName}.resolvedAt = datetime(),
           ${assistantActionMeta.nodeName}.updatedAt = datetime()
       WITH ${assistantActionMeta.nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     // writeOne (not readOne): the query contains SET, which Neo4j rejects
     // inside a read transaction. writeOne shares QueryType and returns the
     // serialised entity (or null when the guard did not match).
@@ -102,8 +102,8 @@ export class AssistantActionRepository extends AbstractRepository<
           ${nodeName}.proposal = coalesce($proposal, ${nodeName}.proposal),
           ${nodeName}.updatedAt = datetime()
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     const updated = await this.neo4j.writeOne(query);
     return !!updated;
   }

@@ -38,8 +38,8 @@ export class AiConnectionRepository extends AbstractRepository<
     query.query = `
       ${this.buildDefaultMatch()}
       ORDER BY ${aiConnectionMeta.nodeName}.connectionType ASC, ${aiConnectionMeta.nodeName}.position ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -54,8 +54,8 @@ export class AiConnectionRepository extends AbstractRepository<
     query.query = `
       ${this.buildDefaultMatch()}
       WHERE ${aiConnectionMeta.nodeName}.id IN $ids
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 

@@ -37,8 +37,8 @@ export class HandbookSectionRepository
     query.query = `
       ${this.buildDefaultMatch()}
       ORDER BY ${handbookSectionMeta.nodeName}.order ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 

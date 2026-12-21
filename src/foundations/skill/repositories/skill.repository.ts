@@ -112,8 +112,8 @@ export class SkillRepository extends AbstractRepository<Skill, typeof SkillDescr
     query.queryParams = { ...query.queryParams, searchValue: params.id };
     query.query += `
       ${this.buildDefaultMatch({ searchField: "id" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readOne(query);
   }
 
@@ -147,8 +147,8 @@ export class SkillRepository extends AbstractRepository<Skill, typeof SkillDescr
 
     query.query += `
       {CURSOR}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -159,8 +159,8 @@ export class SkillRepository extends AbstractRepository<Skill, typeof SkillDescr
       ${this.buildDefaultMatch()}
       WHERE ${ACTIVE_FOR_COMPANY}
       ORDER BY ${N}.name ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 
@@ -172,8 +172,8 @@ export class SkillRepository extends AbstractRepository<Skill, typeof SkillDescr
       ${this.buildDefaultMatch()}
       WHERE ${N}.name IN $names AND ${ACTIVE_FOR_COMPANY}
       ORDER BY ${N}.name ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
     return this.neo4j.readMany(query);
   }
 

@@ -117,9 +117,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
       MATCH (${S})-[:BELONGS_TO]->(:${stripeCustomerMeta.labelName} {id: $stripeCustomerId})
       ${params.status ? `WHERE ${S}.status = $status` : ``}
       WITH ${S}
-      ${this.buildReturnStatement()}
-      ORDER BY ${S}.createdAt DESC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${S}.createdAt DESC`);
 
     return this.neo4j.readMany(query);
   }
@@ -133,9 +132,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch()}
-      ${this.buildReturnStatement()}
-      ORDER BY ${S}.createdAt ASC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${S}.createdAt ASC`);
 
     return this.neo4j.readMany(query);
   }
@@ -209,8 +207,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "stripeSubscriptionId" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -309,8 +307,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
       ${query.queryParams.companyId ? `CREATE (${S})-[:BELONGS_TO]->(${companyMeta.nodeName})` : ``}
       ${query.queryParams.currentUserId ? `CREATE (${S})-[:CREATED_BY]->(currentUser)` : ``}
       WITH ${S}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }
@@ -382,8 +380,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
       ${this.buildDefaultMatch({ searchField: "id" })}
       SET ${setParams.join(", ")}
       WITH ${S}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }
@@ -424,8 +422,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
       CREATE (${S})-[:USES_PRICE]->(newStripePrice)
       SET ${S}.updatedAt = datetime()
       WITH ${S}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.writeOne(query);
   }
@@ -455,8 +453,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
           ${S}.cancelAtPeriodEnd = false,
           ${S}.updatedAt = datetime()
       WITH ${S}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     const cancelled = await this.neo4j.writeAndReturnMany(query);
     return (cancelled ?? []).length;
@@ -477,9 +475,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
       MATCH (${S})-[:BELONGS_TO]->(:${stripeCustomerMeta.labelName} {stripeCustomerId: $stripeCustomerId})
       WHERE ${S}.status IN ['active', 'trialing']
       WITH ${S}
-      ${this.buildReturnStatement()}
-      ORDER BY ${S}.createdAt DESC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${S}.createdAt DESC`);
 
     return this.neo4j.readMany(query);
   }
@@ -509,9 +506,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
           MATCH (${S})-[:USES_PRICE]->(recurringPrice:${stripePriceMeta.labelName})
           WHERE recurringPrice.priceType = "recurring"
         }
-      ${this.buildReturnStatement()}
-      ORDER BY ${S}.currentPeriodEnd ASC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${S}.currentPeriodEnd ASC`);
 
     return this.neo4j.readMany(query);
   }
@@ -542,9 +538,8 @@ export class StripeSubscriptionRepository extends AbstractRepository<
             AND coalesce(paidPrice.isTrial, false) = false
             AND coalesce(paidPrice.unitAmount, 0) > 0
         }
-      ${this.buildReturnStatement()}
-      ORDER BY ${S}.trialEnd ASC
     `;
+    this.appendReturnStatement(query, `ORDER BY ${S}.trialEnd ASC`);
 
     return this.neo4j.readMany(query);
   }

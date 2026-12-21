@@ -66,8 +66,8 @@ export class EmailAutomationStepRepository extends AbstractRepository<
       }
       WITH ${nodeName}
       ORDER BY ${nodeName}.createdAt ASC
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -92,8 +92,8 @@ export class EmailAutomationStepRepository extends AbstractRepository<
       WITH ${nodeName}
       ORDER BY ${nodeName}.createdAt ASC
       LIMIT 1
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -141,8 +141,8 @@ export class EmailAutomationStepRepository extends AbstractRepository<
         MATCH (${nodeName})-[:NEXT]->(:${labelName} {id: $stepId})
       }
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

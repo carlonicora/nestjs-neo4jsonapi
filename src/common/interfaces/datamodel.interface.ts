@@ -52,4 +52,10 @@ export type DataModelInterface<T> = DataMeta & {
   // New: full relationship info for proper self-referential support
   childrenRelationships?: RelationshipInfo[];
   singleChildrenRelationships?: RelationshipInfo[];
+  /**
+   * Set by `defineEntity` on the model of an `isProjection: true` descriptor: another view of a
+   * label owned by a different descriptor. A projection model never answers a label lookup
+   * (`modelRegistry.getByLabelName` / `resolveModel`).
+   */
+  isProjection?: boolean;
 };

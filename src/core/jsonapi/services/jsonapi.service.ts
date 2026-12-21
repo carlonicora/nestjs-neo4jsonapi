@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
+import { HttpException, HttpStatus, Inject, Injectable, OnApplicationBootstrap, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ClsService } from "nestjs-cls";
 import { BaseConfigInterface, ConfigApiInterface } from "../../../config/interfaces";
@@ -7,16 +7,21 @@ import { JsonApiDataInterface } from "../interfaces/jsonapi.data.interface";
 import { JsonApiPaginator } from "../serialisers/jsonapi.paginator";
 import { JsonApiIncludedFields } from "../types/JsonApiIncludedFields";
 import { JsonApiDocument } from "../interfaces/jsonapi.document.interface";
-import { FIELD_ACCESS_RESOLVER, FieldAccessResolver } from "../../../common/interfaces/field-access.interface";
+import {
+  FIELD_ACCESS_RESOLVER,
+  FieldAccessResolver,
+  UNRESTRICTED_FIELD_ACCESS,
+} from "../../../common/interfaces/field-access.interface";
+import { assertFieldAccessConfigured } from "../../../common/helpers/assert-field-access-configured";
+import { entityDescriptorRegistry } from "../../../common/registries/entity-descriptor.registry";
 
 /**
  * Read access to restricted fields for one serialisation: module id -> pending answer.
  * Built lazily, so a list asks the resolver once per module however many items it holds.
- * Null when no resolver is registered (nothing is restricted).
  */
 type FieldReadAccess = {
   allows(moduleId: string): Promise<boolean>;
-} | null;
+};
 
 export interface LoggingService {
   error(message: string, ...args: any[]): void;
@@ -26,22 +31,42 @@ export interface LoggingService {
 }
 
 @Injectable()
-export class JsonApiService {
+export class JsonApiService implements OnApplicationBootstrap {
+  private readonly fieldAccess: FieldAccessResolver;
+
   constructor(
     private readonly serialiserFactory: JsonApiSerialiserFactory,
     private readonly clsService: ClsService,
     private readonly configService: ConfigService<BaseConfigInterface>,
-    @Optional() @Inject(FIELD_ACCESS_RESOLVER) private readonly fieldAccess?: FieldAccessResolver,
-  ) {}
+    @Optional() @Inject(FIELD_ACCESS_RESOLVER) private readonly registeredFieldAccess?: FieldAccessResolver,
+  ) {
+    this.fieldAccess = registeredFieldAccess ?? UNRESTRICTED_FIELD_ACCESS;
+  }
 
-  /** The registered field access resolver, or undefined when the app registers none. */
-  get fieldAccessResolver(): FieldAccessResolver | undefined {
+  /**
+   * Fails closed: refuses to start when any descriptor `defineEntity()` registered (projections
+   * included) declares a `restrictedTo` field or edge field and no FIELD_ACCESS_RESOLVER is
+   * registered. Runs after every module's `onModuleInit`, when every descriptor is defined.
+   */
+  onApplicationBootstrap(): void {
+    assertFieldAccessConfigured({
+      descriptors: entityDescriptorRegistry.all(),
+      resolver: this.registeredFieldAccess,
+    });
+  }
+
+  /**
+   * The field access resolver: the registered FIELD_ACCESS_RESOLVER, else
+   * `UNRESTRICTED_FIELD_ACCESS`, which allows everything. The fallback is reachable only in an
+   * app where no field is restricted: `onApplicationBootstrap` refuses to start otherwise.
+   * Call `fieldAccessResolver.allows(...)` directly; never default a missing answer to true.
+   */
+  get fieldAccessResolver(): FieldAccessResolver {
     return this.fieldAccess;
   }
 
   private createReadAccess(): FieldReadAccess {
     const resolver = this.fieldAccess;
-    if (!resolver) return null;
     const answers = new Map<string, Promise<boolean>>();
     return {
       allows: (moduleId: string) => {
@@ -56,9 +81,9 @@ export class JsonApiService {
   }
 
   /** True when the value guarded by `moduleId` (if any) may be sent. */
-  private async mayRead(access: FieldReadAccess, moduleId: string | undefined): Promise<boolean> {
-    if (!moduleId || !access) return true;
-    return access.allows(moduleId);
+  private async mayRead(access: FieldReadAccess | undefined, moduleId: string | undefined): Promise<boolean> {
+    if (!moduleId) return true;
+    return (access ?? this.createReadAccess()).allows(moduleId);
   }
 
   private get apiConfig(): ConfigApiInterface {
@@ -179,7 +204,7 @@ export class JsonApiService {
     data: T,
     builder: R,
     paginator?: JsonApiPaginator,
-    access: FieldReadAccess = null,
+    access?: FieldReadAccess,
   ): Promise<{
     serialisedData: any | any[];
     includedElements: any[];
@@ -384,7 +409,7 @@ export class JsonApiService {
     paginator?: JsonApiPaginator,
     relationship?: any,
     parentEntity?: any,
-    access: FieldReadAccess = null,
+    access?: FieldReadAccess,
   ): Promise<{
     minimalData: any | any[];
     relationshipLink: any;
@@ -486,7 +511,7 @@ export class JsonApiService {
     serialisedData: any[],
     relationship?: any,
     parentEntity?: any,
-    access: FieldReadAccess = null,
+    access?: FieldReadAccess,
   ): Promise<any[]> {
     if (relationship?.perItemMeta && relationship?.edgePropsKey && parentEntity) {
       const edgePropsMap = parentEntity[relationship.edgePropsKey];
@@ -516,7 +541,7 @@ export class JsonApiService {
   private async buildEdgeMeta(
     values: Record<string, unknown> | undefined,
     edgeFields: Array<{ name: string; restrictedTo?: string }>,
-    access: FieldReadAccess = null,
+    access?: FieldReadAccess,
   ): Promise<Record<string, unknown> | undefined> {
     if (!values) return undefined;
     const meta: Record<string, unknown> = {};

@@ -171,8 +171,8 @@ export class AnalyticsSessionRepository extends AbstractRepository<
         MERGE (${nodeName})-[:BY_USER]->(${userMeta.nodeName})
       )
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     const session = await this.neo4j.writeOne(query);
     if (!session) throw new Error(`Analytics page view for ${input.visitorId} returned no session`);
@@ -218,8 +218,8 @@ export class AnalyticsSessionRepository extends AbstractRepository<
       WITH ${nodeName}
       ORDER BY ${nodeName}.startedAt DESC
       {CURSOR}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }

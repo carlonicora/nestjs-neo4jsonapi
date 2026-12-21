@@ -44,8 +44,8 @@ export class StripeCouponCodeRepository extends AbstractRepository<
       WITH ${nodeName}
       ORDER BY ${nodeName}.updatedAt DESC
       LIMIT 1
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -60,8 +60,8 @@ export class StripeCouponCodeRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "stripePromotionCodeId" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

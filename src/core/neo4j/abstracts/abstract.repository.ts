@@ -25,7 +25,7 @@ import { SecurityService } from "../../security/services/security.service";
 import { buildDescriptorMatch } from "../helpers/build-default-match";
 import { buildFilterClauses } from "../helpers/build-filter-clauses";
 import { buildFulltextTerm } from "../helpers/build-fulltext-term";
-import { mergeQueryParams } from "../helpers/merge-query-params";
+import { mergeQueryParams, RESERVED_QUERY_PARAM_KEYS } from "../helpers/merge-query-params";
 import {
   buildLegacyOrderByClause,
   buildListOrderByClause,
@@ -98,6 +98,8 @@ export abstract class AbstractRepository<
   ) {}
 
   async onModuleInit() {
+    // A projection is another view of a label its owner descriptor defines: it creates no schema.
+    if (this.descriptor.isProjection) return;
     const { constraints, indexes, model } = this.descriptor;
     const { nodeName, labelName } = model;
 
@@ -163,6 +165,21 @@ export abstract class AbstractRepository<
       ...(this.clsService.get("companyId") ? ["company"] : []),
       ...(this.clsService.get("userId") ? ["currentUser"] : []),
     ];
+  }
+
+  /**
+   * Refuses every generic write on a projection (`isProjection: true`): its fields are columns a
+   * custom query returns, not stored properties, so writing them would put junk on the owner's
+   * nodes. Called first by create / put / patch / delete / addToRelationship /
+   * removeFromRelationship / withRecordAccess, before any read or write. Reads are not affected.
+   */
+  protected assertWritable(): void {
+    if (!this.descriptor.isProjection) return;
+    const { type, labelName } = this.descriptor.model;
+    const owner = entityDescriptorRegistry.getByLabel(labelName).find((candidate) => !candidate.isProjection);
+    throw new Error(
+      `${type} is a projection of ${labelName} (owned by ${owner?.model.type ?? "no registered descriptor"}) and takes no writes: write ${labelName} through its owner's repository.`,
+    );
   }
 
   /**
@@ -694,13 +711,75 @@ export abstract class AbstractRepository<
   }
 
   /**
+   * Parameters the return statement references, bound on every query that carries it: each
+   * generic read (find, findById and its existence check, findByIds, findByRelated,
+   * findByRelatedEdge) and every custom read that appends it through
+   * {@link appendReturnStatement}. Override it with {@link buildReturnStatement} when the return
+   * statement needs a value: a value in a return statement is a `$parameter` supplied here,
+   * never a literal. Default: none.
+   *
+   * A key must not collide with a parameter the query already binds (`searchValue`, `ids`,
+   * `relatedIds`, a filter or `extraWhere` param, a custom read's own param) or the framework
+   * reserves (`companyId`, `currentUserId`, `term`, `cursor`, `take`, `polyLabels_*`): building
+   * such a query throws.
+   */
+  protected returnStatementParams(): Record<string, unknown> {
+    return {};
+  }
+
+  /**
+   * Appends {@link buildReturnStatement} to `query.query` and binds what it references in
+   * `query.queryParams`: the polymorphic label lists ({@link getPolyLabelParams}) and
+   * {@link returnStatementParams}. Custom reads in a subclass call this instead of interpolating
+   * `buildReturnStatement()`, so the statement and its parameters cannot be separated. Call it
+   * after the query's own params are set (`{CURSOR}`, if any, goes before it).
+   *
+   * @param query - The query to complete; its text and params are both updated
+   * @param tail - Cypher that must follow the return statement (an `ORDER BY` on returned
+   *   columns, a `LIMIT`), appended after it
+   * @param options.returnStatement - A variant of this repository's return statement to append in
+   *   place of {@link buildReturnStatement}, for a read that carries extra columns through it. It
+   *   uses the same {@link returnStatementParams}, which are bound the same way.
+   * @throws Error when a {@link returnStatementParams} key collides with a parameter `query`
+   *   already binds or the framework reserves
+   */
+  protected appendReturnStatement(
+    query: { query: string; queryParams?: Record<string, any> },
+    tail?: string,
+    options?: { returnStatement?: string },
+  ): void {
+    const existing = query.queryParams ?? {};
+    const merged: Record<string, any> = { ...existing };
+    for (const [key, value] of Object.entries(this.getPolyLabelParams())) {
+      if (!Object.prototype.hasOwnProperty.call(existing, key)) merged[key] = value;
+    }
+    for (const [key, value] of Object.entries(this.returnStatementParams())) {
+      if (
+        Object.prototype.hasOwnProperty.call(existing, key) ||
+        RESERVED_QUERY_PARAM_KEYS.has(key) ||
+        key.startsWith("polyLabels_")
+      ) {
+        throw new Error(
+          `${this.descriptor.model.type}: returnStatementParams() key "${key}" collides with a parameter the query already binds or the framework reserves; rename it.`,
+        );
+      }
+      merged[key] = value;
+    }
+    query.queryParams = merged;
+    query.query += `
+      ${options?.returnStatement ?? this.buildReturnStatement()}
+      ${tail ?? ""}
+    `;
+  }
+
+  /**
    * Returns the Cypher query parameters that `buildReturnStatement` references
    * for multi-label polymorphic relationships. Each entry maps
    * `polyLabels_<relationshipName>` → the list of Neo4j labels accepted as
    * candidates for that relationship's polymorphic target.
    *
-   * Call sites that issue a query using `buildReturnStatement()` must spread
-   * this into `query.queryParams`. Returns an empty object when no multi-label
+   * {@link appendReturnStatement} binds it; a call site that still interpolates
+   * `buildReturnStatement()` must spread this into `query.queryParams`. Returns an empty object when no multi-label
    * polymorphic relationships exist, making it a no-op for every descriptor
    * that does not use this shape.
    */
@@ -736,8 +815,8 @@ export abstract class AbstractRepository<
     };
     existsQuery.query = `
       ${this.buildExistenceMatch({ searchField: params.searchField })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(existsQuery);
     const exists = await this.neo4j.readOne(existsQuery);
 
     if (exists) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
@@ -922,9 +1001,8 @@ export abstract class AbstractRepository<
 
     query.query += `
       {CURSOR}
-
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -944,8 +1022,8 @@ export abstract class AbstractRepository<
     query.query += `
       ${this.buildDefaultMatch({ searchField: "id" })}
       ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this._validateForbidden({
       response: await this.neo4j.readOne(query),
@@ -970,8 +1048,8 @@ export abstract class AbstractRepository<
       ${this.buildDefaultMatch()}
       ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
       WHERE ${this.descriptor.model.nodeName}.id IN $ids
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -1123,9 +1201,8 @@ export abstract class AbstractRepository<
 
     query.query += `
       {CURSOR}
-
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -1211,9 +1288,8 @@ export abstract class AbstractRepository<
 
     query.query += `
       {CURSOR}
-
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -1450,6 +1526,7 @@ export abstract class AbstractRepository<
     },
     write: (tx: Neo4jWriteTransaction | null) => Promise<X>,
   ): Promise<X> {
+    this.assertWritable();
     const result = await this.runRecordAccessWrite(params, write);
     await this.afterRecordWrite(
       params.relationshipTypes ??
@@ -1533,6 +1610,7 @@ export abstract class AbstractRepository<
    * Uses descriptor.relationships for creating relationships
    */
   async create(params: { id: string; [key: string]: any }): Promise<void> {
+    this.assertWritable();
     const { nodeName, labelName } = this.descriptor.model;
     const { fieldNames, fieldDefaults, fields, relationships } = this.descriptor;
     this.assertCompanyBindable();
@@ -1688,6 +1766,7 @@ export abstract class AbstractRepository<
    * Uses descriptor.relationships for updating relationships
    */
   async put(params: { id: string; [key: string]: any }): Promise<void> {
+    this.assertWritable();
     const { nodeName, labelName } = this.descriptor.model;
     const { fieldNames, fields, relationships } = this.descriptor;
     this.assertCompanyBindable();
@@ -1812,6 +1891,7 @@ export abstract class AbstractRepository<
    * Unlike put(), this method only modifies properties present in params
    */
   async patch(params: { id: string; [key: string]: any }): Promise<void> {
+    this.assertWritable();
     const { nodeName, labelName } = this.descriptor.model;
     const { fieldNames, fields, relationships } = this.descriptor;
     this.assertCompanyBindable();
@@ -1960,6 +2040,7 @@ export abstract class AbstractRepository<
    *   or neither does. Omitted or empty: the delete runs as a single write, as before.
    */
   async delete(params: { id: string; companionStatements?: TransactionStatement[] }): Promise<void> {
+    this.assertWritable();
     const { nodeName, labelName } = this.descriptor.model;
     this.assertCompanyBindable();
     const query = this.neo4j.initQuery();
@@ -1996,6 +2077,7 @@ export abstract class AbstractRepository<
     relationship: keyof R & string;
     items: { id: string; edgeProps?: Record<string, any> }[];
   }): Promise<void> {
+    this.assertWritable();
     if (params.items.length === 0) return;
 
     const { labelName } = this.descriptor.model;
@@ -2100,6 +2182,7 @@ export abstract class AbstractRepository<
     relationship: keyof R & string;
     itemIds: string[];
   }): Promise<void> {
+    this.assertWritable();
     if (params.itemIds.length === 0) return;
 
     const { labelName } = this.descriptor.model;

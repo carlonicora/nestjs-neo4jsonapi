@@ -30,8 +30,8 @@ export class BlogSettingsRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "id" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }

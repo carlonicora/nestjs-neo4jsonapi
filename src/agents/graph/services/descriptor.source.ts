@@ -42,6 +42,7 @@ export class GraphDescriptorRegistry implements DescriptorSource {
       moduleId: e.moduleId,
       isCompanyScoped: e.descriptor.isCompanyScoped !== false,
       tenancy: e.descriptor.tenancy,
+      isProjection: e.descriptor.isProjection === true,
       fields: e.descriptor.fields ?? {},
       relationships: e.descriptor.relationships ?? {},
       chat: e.descriptor.chat,

@@ -153,8 +153,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
       WITH ${nodeName}
       ORDER BY ${nodeName}.enrolledAt DESC
       LIMIT 1
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -181,8 +181,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
         WHERE coalesce(${emailAutomationMeta.nodeName}.purpose, "marketing") = "marketing"
       }
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -211,8 +211,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
         MATCH (${nodeName})<-[:HAS_ENROLLMENT]-(:${emailAutomationMeta.labelName} {id: $automationId})
       }
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -227,8 +227,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "unsubscribeToken" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
@@ -259,8 +259,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
       WITH ${nodeName}
       ORDER BY ${nodeName}.nextSendAt ASC
       LIMIT toInteger($limit)
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }
@@ -280,8 +280,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
         MATCH (${nodeName})-[:SENT]->(:${emailAutomationStepMeta.labelName} {id: $stepId})
       }
       WITH ${nodeName}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return !!(await this.neo4j.readOne(query));
   }
@@ -475,8 +475,8 @@ export class EmailAutomationEnrollmentRepository extends AbstractRepository<
         defaultOrderBy: codeOrderBy("emailAutomationEnrollment.enrolledAt DESC"),
       })}
       {CURSOR}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
   }

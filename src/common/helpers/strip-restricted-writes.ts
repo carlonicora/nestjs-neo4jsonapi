@@ -20,16 +20,16 @@ const withoutKeys = <V extends Record<string, any> | undefined>(source: V, keys:
  * relationship key (add-to-relationship) is stripped too. Both item-level meta and the
  * relationship-level meta (legacy to-one edge fields) are stripped.
  *
- * Returns `data` unchanged when no resolver is registered or nothing is restricted.
+ * Returns `data` unchanged when nothing is restricted.
  * The input is never mutated.
  */
 export async function stripRestrictedWrites(params: {
   descriptor: EntityDescriptor<any, any>;
   data: JsonApiDTOData;
-  resolver: FieldAccessResolver | undefined;
+  resolver: FieldAccessResolver;
 }): Promise<JsonApiDTOData> {
   const { descriptor, data, resolver } = params;
-  if (!resolver || !data) return data;
+  if (!data) return data;
 
   const restricted = restrictedFieldsOf(descriptor);
   const moduleIds = new Set<string>([

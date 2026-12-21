@@ -124,8 +124,10 @@ export interface FieldDef {
   /**
    * Module id that guards this field. When set, the field is sent, written and shown to
    * the assistant only for a user who holds Read (responses) or Update (writes) on that
-   * module. With no user in CLS or no `FIELD_ACCESS_RESOLVER` registered nothing is
-   * restricted. A restricted `type: "string"` field is left out of the fulltext index.
+   * module. With no user in CLS nothing is restricted. The app must register a
+   * `FIELD_ACCESS_RESOLVER` (bootstrap() does): `JsonApiService` refuses to start when a
+   * descriptor declares `restrictedTo` and none is registered. A restricted `type: "string"`
+   * field is left out of the fulltext index.
    */
   restrictedTo?: string;
 }
@@ -397,9 +399,16 @@ export interface EntitySchemaInput<T, R extends Record<string, RelationshipDef> 
   linkScope?: EntityLinkScope;
   /**
    * The descriptor is another view of a label owned by a different descriptor (a portal
-   * projection, a count, an OAuth row). It does not register the label's tenancy, so it never
-   * decides what a relationship write to that label is checked against. Two descriptors that
-   * register one label with different tenancy throw at import time (default: false).
+   * projection, a count, an OAuth row, report rows built by a custom query). The owner alone
+   * defines the label: a projection
+   * - does not register the label's tenancy, so it never decides what a relationship write to
+   *   that label is checked against. Two descriptors that register one label with different
+   *   tenancy throw at import time;
+   * - derives no schema: `constraints` and `indexes` are empty and `fulltextIndexName` is "";
+   * - takes no writes: the generic writers of AbstractRepository throw (reads are untouched);
+   * - is left out of the graph catalog, and its model never answers a label lookup.
+   * Its `fields` are the columns its query returns; `restrictedTo` and `kind` on them apply as on
+   * any descriptor (default: false).
    */
   isProjection?: boolean;
   /** Field definitions - keys must be valid entity properties */
@@ -551,13 +560,13 @@ export interface EntityDescriptor<T, R extends Record<string, RelationshipDef> =
 
   // === Auto-generated database config ===
 
-  /** Always: [{ property: 'id', type: 'UNIQUE' }] */
+  /** [{ property: 'id', type: 'UNIQUE' }]; empty on a projection */
   constraints: Array<{ property: string; type: "UNIQUE" | "EXISTS" | "NODE_KEY" }>;
 
-  /** Auto-generated FULLTEXT index from string fields */
+  /** Auto-generated FULLTEXT index from string fields; empty on a projection */
   indexes: Array<{ name: string; properties: string[]; type: "FULLTEXT" | "BTREE" | "TEXT" }>;
 
-  /** Auto-generated index name: {nodeName}_search_index */
+  /** Auto-generated index name: {nodeName}_search_index; "" when there is no index (a projection, no searchable string field) */
   fulltextIndexName: string;
 
   /** Default ordering for queries */

@@ -41,8 +41,8 @@ export class StripeCouponRepository extends AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch({ searchField: "stripeCouponId" })}
-      ${this.buildReturnStatement()}
     `;
+    this.appendReturnStatement(query);
 
     return this.neo4j.readOne(query);
   }
