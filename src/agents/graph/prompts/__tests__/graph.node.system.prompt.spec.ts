@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { renderGraphNodeSystemPrompt, describeDomainLayer } from "../graph.node.system.prompt";
+import {
+  GRAPH_NODE_SYSTEM_PROMPT_BASE,
+  GRAPH_NODE_SYSTEM_PROMPT_UPFRONT_BASE,
+  renderGraphNodeSystemPrompt,
+  describeDomainLayer,
+} from "../graph.node.system.prompt";
 
 describe("renderGraphNodeSystemPrompt", () => {
   it("injects the graph map in place of {GRAPH_MAP}", () => {
@@ -65,14 +70,11 @@ describe("renderGraphNodeSystemPrompt", () => {
   it("documents the three output fields and drops the legacy ones", () => {
     const out = renderGraphNodeSystemPrompt("any");
     const outputBlock = out.substring(out.indexOf("## Output"));
-    // The three current fields are listed as backticked field bullets.
-    expect(outputBlock).toContain("`answer`");
-    expect(outputBlock).toContain("`entities`");
-    expect(outputBlock).toContain("`stop`");
-    // Legacy fields removed by the unified-assistant migration must not reappear
-    // as backticked field names.
-    expect(out).not.toContain("`suggestedQuestions`");
-    expect(out).not.toContain("`needsClarification`");
+    // The three current fields are listed as field bullets.
+    expect(outputBlock).toContain("- answer — ");
+    expect(outputBlock).toContain("- entities — ");
+    expect(outputBlock).toContain("- stop — ");
+    // Legacy fields removed by the unified-assistant migration must not reappear.
     expect(out).not.toMatch(/suggestedQuestions/);
     expect(out).not.toMatch(/needsClarification/);
   });
@@ -127,7 +129,7 @@ describe("renderGraphNodeSystemPrompt", () => {
   it("entities contract asks only for type, id and reason (fields come from the tool results)", () => {
     const out = renderGraphNodeSystemPrompt("any");
     const outputBlock = out.substring(out.indexOf("## Output"));
-    expect(outputBlock).toContain("`{ type, id, reason }`");
+    expect(outputBlock).toContain("as { type, id, reason }");
     expect(outputBlock).not.toContain("`fields`");
     expect(outputBlock).not.toMatch(/values you quoted in `?answer`?/i);
   });
@@ -174,7 +176,7 @@ describe("renderGraphNodeSystemPrompt", () => {
 
   it("describes the search_entities reply with applied, not matchMode", () => {
     const out = renderGraphNodeSystemPrompt("any");
-    const searchIdx = out.indexOf("- `search_entities");
+    const searchIdx = out.indexOf("- search_entities(");
     const searchBlock = out.substring(searchIdx, out.indexOf("\n\n", searchIdx));
     expect(searchBlock).toContain("carries applied ({ filters, sort, limit })");
     expect(searchBlock).toContain("carries no matchMode");
@@ -183,7 +185,7 @@ describe("renderGraphNodeSystemPrompt", () => {
   it("Tools preamble makes resolve_entity the first step for user-named entities", () => {
     const out = renderGraphNodeSystemPrompt("any");
     const toolsIdx = out.indexOf("## Tools");
-    const firstListIdx = out.indexOf("- `", toolsIdx);
+    const firstListIdx = out.indexOf("- resolve_entity(", toolsIdx);
     const preamble = out.substring(toolsIdx, firstListIdx);
     expect(preamble).toMatch(/first tool call .* `?resolve_entity/i);
     expect(preamble).toMatch(/do not guess a type/i);
@@ -287,13 +289,13 @@ describe("renderGraphNodeSystemPrompt — domain slots", () => {
     expect(out.indexOf("DISAMBIGUATION_SLOT_MARKER.")).toBeGreaterThan(
       out.indexOf("Never ask the user a clarifying question"),
     );
-    expect(out.indexOf("DISAMBIGUATION_SLOT_MARKER.")).toBeLessThan(out.indexOf("- `resolve_entity"));
+    expect(out.indexOf("DISAMBIGUATION_SLOT_MARKER.")).toBeLessThan(out.indexOf("- resolve_entity("));
     // depth: after the traverse bullet, before tool-error recovery
-    expect(out.indexOf("DEPTH_SLOT_MARKER.")).toBeGreaterThan(out.indexOf("- `traverse"));
-    expect(out.indexOf("DEPTH_SLOT_MARKER.")).toBeLessThan(out.indexOf("If a tool returns `{ error"));
+    expect(out.indexOf("DEPTH_SLOT_MARKER.")).toBeGreaterThan(out.indexOf("- traverse("));
+    expect(out.indexOf("DEPTH_SLOT_MARKER.")).toBeLessThan(out.indexOf("If a tool returns { error"));
     // outputRules: after the answer bullet, before the entities bullet
-    expect(out.indexOf("OUTPUT_RULES_SLOT_MARKER.")).toBeGreaterThan(out.indexOf("- `answer`"));
-    expect(out.indexOf("OUTPUT_RULES_SLOT_MARKER.")).toBeLessThan(out.indexOf("- `entities`"));
+    expect(out.indexOf("OUTPUT_RULES_SLOT_MARKER.")).toBeGreaterThan(out.indexOf("- answer — "));
+    expect(out.indexOf("OUTPUT_RULES_SLOT_MARKER.")).toBeLessThan(out.indexOf("- entities — "));
   });
 
   it("leaves no stray {DOMAIN_*} token, with or without a domain", () => {
@@ -319,7 +321,7 @@ describe("renderGraphNodeSystemPrompt — domain slots", () => {
   it("keeps the generic type-fit rule and the state-assumption sentence in the kernel", () => {
     const out = renderGraphNodeSystemPrompt("any");
     expect(out).toMatch(/pick the one whose type and connected relationships best fit/i);
-    expect(out).toMatch(/State the assumption you made in the `reason` clause/);
+    expect(out).toMatch(/State the assumption you made in the reason clause/);
   });
 
   it("collapses blank runs left by empty slots", () => {
@@ -355,7 +357,7 @@ describe("describeDomainLayer", () => {
 describe("renderGraphNodeSystemPrompt — polymorphic related traversal", () => {
   it("documents the polymorphic `related` traversal in the traverse bullet", () => {
     const out = renderGraphNodeSystemPrompt("any");
-    const traverseIdx = out.indexOf("- `traverse");
+    const traverseIdx = out.indexOf("- traverse(");
     const traverseBlock = out.substring(traverseIdx, out.indexOf("\n\n", traverseIdx));
     expect(traverseBlock).toContain("related");
     expect(traverseBlock).toContain("tagged");
@@ -391,9 +393,9 @@ describe("renderGraphNodeSystemPrompt — up-front catalog", () => {
   it("with a catalog the tool chain after resolve_entity skips describe_entity", () => {
     const out = renderGraphNodeSystemPrompt("- things — anything", domain, catalog);
     expect(out).toContain("immediately continue: search_entities / traverse / read_entity → answer.");
-    expect(out).not.toContain("immediately continue: `describe_entity`");
+    expect(out).not.toContain("immediately continue: describe_entity");
     expect(out).toContain("proceed with the typed tools, using its type's description");
-    expect(out).not.toContain("proceed with `describe_entity` + the typed tools");
+    expect(out).not.toContain("proceed with describe_entity + the typed tools");
   });
 
   it("up-front prompt text contains no backticks and no dynamic placeholders", () => {
@@ -407,4 +409,18 @@ describe("renderGraphNodeSystemPrompt — up-front catalog", () => {
       expect(line).not.toMatch(/\$\{/);
     }
   });
+});
+
+describe("graph node system prompt — guard tests", () => {
+  for (const [name, PROMPT] of [
+    ["GRAPH_NODE_SYSTEM_PROMPT_BASE", GRAPH_NODE_SYSTEM_PROMPT_BASE],
+    ["GRAPH_NODE_SYSTEM_PROMPT_UPFRONT_BASE", GRAPH_NODE_SYSTEM_PROMPT_UPFRONT_BASE],
+  ] as const) {
+    it(`${name} contains no backticks (template-literal safety)`, () => {
+      expect(PROMPT.includes("`")).toBe(false);
+    });
+    it(`${name} contains no dynamic placeholders (data travels via inputParams)`, () => {
+      expect(PROMPT).not.toMatch(/\$\{/);
+    });
+  }
 });

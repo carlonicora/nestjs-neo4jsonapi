@@ -19,6 +19,10 @@ import { DescribeEntityTool, UPFRONT_CATALOG_MAX_TOKENS } from "../../graph/tool
 import { SearchEntitiesTool } from "../../graph/tools/search-entities.tool";
 import { ReadEntityTool } from "../../graph/tools/read-entity.tool";
 import { TraverseTool } from "../../graph/tools/traverse.tool";
+import { CountRecordsTool } from "../../graph/tools/count-records.tool";
+import { FigureBindingService } from "../../figures/services/figure.binding.service";
+import { FigureToolContext, GetFigureTool } from "../../figures/tools/get-figure.tool";
+import { ResponseLanguageService } from "../../../foundations/user/services/response-language.service";
 import { describeDomainLayer, renderGraphNodeSystemPrompt } from "../../graph/prompts/graph.node.system.prompt";
 import { collectEntityLabels, humanizeTool } from "../../graph/services/humanize-tool";
 import type { GraphNodeOutput } from "../../graph/interfaces/graph.node.output.interface";
@@ -62,7 +66,7 @@ Inspect the returned candidates, pick a type, then proceed with the typed tools 
  * type's description is already in the system prompt. Static: unlike the
  * on-demand text it does not name the tools the previous attempt called.
  */
-export const UPFRONT_DATA_LOADING_RETRY_INSTRUCTION = `Your previous attempt called tools but never successfully loaded data with read_entity, search_entities, or traverse. The user asked a data question; you must answer it.
+export const UPFRONT_DATA_LOADING_RETRY_INSTRUCTION = `Your previous attempt called tools but never successfully loaded data with read_entity, search_entities, traverse, get_figure, or count_records. The user asked a data question; you must answer it.
 
 Steps to take now:
   1. Re-read your previous resolve_entity results. Pick the most plausible candidate by name match — an item whose name equals the user's literal phrase is the right pick.
@@ -70,6 +74,8 @@ Steps to take now:
   3. Call traverse from the resolved entity along the relationship that leads to the records the user wants. If no direct relationship is listed, use search_entities on the target type with appropriate filters.
   4. Call read_entity on each result to get the full fields.
   5. Return the records in entities.
+
+For a business figure or a count, call get_figure or count_records instead of steps 3 and 4.
 
 Proceed now. Do not refuse, do not ask the user to clarify, do not apologise.`;
 
@@ -199,6 +205,13 @@ export class GraphNodeService implements OnModuleInit {
     private readonly traverseTool: TraverseTool,
     private readonly configService: ConfigService<BaseConfigInterface>,
     @Optional() private readonly ws?: WebSocketService,
+    // get_figure and count_records. FiguresModule and GraphModule are global,
+    // so Nest always provides them; last and optional only so existing
+    // positional constructions keep compiling. Absent, the turn offers neither.
+    @Optional() private readonly getFigureTool?: GetFigureTool,
+    @Optional() private readonly countRecordsTool?: CountRecordsTool,
+    @Optional() private readonly figureBinding?: FigureBindingService,
+    @Optional() private readonly responseLanguage?: ResponseLanguageService,
   ) {
     const prompts = this.configService.get<ConfigPromptsInterface>("prompts");
     this.domain = prompts?.graphNodeDomain;
@@ -254,6 +267,18 @@ export class GraphNodeService implements OnModuleInit {
       `graph node: catalog mode=${upfront ? "upfront" : "on-demand"} types=${catalog.types.length} approxTokens=${catalog.approxTokens}`,
     );
     const ctx: UserContext = upfront ? { ...baseCtx, preDescribedTypes: new Set(catalog.types) } : baseCtx;
+    // The thread's bound record, resolved once per turn and passed as it is:
+    // "unreadable" makes the figure registry offer nothing (spec C19).
+    const figureCtx: FigureToolContext = {
+      ...ctx,
+      bound: this.figureBinding
+        ? await this.figureBinding.resolve({ contentType: state.contentType, contentId: state.contentId })
+        : null,
+      locale: (await this.responseLanguage?.resolve()) ?? "en",
+      // get_figure's description, its calls and count_records' covered check all read
+      // the field-access resolver's answer (spec C10); the other graph tools keep ctx.
+      ...(this.getFigureTool ? { figureModuleIds: await this.getFigureTool.resolveModuleIds(ctx.userModuleIds) } : {}),
+    };
     const systemPrompt = renderGraphNodeSystemPrompt(typeIndex, this.domain, upfront ? catalog.text : undefined);
     const retryTexts = upfront
       ? { retry: UPFRONT_RETRY_INSTRUCTION, dataLoading: UPFRONT_DATA_LOADING_RETRY_INSTRUCTION }
@@ -270,6 +295,10 @@ export class GraphNodeService implements OnModuleInit {
       this.readTool.build(ctx, recorder, readIds),
       this.traverseTool.build(ctx, recorder),
     ];
+    // get_figure is not built when no figure is offered to this user and thread.
+    const figureTool = this.getFigureTool?.build(figureCtx, recorder);
+    if (figureTool) tools.push(figureTool);
+    if (this.countRecordsTool) tools.push(this.countRecordsTool.build(figureCtx, recorder));
 
     if (this.ws) {
       const ws = this.ws;
@@ -386,18 +415,18 @@ If the error lists valid fields or relationships, pick one of those and retry no
       }
 
       // Structural data-loading retry: the LLM made tool calls but none of
-      // them successfully loaded data (read_entity / search_entities /
+      // them successfully loaded data (read_entity / search_entities / get_figure / count_records /
       // traverse), AND returned no entities. This catches the most common
       // laziness mode: the LLM resolves an entity, sees ambiguity or
       // missing relationships, and gives up before fetching the records.
       // Detected structurally — no regex on answer text.
-      const dataLoadingTools = new Set(["read_entity", "search_entities", "traverse"]);
+      const dataLoadingTools = new Set(["read_entity", "search_entities", "traverse", "get_figure", "count_records"]);
       const dataToolCallsBefore = recorder.filter((c) => dataLoadingTools.has(c.tool) && !c.error).length;
       if (recorder.length > 0 && dataToolCallsBefore === 0 && retryBudgetLeft()) {
         const triedTools = Array.from(new Set(recorder.map((c) => c.tool))).join(", ");
         const dataLoadingRetry =
           retryTexts.dataLoading ??
-          `Your previous attempt called ${triedTools} but never successfully loaded data with read_entity, search_entities, or traverse. The user asked a data question; you must answer it.
+          `Your previous attempt called ${triedTools} but never successfully loaded data with read_entity, search_entities, traverse, get_figure, or count_records. The user asked a data question; you must answer it.
 
 Steps to take now:
   1. Re-read your previous resolve_entity results. Pick the most plausible candidate by name match — an item whose name equals the user's literal phrase is the right pick.
@@ -405,6 +434,8 @@ Steps to take now:
   3. Call traverse from the resolved entity along the relationship that leads to the records the user wants. If no direct relationship is listed, use search_entities on the target type with appropriate filters.
   4. Call read_entity on each result to get the full fields.
   5. Return the records in entities.
+
+For a business figure or a count, call get_figure or count_records instead of steps 3 and 4.
 
 Proceed now. Do not refuse, do not ask the user to clarify, do not apologise.`;
         this.logger.warn(

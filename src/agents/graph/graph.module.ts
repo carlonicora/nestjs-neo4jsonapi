@@ -13,6 +13,7 @@ import { ToolFieldFormatterService } from "./services/field-formatting";
 import { RelatedEdgesService } from "./services/related-edges.service";
 import { ScopeGuard } from "./services/scope.guard";
 import { ScopePredicateService } from "./services/scope.predicate.service";
+import { CountRecordsTool } from "./tools/count-records.tool";
 import { DescribeEntityTool } from "./tools/describe-entity.tool";
 import { ReadEntityTool } from "./tools/read-entity.tool";
 import { ResolveEntityTool } from "./tools/resolve-entity.tool";
@@ -45,6 +46,8 @@ import { TraverseTool } from "./tools/traverse.tool";
     SearchEntitiesTool,
     ReadEntityTool,
     TraverseTool,
+    // Injects FigureRegistry from the global FiguresModule (AgentsModule imports both).
+    CountRecordsTool,
     UserModulesRepository,
     GraphIndexManager,
     GraphSearchService,
@@ -70,6 +73,7 @@ import { TraverseTool } from "./tools/traverse.tool";
     SearchEntitiesTool,
     ReadEntityTool,
     TraverseTool,
+    CountRecordsTool,
     GraphSearchService,
     ScopeGuard,
     ScopePredicateService,

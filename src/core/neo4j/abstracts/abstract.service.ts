@@ -8,7 +8,7 @@ import { JsonApiPaginator } from "../../jsonapi/serialisers/jsonapi.paginator";
 import { JsonApiService } from "../../jsonapi/services/jsonapi.service";
 import { parseJsonApiSort } from "../helpers/parse-jsonapi-sort";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
-import { AbstractRepository } from "./abstract.repository";
+import { AbstractRepository, AggregateParams, AggregateRow } from "./abstract.repository";
 import { TransactionStatement } from "../services/neo4j.service";
 import { JsonApiListDocument, JsonApiSingleDocument } from "../../jsonapi/interfaces/jsonapi.document.interface";
 
@@ -178,6 +178,14 @@ export abstract class AbstractService<
       orderByFields: params.orderByFields,
       cursor: params.limit != null ? { take: params.limit } : undefined,
     });
+  }
+
+  /**
+   * Count, sum, average, min or max over the records the reader can read (company and record rules
+   * apply). Delegates to repository.aggregate. Used by the count_records tool.
+   */
+  async aggregateRecords(params: AggregateParams): Promise<AggregateRow[]> {
+    return this.repository.aggregate(params);
   }
 
   /**

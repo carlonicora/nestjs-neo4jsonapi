@@ -71,22 +71,21 @@ export class AssistantMessageRepository extends AbstractRepository<
         continue;
       }
       const label = model.labelName;
-      await this.neo4j.writeOne({
-        query: `
-          MATCH (m:AssistantMessage {id: $messageId})
+      const query = this.scopedMessageQuery(params.messageId);
+      query.queryParams = {
+        ...query.queryParams,
+        refId: ref.id,
+        reason: ref.reason,
+        relevance: ref.relevance ?? null,
+      };
+      query.query += `
           MATCH (e:${label} {id: $refId})
-          MERGE (m)-[r:REFERENCES]->(e)
+          MERGE (${this.messageNode})-[r:REFERENCES]->(e)
           SET r.reason = $reason,
               r.relevance = $relevance,
               r.createdAt = coalesce(r.createdAt, datetime())
-        `,
-        queryParams: {
-          messageId: params.messageId,
-          refId: ref.id,
-          reason: ref.reason,
-          relevance: ref.relevance ?? null,
-        },
-      });
+        `;
+      await this.neo4j.writeOne({ query: query.query, queryParams: query.queryParams });
     }
   }
 
@@ -102,22 +101,21 @@ export class AssistantMessageRepository extends AbstractRepository<
     citations: Array<{ chunkId: string; relevance: number; reason?: string }>;
   }): Promise<void> {
     for (const cit of params.citations) {
-      await this.neo4j.writeOne({
-        query: `
-          MATCH (m:AssistantMessage {id: $messageId})
+      const query = this.scopedMessageQuery(params.messageId);
+      query.queryParams = {
+        ...query.queryParams,
+        chunkId: cit.chunkId,
+        relevance: cit.relevance,
+        reason: cit.reason ?? null,
+      };
+      query.query += `
           MATCH (ch:Chunk {id: $chunkId})
-          MERGE (m)-[c:CITES]->(ch)
+          MERGE (${this.messageNode})-[c:CITES]->(ch)
           SET c.relevance = $relevance,
               c.reason    = $reason,
               c.createdAt = coalesce(c.createdAt, datetime())
-        `,
-        queryParams: {
-          messageId: params.messageId,
-          chunkId: cit.chunkId,
-          relevance: cit.relevance,
-          reason: cit.reason ?? null,
-        },
-      });
+        `;
+      await this.neo4j.writeOne({ query: query.query, queryParams: query.queryParams });
     }
   }
 
@@ -126,10 +124,62 @@ export class AssistantMessageRepository extends AbstractRepository<
    * node. Overwrites any prior value.
    */
   async setTrace(params: { messageId: string; trace: string }): Promise<void> {
-    await this.neo4j.writeOne({
-      query: `MATCH (m:AssistantMessage {id: $messageId}) SET m.trace = $trace`,
-      queryParams: { messageId: params.messageId, trace: params.trace },
+    await this.setScalarProperty({ messageId: params.messageId, property: "trace", value: params.trace });
+  }
+
+  /**
+   * Store the turn's figure results (`JSON.stringify(FigureResult[])`, spec C13) on the answer.
+   * Overwrites any prior value.
+   */
+  async setFigureResults(params: { messageId: string; figureResults: string }): Promise<void> {
+    await this.setScalarProperty({
+      messageId: params.messageId,
+      property: "figureResults",
+      value: params.figureResults,
     });
+  }
+
+  private get messageNode(): string {
+    return this.descriptor.model.nodeName;
+  }
+
+  /**
+   * The message `messageId`, matched through the descriptor's company scope and the thread-owner
+   * rule (`buildUserHasAccess`): every write on a message starts here.
+   */
+  private scopedMessageQuery(messageId: string): ReturnType<Neo4jService["initQuery"]> {
+    const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+    query.queryParams = { ...query.queryParams, searchValue: messageId };
+    query.query += `
+      ${this.buildDefaultMatch({ searchField: "id" })}
+      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+    `;
+    return query;
+  }
+
+  /**
+   * Writes one string property of the message. A message the current user cannot reach throws:
+   * a turn's trace or figure results are never lost silently.
+   */
+  private async setScalarProperty(params: {
+    messageId: string;
+    property: "trace" | "figureResults";
+    value: string;
+  }): Promise<void> {
+    const query = this.scopedMessageQuery(params.messageId);
+    query.queryParams = { ...query.queryParams, value: params.value };
+    query.query += `
+      SET ${this.messageNode}.${params.property} = $value
+      RETURN ${this.messageNode}.id AS id
+    `;
+    const rows = await this.neo4j.writeScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => String(row.id),
+    });
+    if (rows.length === 0) {
+      throw new Error(`AssistantMessage ${params.messageId} was not written: not found for the current user`);
+    }
   }
 
   /**

@@ -80,6 +80,35 @@ describe("McpController module visibility", () => {
     expect(userModules.findModuleIdsForUser).toHaveBeenCalledWith("u1", "c1");
     expect(factory.create).toHaveBeenCalledWith(ctx);
   });
+
+  it("resolves figureModuleIds through GetFigureTool once per request (C10)", async () => {
+    const stop = new Error("stop after ctx");
+    const factory = {
+      create: vi.fn(() => {
+        throw stop;
+      }),
+    };
+    const cls = { get: vi.fn((key: string) => (key === "userId" ? "u1" : key === "companyId" ? "c1" : undefined)) };
+    const userModules = { findModuleIdsForUser: vi.fn(async () => ["mod-orders", "mod-profit"]) };
+    const configService = { get: vi.fn().mockReturnValue({ enabled: true }) };
+    const resolveModuleIds = vi.fn(async (ids: string[]) => ids.filter((id) => id !== "mod-profit"));
+    const controller = new McpController(
+      factory as any,
+      cls as any,
+      userModules as any,
+      configService as any,
+      { resolveModuleIds } as any,
+    );
+
+    await expect(controller.handle({} as any, {} as any)).rejects.toBe(stop);
+    expect(resolveModuleIds).toHaveBeenCalledWith(["mod-orders", "mod-profit"]);
+    expect(factory.create).toHaveBeenCalledWith({
+      userId: "u1",
+      companyId: "c1",
+      userModuleIds: ["mod-orders", "mod-profit"],
+      figureModuleIds: ["mod-orders"],
+    });
+  });
 });
 
 /**

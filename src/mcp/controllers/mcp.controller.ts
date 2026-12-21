@@ -4,6 +4,7 @@ import {
   Get,
   HttpException,
   NotFoundException,
+  Optional,
   Post,
   Req,
   Res,
@@ -14,6 +15,7 @@ import { ConfigService } from "@nestjs/config";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { FastifyReply, FastifyRequest } from "fastify";
 import { ClsService } from "nestjs-cls";
+import { GetFigureTool } from "../../agents/figures/tools/get-figure.tool";
 import { UserModulesRepository } from "../../agents/graph/repositories/user-modules.repository";
 import { ConfigMcpInterface } from "../../config/interfaces/config.mcp.interface";
 import { OAuthScopes } from "../../common/decorators/oauth.scopes.decorator";
@@ -50,6 +52,8 @@ export class McpController {
     private readonly cls: ClsService,
     private readonly userModules: UserModulesRepository,
     private readonly configService: ConfigService,
+    // Global (FiguresModule); last and optional so positional constructions keep compiling.
+    @Optional() private readonly getFigureTool?: GetFigureTool,
   ) {}
 
   /** Handles one stateless MCP Streamable-HTTP request (initialize, tools/list, tools/call, ...). */
@@ -61,10 +65,14 @@ export class McpController {
 
     const userId = this.cls.get("userId");
     const companyId = this.cls.get("companyId");
+    const userModuleIds = await this.userModules.findModuleIdsForUser(userId, companyId);
     const ctx: McpUserContext = {
       userId,
       companyId,
-      userModuleIds: await this.userModules.findModuleIdsForUser(userId, companyId),
+      userModuleIds,
+      // tools/list is synchronous: the field-access answer the figure tools are described and
+      // run with is resolved here, once per request, in the guard's CLS (spec C10).
+      ...(this.getFigureTool ? { figureModuleIds: await this.getFigureTool.resolveModuleIds(userModuleIds) } : {}),
     };
 
     const server = this.factory.create(ctx);

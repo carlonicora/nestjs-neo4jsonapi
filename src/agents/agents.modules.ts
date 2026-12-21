@@ -4,6 +4,7 @@ import { CommunityDetectorModule } from "./community.detector/community.detector
 import { CommunitySummariserModule } from "./community.summariser/community.summariser.module";
 import { ContextualiserModule } from "./contextualiser/contextualiser.module";
 import { DriftModule } from "./drift/drift.module";
+import { FiguresModule } from "./figures/figures.module";
 import { GraphCreatorModule } from "./graph.creator/graph.creator.module";
 import { ResponderModule } from "./responder/responder.module";
 import { SummariserModule } from "./summariser/summariser.module";
@@ -20,6 +21,7 @@ import { SummariserModule } from "./summariser/summariser.module";
     CommunitySummariserModule,
     ContextualiserModule,
     DriftModule,
+    FiguresModule,
     GraphCreatorModule,
     ResponderModule,
     SummariserModule,
@@ -30,6 +32,7 @@ import { SummariserModule } from "./summariser/summariser.module";
     CommunitySummariserModule,
     ContextualiserModule,
     DriftModule,
+    FiguresModule,
     GraphCreatorModule,
     ResponderModule,
     SummariserModule,

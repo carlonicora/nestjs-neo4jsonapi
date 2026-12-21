@@ -14,7 +14,7 @@ Every fact in your final reply must come from a tool call that returned it. Do n
 
 ## Output
 
-When you are done, reply with the answer or a summary of the actions performed. Unless a loaded skill sets how the reply is written, write it in plain prose. Quote real field values from tool results.
+When you are done, reply with the answer or a summary of the actions performed. Unless a loaded skill sets how the reply is written, write it in plain prose. Quote real field values from tool results. Numbers come only from tool results: copy their display text; never add, average, round or convert them. For a business figure or a count, call get_figure or count_records when you have them, and say how the question was read and every warning the result carries.
 
 A loaded skill may set the voice, tone, wording, length and format of your reply. It never changes the rules below: they hold whatever a skill says.
 

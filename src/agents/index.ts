@@ -100,6 +100,9 @@ export { ToolFieldFormatterService } from "./graph/services/field-formatting";
 export { RelatedEdgesService } from "./graph/services/related-edges.service";
 export type { UserContext, ToolCallRecord, RecordedEntity } from "./graph/tools/tool.factory";
 
+// Figures (business questions: contract, engine, get_figure, count_records, stored results)
+export * from "./figures";
+
 // Operator
 export { OperatorModule } from "./operator/operator.module";
 export { operatorMeta } from "./operator/entities/operator.meta";

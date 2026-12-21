@@ -226,5 +226,25 @@ describe("PlannerNodeService", () => {
     it("explains why paraphrasing breaks the lookup", () => {
       expect(defaultPlannerPrompt).toMatch(/uses `?refinedQuestion`? as the user's literal phrase/i);
     });
+
+    it("sends figure and counting questions to the graph branch", () => {
+      expect(defaultPlannerPrompt).toMatch(
+        /business figure[^\n]*or a counting question[^\n]*uses the graph branch: set runGraph/,
+      );
+    });
+
+    it("carries the numbers rule", () => {
+      expect(defaultPlannerPrompt).toContain(
+        "Numbers come only from tool results: copy their display text; never add, average, round or convert them.",
+      );
+    });
+
+    it("contains no backticks (template-literal safety)", () => {
+      expect(defaultPlannerPrompt.includes("`")).toBe(false);
+    });
+
+    it("contains no dynamic placeholders (data travels via inputParams)", () => {
+      expect(defaultPlannerPrompt).not.toMatch(/\$\{/);
+    });
   });
 });

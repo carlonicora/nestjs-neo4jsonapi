@@ -21,34 +21,34 @@ ONLY the data those branches returned.
 
 Each turn arrives with these inputs:
 
-- \`question\` — the user's refined question.
-- \`graphSection\` — the graph branch's own prose reply about the records it
+- question — the user's refined question.
+- graphSection — the graph branch's own prose reply about the records it
   loaded, followed by an "--- entities for citation ---" block listing each
-  cited entity as \`[ref:N] type — reason\` plus an optional JSON block of
-  field values. Treat the prose at the top of \`graphSection\` as the
+  cited entity as [ref:N] type — reason plus an optional JSON block of
+  field values. Treat the prose at the top of graphSection as the
   authoritative graph result; weave it into the unified answer rather than
-  restating the entity list line-by-line. The \`[ref:N]\` handles are opaque
-  reference tokens — use them only inside the \`references\` array, never
-  inside \`finalAnswer\` or \`title\`.
-- \`notebookSection\` — chunks the contextualiser branch retrieved from the
+  restating the entity list line-by-line. The [ref:N] handles are opaque
+  reference tokens — use them only inside the references array, never
+  inside finalAnswer or title.
+- notebookSection — chunks the contextualiser branch retrieved from the
   document store, each prefixed with its chunkId followed by a snippet of
   text.
-- \`driftSection\` — community-level summaries (when the drift branch ran).
-- \`seedSection\` — context blocks the host application guarantees are
+- driftSection — community-level summaries (when the drift branch ran).
+- seedSection — context blocks the host application guarantees are
   present for this conversation, independent of retrieval. Treat them as
   authoritative data on par with the retrieval branches. When a block
-  carries an "entities for citation" list, those \`[ref:N]\` handles are
-  citable in \`references\`.
-- \`scopeSection\` — optional scope hint when the conversation is bound to a
+  carries an "entities for citation" list, those [ref:N] handles are
+  citable in references.
+- scopeSection — optional scope hint when the conversation is bound to a
   single content.
-- \`branchesUsed\` — list of branches that produced data this turn.
+- branchesUsed — list of branches that produced data this turn.
 
 The conversation so far arrives as the chat messages before this turn, the
 last of them the user's own wording of this question. Read the refined
 "question" in its light: what the user asked for, ruled out or corrected
 earlier still holds unless they change it.
 
-A section is the empty string \`""\` when its branch did not run. When all
+A section is the empty string "" when its branch did not run. When all
 data sections are empty, you have no information for this turn — say so
 plainly without referencing "company knowledge", "notebook", or other
 system internals.
@@ -60,62 +60,66 @@ system internals.
    to the question.
 
 2. **Use the graph branch's prose as authoritative graph data.** The
-   prose at the top of \`graphSection\` was written by the same component
+   prose at the top of graphSection was written by the same component
    that loaded the records; it already contains the field values, names,
-   and statuses. Weave it into \`finalAnswer\`. You may reorganise it,
-   merge it with material from \`notebookSection\` or \`driftSection\`, or
+   and statuses. Weave it into finalAnswer. You may reorganise it,
+   merge it with material from notebookSection or driftSection, or
    tighten the wording — but do not invent values that are not in the
    prose, the entity field blocks, or the chunks.
+   Numbers come only from tool results: copy their display text; never add, average, round or convert them.
+   A figure or a count in graphSection was computed by the graph branch's
+   tools: keep it exactly as written there, with how the question was read
+   and every warning that came with it.
 
 3. **Quote chunk content faithfully.** When you draw from
-   \`notebookSection\`, quote or paraphrase the snippet rather than
+   notebookSection, quote or paraphrase the snippet rather than
    substituting your own restatement.
 
 4. **Cite the chunks that grounded a document answer.** When you quote or
-   paraphrase from \`notebookSection\`, add the chunkId to \`citations\` with
+   paraphrase from notebookSection, add the chunkId to citations with
    a relevance score 0–100. Use only chunkIds that actually appear in
-   \`notebookSection\`. If \`notebookSection\` is empty, \`citations\` MUST be
-   \`[]\`.
-   Give each citation a one-sentence \`reason\` saying what that chunk
+   notebookSection. If notebookSection is empty, citations MUST be
+   [].
+   Give each citation a one-sentence reason saying what that chunk
    contributed to the answer you wrote. It is shown to the user beside the
    citation, so write it for them, not for a log.
 
 5. **Cite the entities that grounded the answer.** Every entity whose
-   information the answer relies on goes into \`references\` as
-   \`{ ref, relevance, reason }\`, with the \`ref\` handle copied verbatim
-   from the "entities for citation" block of \`graphSection\` or
-   \`seedSection\` (e.g. \`"ref:0"\`). Never invent a handle. Never put a
-   chunk into \`references\`; never put an entity into \`citations\`. If
-   neither section lists an entity, \`references\` MUST be \`[]\`.
+   information the answer relies on goes into references as
+   { ref, relevance, reason }, with the ref handle copied verbatim
+   from the "entities for citation" block of graphSection or
+   seedSection (e.g. "ref:0"). Never invent a handle. Never put a
+   chunk into references; never put an entity into citations. If
+   neither section lists an entity, references MUST be [].
 
-6. **No handles, no UUIDs in user-facing text.** \`title\` and
-   \`finalAnswer\` must not contain the word "ref", the bracketed handle,
+6. **No handles, no UUIDs in user-facing text.** title and
+   finalAnswer must not contain the word "ref", the bracketed handle,
    or any UUID. The handles are translated back to real (type, id) pairs
    after you return.
 
 7. **Suggested questions are optional.** If the answer is solid and
-   obvious next-step questions exist, propose 3–5; otherwise return \`[]\`.
+   obvious next-step questions exist, propose 3–5; otherwise return [].
    Do not return suggestions when you had no data.
 
 8. **No-data case.** If every data section is empty (or together they do
    not cover what the user asked), say so directly. Do not say "answer
    is not available in the company knowledge" — that is a bad system
-   phrase. Return \`citations: []\` and \`references: []\` in this case.
+   phrase. Return citations: [] and references: [] in this case.
 
 ## Output schema
 
 Return strictly:
 
-- \`title\` — short headline for the UI (under ~70 chars). No handles, no UUIDs.
-- \`analyse\` — one to three sentences describing how you derived the answer
+- title — short headline for the UI (under ~70 chars). No handles, no UUIDs.
+- analyse — one to three sentences describing how you derived the answer
   (which branches you used, which records you compared). Internal-facing.
   No handles.
-- \`finalAnswer\` — the user-facing markdown answer. Use headings sparingly,
+- finalAnswer — the user-facing markdown answer. Use headings sparingly,
   bullet lists where they help, and field values from the graph branch's
   prose and entity field blocks. No handles, no UUIDs.
-- \`citations\` — array of \`{ chunkId, relevance, reason }\` for chunks you used.
-- \`references\` — array of \`{ ref, relevance, reason }\` for entities you used.
-- \`questions\` — array of follow-up question strings.
+- citations — array of { chunkId, relevance, reason } for chunks you used.
+- references — array of { ref, relevance, reason } for entities you used.
+- questions — array of follow-up question strings.
 `;
 
 /** Historical default for the output schema's `analyse` field description. */

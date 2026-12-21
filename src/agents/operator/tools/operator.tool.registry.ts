@@ -1,5 +1,7 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { baseConfig } from "../../../config/base.config";
+import { FigureToolContext, GetFigureTool } from "../../figures/tools/get-figure.tool";
+import { CountRecordsTool } from "../../graph/tools/count-records.tool";
 import { DescribeEntityTool } from "../../graph/tools/describe-entity.tool";
 import { runHashOf } from "../../graph/services/mention-links";
 import { ReadEntityTool } from "../../graph/tools/read-entity.tool";
@@ -23,6 +25,9 @@ import { SearchDocumentsTool } from "./search-documents.tool";
 /**
  * Composes the operator's tool set for a single turn:
  * - the five graph tools (read-only, built per request with ctx + recorder)
+ * - get_figure (when a figure is offered to this user and thread) and
+ *   count_records, read-only, built with the binding and locale the operator
+ *   resolved for the turn
  * - the retrieval tools: search_documents, plus search_communities unless the
  *   host sets `operator.communitySearch: false` (no :Community nodes to search)
  * - the generic entity write tools, but only when a catalogued type the caller
@@ -50,6 +55,10 @@ export class OperatorToolRegistry {
     // OperatorModule like every other built-in.
     private readonly entityWriteTools?: EntityWriteTools,
     @Optional() @Inject(OPERATOR_TOOL_FILTER) private readonly toolFilter?: OperatorToolFilter,
+    // FiguresModule and GraphModule are global, so Nest always provides these;
+    // last and optional only so existing positional constructions keep compiling.
+    @Optional() private readonly getFigureTool?: GetFigureTool,
+    @Optional() private readonly countRecordsTool?: CountRecordsTool,
   ) {}
 
   build(ctx: OperatorRetrievalContext, recorder: ToolCallRecord[]): OperatorToolDefinition[] {
@@ -75,8 +84,24 @@ export class OperatorToolRegistry {
       { tool: this.searchEntitiesTool.build(userCtx, recorder), destructive: false },
       { tool: this.readEntityTool.build(userCtx, recorder), destructive: false },
       { tool: this.traverseTool.build(userCtx, recorder), destructive: false },
-      { tool: this.searchDocumentsTool.build(ctx, recorder), destructive: false },
     ];
+
+    // The binding and locale come from the operator (compileGraph); the same
+    // scope and catalog flags as the graph tools travel with them.
+    const figureCtx: FigureToolContext = {
+      ...userCtx,
+      bound: ctx.figureBound ?? null,
+      locale: ctx.locale ?? "en",
+      ...(ctx.figureModuleIds ? { figureModuleIds: ctx.figureModuleIds } : {}),
+    };
+    // get_figure is not built when no figure is offered to this user and thread.
+    const figureTool = this.getFigureTool?.build(figureCtx, recorder);
+    if (figureTool) definitions.push({ tool: figureTool, destructive: false });
+    if (this.countRecordsTool) {
+      definitions.push({ tool: this.countRecordsTool.build(figureCtx, recorder), destructive: false });
+    }
+
+    definitions.push({ tool: this.searchDocumentsTool.build(ctx, recorder), destructive: false });
 
     // DRIFT costs an LLM call plus an embedding per call, so a host with no
     // :Community nodes opts out rather than paying for a guaranteed empty answer.

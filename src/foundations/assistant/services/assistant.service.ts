@@ -95,7 +95,17 @@ import { modelRegistry } from "../../../common/registries/registry";
 import { AssistantRepository } from "../repositories/assistant.repository";
 import { AssistantMentionExtractor, ExtractedMention } from "./assistant-mention.extractor";
 import { extractNamedSkills } from "./assistant-skill-name.extractor";
-import { JsonApiListDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
+import {
+  JsonApiListDocument,
+  JsonApiSingleDocument,
+} from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
+import {
+  collectFigureResults,
+  figureResultsHistoryText,
+  filterFigureResultsInDocument,
+  withoutFigures,
+} from "../../../agents/figures/services/figure.result.access";
+import { ResponseLanguageService } from "../../user/services/response-language.service";
 
 /**
  * Maximum number of prior messages (turns) passed to the LLM on each turn.
@@ -177,6 +187,9 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     @Optional()
     @Inject(ASSISTANT_SKILL_PROVIDER)
     private readonly skillProvider?: AssistantSkillProvider,
+    // Absent (apps without i18n, test harnesses): figure history text is written in English.
+    @Optional()
+    private readonly responseLanguage?: ResponseLanguageService,
   ) {
     super(jsonApiService, assistantRepository, clsService, AssistantDescriptor.model);
   }
@@ -322,8 +335,9 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     }
     await this.assistantMessageRepo.setTrace({
       messageId: assistantMessageId,
-      trace: JSON.stringify(turn.trace),
+      trace: JSON.stringify(this.traceWithoutFigures(turn.trace)),
     });
+    await this.storeFigureResults(assistantMessageId, turn.toolCalls);
     const assistantMessage = await this.assistantMessageRepo.findById({ id: assistantMessageId });
 
     this.assistantLogger.log(
@@ -331,7 +345,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     );
 
     const assistant = await this.repository.findById({ id: assistantId });
-    return { assistant, userMessage, assistantMessage, toolCalls: turn.toolCalls };
+    return { assistant, userMessage, assistantMessage, toolCalls: withoutFigures(turn.toolCalls) };
   }
 
   async appendMessage(params: {
@@ -452,15 +466,16 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     }
     await this.assistantMessageRepo.setTrace({
       messageId: assistantMessageId,
-      trace: JSON.stringify(turn.trace),
+      trace: JSON.stringify(this.traceWithoutFigures(turn.trace)),
     });
+    await this.storeFigureResults(assistantMessageId, turn.toolCalls);
     const assistantMessage = await this.assistantMessageRepo.findById({ id: assistantMessageId });
 
     this.assistantLogger.log(
       `appendMessage: id=${params.assistantId} userId=${params.userId} newPos=${nextPosition}-${nextPosition + 1}`,
     );
 
-    return { userMessage, assistantMessage, toolCalls: turn.toolCalls };
+    return { userMessage, assistantMessage, toolCalls: withoutFigures(turn.toolCalls) };
   }
 
   /**
@@ -870,10 +885,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     // Rebuild the resume context the same way appendMessageOperator builds the
     // run context: the thread's recent messages, trimmed to MAX_MESSAGES_TO_LLM.
     const priorMessages = await this.loadRecentMessages({ assistantId, limit: MAX_MESSAGES_TO_LLM });
-    const messages: MessageInterface[] = priorMessages.slice(-MAX_MESSAGES_TO_LLM).map((m) => ({
-      type: this.roleToType(m.role),
-      content: m.content,
-    }));
+    const messages: MessageInterface[] = await this.historyMessages(priorMessages.slice(-MAX_MESSAGES_TO_LLM));
 
     // Rebuild the same turn context appendMessageOperator would build, so the
     // resumed run gets the scope AND the seed contexts the original run had.
@@ -1121,6 +1133,31 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
   }
 
   /**
+   * A thread as the reader may see it today: figure results on messages carried in `included`
+   * are filtered (spec C14). The inherited `patch` returns through this method.
+   */
+  async findById(params: { id: string }): Promise<JsonApiSingleDocument> {
+    const document = await super.findById(params);
+    await this.filterFigures(document);
+    return document;
+  }
+
+  /** The reader's threads, with figure results filtered as in `findById` (spec C14). */
+  async find(
+    params: Parameters<AbstractService<Assistant, typeof AssistantDescriptor.relationships>["find"]>[0],
+  ): Promise<JsonApiListDocument> {
+    const document = await super.find(params);
+    await this.filterFigures(document);
+    return document;
+  }
+
+  private async filterFigures(document: JsonApiSingleDocument | JsonApiListDocument): Promise<void> {
+    await filterFigureResultsInDocument(document, (moduleId) =>
+      this.jsonApiService.fieldAccessResolver.allows({ moduleId, action: "read" }),
+    );
+  }
+
+  /**
    * List the threads bound to one resource (e.g. every assistant thread for a
    * project). Delegates to the inherited `findByRelated` over the `content`
    * relationship — the BOUND_TO traversal already exists, so there is no new
@@ -1147,7 +1184,9 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
       cursor: paginator.generateCursor(),
     });
 
-    return this.jsonApiService.buildList(AssistantDescriptor.model, data, paginator);
+    const document = await this.jsonApiService.buildList(AssistantDescriptor.model, data, paginator);
+    await this.filterFigures(document);
+    return document;
   }
 
   /**
@@ -1548,10 +1587,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
     const hydrationContent = await this.buildHydrationMessage(params.priorMessages, params.ctx, params.pinned);
 
-    const trimmed = params.priorMessages.slice(-MAX_MESSAGES_TO_LLM).map((m) => ({
-      type: this.roleToType(m.role),
-      content: m.content,
-    }));
+    const trimmed = await this.historyMessages(params.priorMessages.slice(-MAX_MESSAGES_TO_LLM));
 
     const messages: MessageInterface[] = [
       ...(hydrationContent ? [{ type: AgentMessageType.System, content: hydrationContent }] : []),
@@ -1659,8 +1695,9 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
           citations: result.citations.map((c) => ({ chunkId: c.chunkId, relevance: c.relevance, reason: c.reason })),
         });
       }
+      await this.storeFigureResults(assistantMessageId, result.toolCalls);
       const assistantMessage = await this.assistantMessageRepo.findById({ id: assistantMessageId });
-      return { assistantMessage, toolCalls: result.toolCalls };
+      return { assistantMessage, toolCalls: withoutFigures(result.toolCalls) };
     }
 
     // pending_approval — freeze: approval-request message + pending action.
@@ -1757,10 +1794,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
 
     const hydrationContent = await this.buildHydrationMessage(params.priorMessages, params.ctx, params.pinned);
 
-    const trimmed = params.priorMessages.slice(-MAX_MESSAGES_TO_LLM).map((m) => ({
-      type: this.roleToType(m.role),
-      content: m.content,
-    }));
+    const trimmed = await this.historyMessages(params.priorMessages.slice(-MAX_MESSAGES_TO_LLM));
 
     const messages: MessageInterface[] = [
       ...(hydrationContent ? [{ type: AgentMessageType.System, content: hydrationContent }] : []),
@@ -1815,6 +1849,42 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
       toolCalls: response.graphContext?.toolCalls ?? [],
       trace: response.trace,
     };
+  }
+
+  /**
+   * Prior messages as the model receives them. An answer with stored figure results gets each
+   * result's reading and totals appended, after the drop of what the reader may no longer see
+   * (spec C14, C23); the stored content itself is unchanged.
+   */
+  private async historyMessages(messages: AssistantMessage[]): Promise<MessageInterface[]> {
+    let locale: Promise<string> | undefined;
+    const allows = (moduleId: string) => this.jsonApiService.fieldAccessResolver.allows({ moduleId, action: "read" });
+    return Promise.all(
+      messages.map(async (m) => {
+        const type = this.roleToType(m.role);
+        if (m.role !== "assistant" || !m.figureResults) return { type, content: m.content };
+        locale ??= this.resolveLocale();
+        const text = await figureResultsHistoryText(m.figureResults, allows, await locale);
+        return { type, content: text ? `${m.content}\n\n${text}` : m.content };
+      }),
+    );
+  }
+
+  private async resolveLocale(): Promise<string> {
+    return (await this.responseLanguage?.resolve()) ?? "en";
+  }
+
+  /** Stores the turn's figure results on its answer (spec C13); nothing when the turn produced none. */
+  private async storeFigureResults(messageId: string, toolCalls: ToolCallRecord[]): Promise<void> {
+    const figures = collectFigureResults(toolCalls);
+    if (!figures.length) return;
+    await this.assistantMessageRepo.setFigureResults({ messageId, figureResults: JSON.stringify(figures) });
+  }
+
+  /** The trace keeps the call inputs only: figure results are stored on their own field (spec C27). */
+  private traceWithoutFigures(trace: UnifiedTrace): UnifiedTrace {
+    if (!trace?.graph?.toolCalls) return trace;
+    return { ...trace, graph: { ...trace.graph, toolCalls: withoutFigures(trace.graph.toolCalls) } };
   }
 
   private roleToType(role: "user" | "assistant" | "system"): AgentMessageType {

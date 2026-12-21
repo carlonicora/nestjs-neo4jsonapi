@@ -3,7 +3,10 @@ import { ConfigService } from "@nestjs/config";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { z } from "zod";
+import { FigureToolContext, GetFigureTool } from "../../agents/figures/tools/get-figure.tool";
 import { GraphCatalogService } from "../../agents/graph/services/graph.catalog.service";
+import { CountRecordsTool } from "../../agents/graph/tools/count-records.tool";
+import { ResponseLanguageService } from "../../foundations/user/services/response-language.service";
 import { ConfigMcpInterface } from "../../config/interfaces/config.mcp.interface";
 import { DescribeEntityTool, describeEntityInputSchema } from "../../agents/graph/tools/describe-entity.tool";
 import { ReadEntityTool, readEntityInputSchema } from "../../agents/graph/tools/read-entity.tool";
@@ -83,7 +86,8 @@ function withFilterSchemas(schema: z.ZodType): Record<string, unknown> {
 
 /**
  * Builds the generic MCP tool set for one authenticated request:
- * the five graph read tools, the document-retrieval tool, `ping`, and the four
+ * the five graph read tools, `get_figure` (when a figure is offered) and
+ * `count_records`, the document-retrieval tool, `ping`, and the four
  * entity write tools contributed by McpEntityWriteService (only when the
  * user's catalog has a `chat.writable` type).
  */
@@ -100,6 +104,12 @@ export class McpGenericToolsService {
     private readonly catalog: GraphCatalogService,
     private readonly configService: ConfigService,
     @Optional() @Inject(MCP_STATUS) private readonly statusContributions: McpStatusContribution[] = [],
+    // AgentsModule (imported by McpModule) exports the global FiguresModule and
+    // GraphModule, so Nest always provides these; last and optional only so
+    // existing positional constructions keep compiling.
+    @Optional() private readonly getFigureTool?: GetFigureTool,
+    @Optional() private readonly countRecordsTool?: CountRecordsTool,
+    @Optional() private readonly responseLanguage?: ResponseLanguageService,
   ) {}
 
   /**
@@ -173,6 +183,35 @@ export class McpGenericToolsService {
         }
       },
     });
+    // MCP has no thread, so no binding: the offered figures depend on the
+    // user's modules only and build() stays synchronous. The description and
+    // schema come from the tools themselves; the locale is the reader's,
+    // resolved when the call runs.
+    // figureModuleIds (the field-access resolver's answer, resolved by the controller) travels
+    // in ctx, so the description and the call read the same modules (C10).
+    const figureCtx: FigureToolContext = { ...ctx, bound: null, locale: "en" };
+    const callCtx = async (): Promise<FigureToolContext> => ({
+      ...figureCtx,
+      locale: (await this.responseLanguage?.resolve()) ?? "en",
+    });
+    const figureTool = this.getFigureTool?.build(figureCtx, recorder);
+    const countTool = this.countRecordsTool?.build(figureCtx, recorder);
+    const figureTools: McpToolDefinition[] = [
+      ...(figureTool && this.getFigureTool
+        ? [
+            read("get_figure", figureTool.description, figureTool.schema as z.ZodType, async (i) =>
+              this.getFigureTool!.invoke(i, await callCtx(), recorder),
+            ),
+          ]
+        : []),
+      ...(countTool && this.countRecordsTool
+        ? [
+            read("count_records", countTool.description, countTool.schema as z.ZodType, async (i) =>
+              this.countRecordsTool!.invoke(i, await callCtx(), recorder),
+            ),
+          ]
+        : []),
+    ];
     return [
       read("describe_entity", DESCRIBE_DESCRIPTION, describeEntityInputSchema, (i) =>
         this.describeEntityTool.invokeForMcp(i, ctx, recorder),
@@ -209,6 +248,7 @@ export class McpGenericToolsService {
         // and messages to [] — the documented fallback.
         this.searchDocumentsTool.invoke(i, { ...ctx, dataLimits: {}, messages: [] }, recorder),
       ),
+      ...figureTools,
       {
         name: "ping",
         description: PING_DESCRIPTION,

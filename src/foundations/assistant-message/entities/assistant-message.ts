@@ -25,6 +25,8 @@ export type AssistantMessage = Entity & {
   messageType?: string;
   /** User messages only: the client context sent with the message, as a JSON string. */
   clientContext?: string;
+  /** Assistant answers only: the figure results of the turn, `JSON.stringify(FigureResult[])` (spec C13, C27). */
+  figureResults?: string;
   company: Company;
   assistant: Assistant;
   references?: unknown[];
@@ -46,6 +48,7 @@ export const AssistantMessageDescriptor = defineEntity<AssistantMessage>()({
     trace: { type: "string" },
     messageType: { type: "string" },
     clientContext: { type: "string" },
+    figureResults: { type: "string" },
   },
   relationships: {
     assistant: {

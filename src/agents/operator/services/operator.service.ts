@@ -23,6 +23,9 @@ import { sanitiseMentionLinks } from "../../common/inline-entity-links";
 import { buildScopeAttribution } from "../../common/usage-attribution";
 import { PENDING_MENTION_PREFIX, runHashOf } from "../../graph/services/mention-links";
 import { parseBlockNoteDocument } from "../../graph/services/richtext.write";
+import { ResponseLanguageService } from "../../../foundations/user/services/response-language.service";
+import { FigureBindingService } from "../../figures/services/figure.binding.service";
+import { GetFigureTool } from "../../figures/tools/get-figure.tool";
 import { DescribeEntityTool, UPFRONT_CATALOG_MAX_TOKENS } from "../../graph/tools/describe-entity.tool";
 import type { ToolCallRecord } from "../../graph/tools/tool.factory";
 import type { EntityReference } from "../../responder/interfaces/entity.reference.interface";
@@ -223,6 +226,16 @@ export class OperatorService {
     // positional constructions keep compiling. Absent, pending links are left as
     // stored (record pages show them as missing).
     @Optional() private readonly mentionLinks?: MentionLinkResolver,
+    // The thread's bound record and the reader's language for get_figure and
+    // count_records. FiguresModule is global, so Nest always provides the
+    // binding service; last and optional only so existing positional
+    // constructions keep compiling. Absent: unbound, "en".
+    @Optional() private readonly figureBinding?: FigureBindingService,
+    @Optional() private readonly responseLanguage?: ResponseLanguageService,
+    // Answers the reader's module ids through the field-access resolver, so
+    // get_figure's description and its calls read the same modules (spec C10).
+    // Global (FiguresModule); last and optional for positional constructions.
+    @Optional() private readonly getFigureTool?: GetFigureTool,
   ) {
     const prompts = this.configService.get<ConfigPromptsInterface>("prompts");
     this.systemPrompt = prompts?.operator ?? defaultOperatorSystemPrompt;
@@ -523,6 +536,17 @@ export class OperatorService {
     // With the map, a read on a type not described yet runs and carries that
     // type's description, instead of being refused.
     else if (catalogPrompt) ctx = { ...ctx, describeOnFirstUse: { seen: new Set<string>() } };
+
+    // Resolved once per compile, before the tools are built: "unreadable" is
+    // passed as it is, so the figure registry offers nothing (spec C19).
+    ctx = {
+      ...ctx,
+      figureBound: this.figureBinding
+        ? await this.figureBinding.resolve({ contentType: ctx.contentType, contentId: ctx.contentId })
+        : null,
+      locale: (await this.responseLanguage?.resolve()) ?? "en",
+      ...(this.getFigureTool ? { figureModuleIds: await this.getFigureTool.resolveModuleIds(ctx.userModuleIds) } : {}),
+    };
 
     const selection = await this.selectCapabilities(this.toolRegistry.build(ctx, recorder), ctx, recorder, skills);
     const definitions = selection.tools;

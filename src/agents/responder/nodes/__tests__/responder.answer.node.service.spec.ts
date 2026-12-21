@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
 import { Test } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
-import { ResponderAnswerNodeService } from "../responder.answer.node.service";
+import { ResponderAnswerNodeService, defaultAnswerPrompt } from "../responder.answer.node.service";
 import { LLMService } from "../../../../core/llm/services/llm.service";
 import { modelRegistry } from "../../../../common/registries/registry";
 import { RESPONDER_INLINE_LINKS_INSTRUCTION } from "../../../common/inline-entity-links";
@@ -584,5 +584,21 @@ describe("ResponderAnswerNodeService.execute", () => {
     expect(callArgs.systemPrompts).toHaveLength(1);
     expect(callArgs.systemPrompts).not.toContain(RESPONDER_INLINE_LINKS_INSTRUCTION);
     expect(state.finalAnswer.answer).toBe("Vedi [Acme](ref:0)");
+  });
+});
+
+describe("defaultAnswerPrompt", () => {
+  it("tells the model to copy numbers from tool results", () => {
+    expect(defaultAnswerPrompt).toContain(
+      "Numbers come only from tool results: copy their display text; never add, average, round or convert them.",
+    );
+  });
+
+  it("contains no backticks (template-literal safety)", () => {
+    expect(defaultAnswerPrompt.includes("`")).toBe(false);
+  });
+
+  it("contains no dynamic placeholders (data travels via inputParams)", () => {
+    expect(defaultAnswerPrompt).not.toMatch(/\$\{/);
   });
 });

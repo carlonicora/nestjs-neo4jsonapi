@@ -16,8 +16,9 @@ describe("AssistantMessageRepository.getNextPosition", () => {
       writeOne: vi.fn(),
     };
     const cls = { get: vi.fn(() => "u-1") } as unknown as ClsService;
-    const security = {} as any;
+    const security = { userHasAccess: vi.fn(() => "WITH assistantMessage") } as any;
     repo = new AssistantMessageRepository(neo4j, security, cls);
+    vi.spyOn(repo as any, "buildDefaultMatch").mockReturnValue("MATCH (assistantMessage:AssistantMessage)");
   });
 
   it("returns 0 for an empty thread", async () => {
@@ -69,8 +70,9 @@ describe("AssistantMessageRepository.linkReferences", () => {
       }),
     };
     const cls = { get: vi.fn(() => "u-1") } as unknown as ClsService;
-    const security = {} as any;
+    const security = { userHasAccess: vi.fn(() => "WITH assistantMessage") } as any;
     repo = new AssistantMessageRepository(neo4j, security, cls);
+    vi.spyOn(repo as any, "buildDefaultMatch").mockReturnValue("MATCH (assistantMessage:AssistantMessage)");
 
     // Seed the modelRegistry with a known type so resolveLabel works.
     modelRegistry.register({
@@ -89,10 +91,10 @@ describe("AssistantMessageRepository.linkReferences", () => {
     });
     expect(writes).toHaveLength(1);
     expect(writes[0].query).toContain(":Account {id: $refId}");
-    expect(writes[0].query).toContain("MERGE (m)-[r:REFERENCES]->(e)");
+    expect(writes[0].query).toContain("MERGE (assistantMessage)-[r:REFERENCES]->(e)");
     expect(writes[0].query).toContain("SET r.reason = $reason");
     expect(writes[0].queryParams).toMatchObject({
-      messageId: "m-1",
+      searchValue: "m-1",
       refId: "acc-1",
       reason: "primary match",
     });
@@ -129,7 +131,7 @@ describe("AssistantMessageRepository.linkReferences", () => {
     expect(writes[0].query).toContain("r.reason = $reason");
     expect(writes[0].query).toContain("r.createdAt = coalesce(r.createdAt, datetime())");
     expect(writes[0].queryParams).toMatchObject({
-      messageId: "m-1",
+      searchValue: "m-1",
       refId: "acc-1",
       reason: "strong match",
       relevance: 91,
@@ -144,7 +146,7 @@ describe("AssistantMessageRepository.linkReferences", () => {
     });
     expect(writes).toHaveLength(1);
     expect(writes[0].queryParams).toMatchObject({
-      messageId: "m-1",
+      searchValue: "m-1",
       refId: "acc-1",
       reason: "no score",
       relevance: null,
@@ -169,8 +171,9 @@ describe("AssistantMessageRepository.linkCitations", () => {
       }),
     };
     const cls = { get: vi.fn(() => "u-1") } as unknown as ClsService;
-    const security = {} as any;
+    const security = { userHasAccess: vi.fn(() => "WITH assistantMessage") } as any;
     repo = new AssistantMessageRepository(neo4j, security, cls);
+    vi.spyOn(repo as any, "buildDefaultMatch").mockReturnValue("MATCH (assistantMessage:AssistantMessage)");
   });
 
   it("issues one MERGE per citation with relevance and reason on the edge", async () => {
@@ -180,12 +183,12 @@ describe("AssistantMessageRepository.linkCitations", () => {
     });
     expect(writes).toHaveLength(1);
     expect(writes[0].query).toContain("MATCH (ch:Chunk {id: $chunkId})");
-    expect(writes[0].query).toContain("MERGE (m)-[c:CITES]->(ch)");
+    expect(writes[0].query).toContain("MERGE (assistantMessage)-[c:CITES]->(ch)");
     expect(writes[0].query).toContain("c.relevance = $relevance");
     expect(writes[0].query).toContain("c.reason");
     expect(writes[0].query).toContain("c.createdAt = coalesce(c.createdAt, datetime())");
     expect(writes[0].queryParams).toEqual({
-      messageId: "m-1",
+      searchValue: "m-1",
       chunkId: "ch-1",
       relevance: 88,
       reason: "best paragraph",
@@ -199,7 +202,7 @@ describe("AssistantMessageRepository.linkCitations", () => {
     });
     expect(writes).toHaveLength(1);
     expect(writes[0].queryParams).toEqual({
-      messageId: "m-1",
+      searchValue: "m-1",
       chunkId: "ch-1",
       relevance: 70,
       reason: null,
@@ -225,35 +228,91 @@ describe("AssistantMessageRepository.linkCitations", () => {
   });
 });
 
-describe("AssistantMessageRepository.setTrace", () => {
+describe("AssistantMessageRepository scoped message writes", () => {
+  const DEFAULT_MATCH = "MATCH (assistantMessage:AssistantMessage {id: $searchValue}) /*default*/";
+  const OWNER_RULE = "WITH assistantMessage /*owner*/";
   let repo: AssistantMessageRepository;
   let neo4j: any;
-  let writes: Array<{ query: string; queryParams: Record<string, unknown> }>;
+  let security: any;
+  let defaultMatch: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    writes = [];
     neo4j = {
-      initQuery: vi.fn(() => ({ query: "", queryParams: {} })),
-      readOne: vi.fn(),
+      initQuery: vi.fn(() => ({ query: "SEED", queryParams: { companyId: "c-1", currentUserId: "u-1" } })),
       read: vi.fn(),
-      writeOne: vi.fn(async (q: any) => {
-        writes.push(q);
-        return null;
-      }),
+      writeOne: vi.fn(async () => null),
+      writeScalars: vi.fn(async () => ["m-1"]),
     };
+    security = { userHasAccess: vi.fn(() => OWNER_RULE) };
     const cls = { get: vi.fn(() => "u-1") } as unknown as ClsService;
-    const security = {} as any;
     repo = new AssistantMessageRepository(neo4j, security, cls);
+    defaultMatch = vi.spyOn(repo as any, "buildDefaultMatch").mockReturnValue(DEFAULT_MATCH);
+    modelRegistry.register({
+      nodeName: "account",
+      labelName: "Account",
+      type: "accounts",
+      entity: {} as any,
+      mapper: (() => ({})) as any,
+    } as any);
   });
 
-  it("issues a single writeOne setting m.trace verbatim from the params", async () => {
-    await repo.setTrace({ messageId: "m-1", trace: "step1\nstep2\nstep3" });
-    expect(writes).toHaveLength(1);
-    expect(writes[0].query).toBe("MATCH (m:AssistantMessage {id: $messageId}) SET m.trace = $trace");
-    expect(writes[0].queryParams).toEqual({
-      messageId: "m-1",
-      trace: "step1\nstep2\nstep3",
+  it("setFigureResults starts from buildDefaultMatch and writes through writeScalars", async () => {
+    await repo.setFigureResults({ messageId: "m-1", figureResults: "[{}]" });
+
+    expect(neo4j.initQuery).toHaveBeenCalledWith({
+      serialiser: expect.objectContaining({ type: "assistant-messages" }),
     });
+    expect(defaultMatch).toHaveBeenCalledWith({ searchField: "id" });
+    expect(neo4j.writeScalars).toHaveBeenCalledTimes(1);
+    const call = neo4j.writeScalars.mock.calls[0][0];
+    expect(call.query.startsWith("SEED")).toBe(true);
+    expect(call.query.indexOf(DEFAULT_MATCH)).toBeLessThan(
+      call.query.indexOf("SET assistantMessage.figureResults = $value"),
+    );
+    expect(call.query).toContain(OWNER_RULE);
+    expect(call.query).toContain("RETURN assistantMessage.id AS id");
+    expect(call.query).not.toContain("MATCH (m:AssistantMessage");
+    expect(call.queryParams).toEqual({ companyId: "c-1", currentUserId: "u-1", searchValue: "m-1", value: "[{}]" });
+    expect(call.map({ id: "m-1" })).toBe("m-1");
+    expect(neo4j.writeOne).not.toHaveBeenCalled();
+  });
+
+  it("setFigureResults and setTrace throw when writeScalars returns no row", async () => {
+    neo4j.writeScalars.mockResolvedValue([]);
+    await expect(repo.setFigureResults({ messageId: "m-9", figureResults: "[]" })).rejects.toThrow(
+      "AssistantMessage m-9 was not written: not found for the current user",
+    );
+    await expect(repo.setTrace({ messageId: "m-9", trace: "{}" })).rejects.toThrow(
+      "AssistantMessage m-9 was not written: not found for the current user",
+    );
+  });
+
+  it("setTrace, linkReferences and linkCitations start from buildDefaultMatch", async () => {
+    await repo.setTrace({ messageId: "m-1", trace: "step1\nstep2" });
+    const traceCall = neo4j.writeScalars.mock.calls[0][0];
+    expect(traceCall.query).toContain(DEFAULT_MATCH);
+    expect(traceCall.query).toContain("SET assistantMessage.trace = $value");
+    expect(traceCall.queryParams).toMatchObject({ searchValue: "m-1", value: "step1\nstep2" });
+
+    await repo.linkReferences({
+      messageId: "m-1",
+      references: [{ type: "accounts", id: "acc-1", reason: "hit", relevance: 80 }],
+    });
+    await repo.linkCitations({ messageId: "m-1", citations: [{ chunkId: "ch-1", relevance: 70 }] });
+
+    expect(neo4j.writeOne).toHaveBeenCalledTimes(2);
+    for (const [{ query, queryParams }] of neo4j.writeOne.mock.calls) {
+      expect(query.indexOf(DEFAULT_MATCH)).toBeGreaterThan(-1);
+      expect(query).toContain(OWNER_RULE);
+      expect(query).not.toContain("MATCH (m:AssistantMessage");
+      expect(queryParams).toMatchObject({ companyId: "c-1", searchValue: "m-1" });
+    }
+    expect(neo4j.writeOne.mock.calls[0][0].query.indexOf(DEFAULT_MATCH)).toBeLessThan(
+      neo4j.writeOne.mock.calls[0][0].query.indexOf("MERGE (assistantMessage)-[r:REFERENCES]->(e)"),
+    );
+    expect(neo4j.writeOne.mock.calls[1][0].query).toContain("MERGE (assistantMessage)-[c:CITES]->(ch)");
+    expect(defaultMatch).toHaveBeenCalledTimes(3);
+    for (const call of defaultMatch.mock.calls) expect(call[0]).toEqual({ searchField: "id" });
   });
 });
 

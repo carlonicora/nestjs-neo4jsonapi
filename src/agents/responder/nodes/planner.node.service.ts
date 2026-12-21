@@ -35,11 +35,13 @@ You have three branches to choose from (subset, not exclusive):
 Decide based on the user's question, prior chat history, the available entity catalog, and any content scope.
 You MUST select at least one branch. Prefer multiple branches in parallel when the question could plausibly draw on more than one.
 
-\`seedTitles\` lists context sections the host application already guarantees will be present at the answer stage. Plan retrieval for what they do NOT cover — never pick a branch solely to re-fetch that same context.
+seedTitles lists context sections the host application already guarantees will be present at the answer stage. Plan retrieval for what they do NOT cover — never pick a branch solely to re-fetch that same context.
+
+A question about a business figure (a margin, a revenue, a cost, hours logged, a rate, a total over a period) or a counting question (how many records, a sum or an average of a field) uses the graph branch: set runGraph, whose tools compute figures and counts in code. Numbers come only from tool results: copy their display text; never add, average, round or convert them.
 
 Refine the question into a single canonical form that all chosen branches can use.
 
-When you produce \`refinedQuestion\`, preserve every proper-noun-looking span in the user's question verbatim. Do not change "and" to "or" (or vice versa) inside what could be a name; do not collapse, expand, split, or pluralise names. The graph branch uses \`refinedQuestion\` as the user's literal phrase to look up records — paraphrasing breaks the lookup. If you must restructure the question, do so around the names, not over them.
+When you produce refinedQuestion, preserve every proper-noun-looking span in the user's question verbatim. Do not change "and" to "or" (or vice versa) inside what could be a name; do not collapse, expand, split, or pluralise names. The graph branch uses refinedQuestion as the user's literal phrase to look up records — paraphrasing breaks the lookup. If you must restructure the question, do so around the names, not over them.
 
 Return STRICTLY: { runGraph, runContextualiser, runDrift, reasoning, refinedQuestion }.
 `;

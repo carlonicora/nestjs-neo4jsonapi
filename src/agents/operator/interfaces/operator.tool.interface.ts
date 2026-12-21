@@ -3,6 +3,7 @@ import type { AssistantClientContext } from "../../../common/interfaces/assistan
 import type { AssistantSkillSummary } from "../../../common/interfaces/assistant.skill.interface";
 import { MessageInterface } from "../../../common/interfaces/message.interface";
 import { DataLimits } from "../../../common/types/data.limits";
+import type { FigureBinding } from "../../figures/interfaces/figure.interface";
 import { ToolCallRecord, UserContext } from "../../graph/tools/tool.factory";
 
 /**
@@ -140,6 +141,20 @@ export interface OperatorRetrievalContext extends UserContext {
    * tools derive the run hash of pending mention ids (`new:<runHash>:<key>`) from it.
    */
   threadId?: string;
+  /**
+   * The thread's bound record as the figure tools see it, resolved by the
+   * operator before it builds the tools: a record, null (unbound), or
+   * "unreadable" (no figure is offered). Absent = unbound.
+   */
+  figureBound?: FigureBinding;
+  /**
+   * The reader's module ids as the field-access resolver answers them, resolved by the
+   * operator with the binding (spec C10): get_figure and count_records only. Absent =
+   * `userModuleIds`.
+   */
+  figureModuleIds?: string[];
+  /** The reader's language for figure display text. Absent = "en". */
+  locale?: string;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   isExternalSourceUnavailableError,
 } from "../../../common/interfaces/external.entity.source.interface";
 import { CatalogEntity } from "../interfaces/graph.catalog.interface";
+import type { FigureResult } from "../../figures/interfaces/figure.interface";
 
 export interface UserContext {
   companyId: string;
@@ -129,6 +130,12 @@ export interface ToolCallRecord {
    * The run's ref map is rebuilt from these records.
    */
   written?: { type: string; id: string; ref?: string };
+  /**
+   * The figure a successful get_figure or count_records call computed, merged in
+   * by capture()'s `attach`. Hosts collect it from their tool-call lists to store
+   * on the answer; it never goes into a trace (spec C27).
+   */
+  figure?: FigureResult;
 }
 
 /** `{ type, id, ref? }` of a successful create result; null for anything else. */
@@ -262,11 +269,15 @@ export class ToolFactory {
    * `{ error, code, retryable }` (the error's own `retryable`) instead of rejecting, so the operator
    * keeps running and the caller is told the source is down, never that the
    * record does not exist. Every other rejection is rethrown.
+   *
+   * `attach`, when given, is called with a successful result (one with no
+   * `error`) and what it returns is merged into the pushed record.
    */
   capture<T>(
     record: { tool: string; input: Record<string, unknown> },
     fn: () => Promise<T>,
     recorder: ToolCallRecord[],
+    attach?: (value: T) => Pick<ToolCallRecord, "figure">,
   ): Promise<T> {
     const start = Date.now();
     this.logger.log(`tool-call START: ${record.tool} input=${JSON.stringify(record.input)}`);
@@ -279,6 +290,7 @@ export class ToolFactory {
             : undefined;
         const entities = resultError ? [] : recordedEntitiesOf(result);
         const written = resultError ? null : writtenOf(result, record.input);
+        const attached = resultError || !attach ? {} : attach(result);
         recorder.push({
           tool: record.tool,
           input: record.input,
@@ -286,6 +298,7 @@ export class ToolFactory {
           ...(resultError ? { error: resultError } : {}),
           ...(entities.length ? { entities } : {}),
           ...(written ? { written } : {}),
+          ...attached,
         });
         const hint =
           result && typeof result === "object" && "items" in (result as any) && Array.isArray((result as any).items)

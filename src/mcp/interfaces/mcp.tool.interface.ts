@@ -3,6 +3,12 @@ export interface McpUserContext {
   userId: string;
   companyId: string;
   userModuleIds: string[];
+  /**
+   * The reader's module ids as the field-access resolver answers them (spec C10), resolved
+   * per request by the controller: get_figure and count_records are built and run with them.
+   * Absent = `userModuleIds`.
+   */
+  figureModuleIds?: string[];
 }
 
 /** MCP tool-call result: text content blocks, with `isError` set on failures. */

@@ -51,6 +51,70 @@ export type IncludeBranch = {
   children: Map<string, IncludeBranch>;
 };
 
+/** The aggregate functions `aggregate` runs. The Cypher function always comes from {@link AGGREGATE_FUNCTIONS}. */
+export type AggregateOperation = "count" | "sum" | "avg" | "min" | "max";
+
+/** Code lookup table of the Cypher aggregate functions: the operation name never reaches the query text. */
+const AGGREGATE_FUNCTIONS: Readonly<Record<AggregateOperation, string>> = {
+  count: "count",
+  sum: "sum",
+  avg: "avg",
+  min: "min",
+  max: "max",
+};
+
+const AGGREGATE_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** An aggregate value as a number: a date or datetime (min / max) becomes epoch milliseconds. */
+function aggregateValue(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const time = Date.parse(value);
+    return Number.isNaN(time) ? null : time;
+  }
+  return null;
+}
+
+/** Fields every node carries whether or not the descriptor lists them. */
+const AGGREGATE_BASE_FIELDS: ReadonlySet<string> = new Set(["id", "createdAt", "updatedAt"]);
+
+/**
+ * Parameters of `AbstractRepository.aggregate`.
+ *
+ * - `link`: one edge to a related record, as a filter (`relatedId` set) or as the split (`groupBy: { link: true }`).
+ *   The labels and edge type are code (the catalog), never request input.
+ * - `groupBy`: an own field of the descriptor, or the linked record.
+ * - `currencyField`: an own field the rows are also grouped by (money totalled per currency).
+ */
+export interface AggregateParams {
+  operation: AggregateOperation;
+  field?: string;
+  filters?: FilterCriterion[];
+  extraWhere?: ExtraWhereCondition;
+  link?: { cypherLabel: string; cypherDirection: "out" | "in"; relatedLabel: string; relatedId?: string };
+  groupBy?: { field: string } | { link: true };
+  currencyField?: string;
+}
+
+/**
+ * One row of `AbstractRepository.aggregate`.
+ *
+ * Without a split `key` and `label` are null. With a link split: `key` null and `hidden` false is the
+ * "None" group (records with no link); `hidden` true is the "Not shown" group (records linked only to
+ * records the reader cannot read); otherwise `key` is the related id and `label` is
+ * `coalesce(related.name, related.code, related.id)`. `value` of a min / max on a date or datetime
+ * field is epoch milliseconds.
+ */
+export type AggregateRow = {
+  key: string | null;
+  label: string | null;
+  hidden: boolean;
+  currency: string | null;
+  value: number | null;
+  count: number;
+};
+
 /**
  * Abstract base repository for Neo4j entities
  *
@@ -1292,6 +1356,152 @@ export abstract class AbstractRepository<
     this.appendReturnStatement(query);
 
     return this.neo4j.readMany(query);
+  }
+
+  /**
+   * Count, sum, average, min or max over the records the reader can read, computed in the database.
+   *
+   * Starts from `buildDefaultMatch()` and `userHasAccess`, so the company and the record rules apply
+   * as in `find`. Filters and `extraWhere` narrow the rows as in `find`. A link filter matches the
+   * related node by id and applies its label's read rule (as `findByRelatedEdge`). A link split puts
+   * each record under every readable related record, records with no link under "None" and records
+   * linked only to records the reader cannot read under "Not shown".
+   *
+   * Field names must be fields of the descriptor and labels plain identifiers; anything else throws
+   * before a query runs. Values travel as parameters only.
+   */
+  async aggregate(params: AggregateParams): Promise<AggregateRow[]> {
+    const { nodeName } = this.descriptor.model;
+    const fieldTypes = this.filterFieldTypes();
+    const isOwnField = (name: string): boolean =>
+      AGGREGATE_IDENTIFIER.test(name) &&
+      (AGGREGATE_BASE_FIELDS.has(name) || Object.prototype.hasOwnProperty.call(fieldTypes, name));
+    const assertField = (name: string, role: string): void => {
+      if (!isOwnField(name))
+        throw new BadRequestException(`Unknown ${role} field "${name}" on ${this.descriptor.model.type}`);
+    };
+
+    const fn = AGGREGATE_FUNCTIONS[params.operation];
+    if (!fn) throw new BadRequestException(`Unknown aggregate operation "${String(params.operation)}"`);
+    if (params.operation !== "count" && !params.field) {
+      throw new BadRequestException(`The ${params.operation} aggregate needs a field`);
+    }
+    if (params.field) assertField(params.field, "aggregate");
+    if (params.currencyField) assertField(params.currencyField, "currency");
+    for (const filter of params.filters ?? []) assertField(filter.field, "filter");
+
+    const groupByField = params.groupBy && "field" in params.groupBy ? params.groupBy.field : undefined;
+    const splitByLink = !!params.groupBy && "link" in params.groupBy && params.groupBy.link === true;
+    if (groupByField) assertField(groupByField, "group by");
+
+    const link = params.link;
+    if (link) {
+      if (!AGGREGATE_IDENTIFIER.test(link.cypherLabel) || !AGGREGATE_IDENTIFIER.test(link.relatedLabel)) {
+        throw new BadRequestException(`Invalid link "${link.cypherLabel}" to "${link.relatedLabel}"`);
+      }
+      if (link.cypherDirection !== "in" && link.cypherDirection !== "out") {
+        throw new BadRequestException(`Invalid link direction "${String(link.cypherDirection)}"`);
+      }
+    }
+    if (splitByLink && !link) throw new BadRequestException("A split by linked record needs a link");
+    if (splitByLink && link?.relatedId !== undefined) {
+      throw new BadRequestException("A link is used either as a filter or as a split, not both");
+    }
+    if (link && !splitByLink && link.relatedId === undefined) {
+      throw new BadRequestException("A link filter needs the related record id");
+    }
+
+    const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+
+    const filterResult = buildFilterClauses({
+      nodeAlias: nodeName,
+      filters: params.filters ?? [],
+      paramPrefix: "filter",
+      fieldTypes,
+    });
+    query.queryParams = mergeQueryParams(
+      {
+        ...query.queryParams,
+        ...filterResult.params,
+        ...(link && link.relatedId !== undefined ? { aggregateRelatedId: link.relatedId } : {}),
+      },
+      params.extraWhere?.params,
+      { source: "extraWhere", onCollision: "frameworkWins" },
+    );
+
+    const whereClause = [filterResult.clause, params.extraWhere ? `(${params.extraWhere.clause})` : ""]
+      .filter(Boolean)
+      .join(" AND ");
+
+    const relatedRule = link
+      ? this.securityService.recordAccess({
+          label: link.relatedLabel,
+          alias: "related",
+          action: "read",
+          ...(link.relatedLabel !== this.descriptor.model.labelName ? { related: true } : {}),
+        })
+      : "";
+    const edge = link
+      ? link.cypherDirection === "in"
+        ? `(${nodeName})<-[:${link.cypherLabel}]-(related:${link.relatedLabel})`
+        : `(${nodeName})-[:${link.cypherLabel}]->(related:${link.relatedLabel})`
+      : "";
+
+    query.query += `
+      ${this.buildDefaultMatch()}
+    `;
+    if (link && !splitByLink) {
+      query.query += `MATCH ${edge}
+        WHERE related.id = $aggregateRelatedId AND ${relatedRule}\n`;
+    }
+    query.query += `
+      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${whereClause ? `WHERE ${whereClause}` : ""}
+    `;
+
+    const currencyExpr = params.currencyField ? `${nodeName}.${params.currencyField}` : "null";
+    const value =
+      params.operation === "count"
+        ? params.field
+          ? `count(${nodeName}.${params.field})`
+          : `count(${nodeName})`
+        : `${fn}(${nodeName}.${params.field})`;
+
+    if (splitByLink) {
+      query.query += `
+      WITH ${nodeName}
+      OPTIONAL MATCH ${edge}
+      WITH ${nodeName}, related, CASE WHEN related IS NULL THEN false ELSE (${relatedRule}) END AS aggregateReadable
+      WITH ${nodeName}, collect(DISTINCT CASE WHEN aggregateReadable THEN related END) AS aggregateShown, count(related) AS aggregateLinked
+      UNWIND CASE WHEN size(aggregateShown) = 0 THEN [null] ELSE aggregateShown END AS aggregateRelated
+      WITH ${nodeName}, aggregateRelated.id AS aggregateKey, coalesce(aggregateRelated.name, aggregateRelated.code, aggregateRelated.id) AS aggregateLabel, (aggregateRelated IS NULL AND aggregateLinked > 0) AS aggregateHidden, ${currencyExpr} AS aggregateCurrency
+      RETURN aggregateKey AS key, aggregateLabel AS label, aggregateHidden AS hidden, aggregateCurrency AS currency, ${value} AS value, count(*) AS count
+    `;
+    } else if (groupByField || params.currencyField) {
+      const keyExpr = groupByField ? `toString(${nodeName}.${groupByField})` : "null";
+      query.query += `
+      WITH ${nodeName}, ${keyExpr} AS aggregateKey, ${currencyExpr} AS aggregateCurrency
+      RETURN aggregateKey AS key, aggregateKey AS label, false AS hidden, aggregateCurrency AS currency, ${value} AS value, count(*) AS count
+    `;
+    } else {
+      // No grouping key: one row even when no record matches (count 0).
+      query.query += `
+      RETURN ${value} AS value, count(*) AS count
+    `;
+    }
+
+    return this.neo4j.readScalars({
+      query: query.query,
+      queryParams: query.queryParams,
+      map: (row) => ({
+        key: row.key == null ? null : String(row.key),
+        label: row.label == null ? null : String(row.label),
+        hidden: row.hidden === true,
+        currency: row.currency == null ? null : String(row.currency),
+        value: aggregateValue(row.value),
+        count: Number(row.count ?? 0),
+      }),
+    });
   }
 
   /**

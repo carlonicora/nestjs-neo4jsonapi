@@ -78,3 +78,36 @@ describe("ToolFactory.capture written", () => {
     expect(recorder[0].written).toBeUndefined();
   });
 });
+
+describe("ToolFactory.capture attach", () => {
+  const factory = new ToolFactory({} as any, {} as any);
+
+  it("capture merges attach(value) into the pushed record", async () => {
+    const recorder: import("../tool.factory").ToolCallRecord[] = [];
+    const figure = { resultId: "r1" } as any;
+    const attach = vi.fn(() => ({ figure }));
+    const value = await factory.capture(
+      { tool: "get_figure", input: { figure: "x" } },
+      async () => ({ ok: 1 }),
+      recorder,
+      attach,
+    );
+    expect(value).toEqual({ ok: 1 });
+    expect(attach).toHaveBeenCalledWith({ ok: 1 });
+    expect(recorder[0]).toMatchObject({ tool: "get_figure", input: { figure: "x" }, figure });
+  });
+
+  it("does not call attach for an error result", async () => {
+    const recorder: import("../tool.factory").ToolCallRecord[] = [];
+    const attach = vi.fn(() => ({ figure: { resultId: "r1" } as any }));
+    await factory.capture(
+      { tool: "get_figure", input: {} },
+      async () => ({ error: "not available" }),
+      recorder,
+      attach,
+    );
+    expect(attach).not.toHaveBeenCalled();
+    expect(recorder[0].figure).toBeUndefined();
+    expect(recorder[0].error).toBe("not available");
+  });
+});
