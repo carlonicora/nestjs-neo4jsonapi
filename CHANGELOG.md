@@ -1,3 +1,9 @@
+## [8.60.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.59.0...v8.60.0) (2026-12-21)
+
+### 🚀 Features
+
+* **agents:** the assistant answers business questions from figures: an app declares figures (rows, measures, splits, filters, an optional built-in split and figure-level values), and a new get_figure tool computes one for the reader, inside the record a thread is bound to, with the modules the reader holds, and returns totals, groups and a reading of what was asked; a new count_records tool counts, sums or averages records through AbstractRepository.aggregate, which runs in the database over what the reader can read; each figure result is stored on the assistant message with the record count it read ("14 orders"), and the MCP server offers the same two tools; the tool tells the model today's date, so "this year" means this year ([06541e2](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/06541e2eeb51e83f5ffc24d5c8c15123a8e55134))
+
 ## [8.59.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.58.0...v8.59.0) (2026-12-21)
 
 ### 🚀 Features
