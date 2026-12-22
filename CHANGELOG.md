@@ -1,3 +1,9 @@
+## [8.61.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.60.0...v8.61.0) (2026-12-22)
+
+### 🚀 Features
+
+* **access:** the assistant and notifications show only records the reader may read: a stored conversation drops cited and bound records the reader lost access to, also in the reply and live update after an approved action, a thread cannot be bound to a record its user cannot read, and the traverse tool answers "not found" for a source record the user cannot read instead of listing what is linked to it; a notification can be opened and archived only by the user it was sent to; repositories and services gain findReadableIds, repositories gain readableRelatedIds, and JsonApiService gains buildEmpty for a write whose result the caller may no longer see; a service whose records live outside the app database answers every id as readable unless it overrides findReadableIds ([c571f6e](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/c571f6e2f872ed4ebadec45fbefa73a67256bb8a))
+
 ## [8.60.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.59.0...v8.60.0) (2026-12-21)
 
 ### 🚀 Features
