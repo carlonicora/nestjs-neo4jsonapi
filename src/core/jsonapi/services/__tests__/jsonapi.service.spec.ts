@@ -127,6 +127,12 @@ describe("JsonApiService", () => {
     });
   });
 
+  describe("buildEmpty", () => {
+    it("buildEmpty answers a document whose data is null", async () => {
+      await expect(service.buildEmpty()).resolves.toEqual({ data: null });
+    });
+  });
+
   describe("buildList", () => {
     const mockModel = { serialiser: class MockSerialiser {} };
 

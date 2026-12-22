@@ -1097,6 +1097,31 @@ export abstract class AbstractRepository<
   }
 
   /**
+   * The ids, of those given, whose record the current user may read: company scope, the permission
+   * rule (none for a role without Read on this label, whichever route asks) and the entity's own
+   * read rule (`buildUserHasAccess`). A missing id and an unreadable one look the same. For a caller
+   * that holds ids from somewhere else than this entity's own reads.
+   */
+  async findReadableIds(params: { ids: string[] }): Promise<string[]> {
+    if (params.ids.length === 0) return [];
+    const { nodeName, labelName } = this.descriptor.model;
+    const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+    query.query += `
+      ${this.buildDefaultMatch()}
+      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      WITH ${nodeName}
+      WHERE ${nodeName}.id IN $ids
+      AND ${this.securityService.recordAccess({ label: labelName, alias: nodeName, action: "read", related: true })}
+      RETURN DISTINCT ${nodeName}.id AS id
+    `;
+    return this.scalarIds({
+      query: query.query,
+      queryParams: { ...query.queryParams, ids: params.ids },
+      tx: null,
+    });
+  }
+
+  /**
    * Find entities by ID list
    */
   async findByIds(params: { ids: string[] }): Promise<T[]> {
@@ -1695,23 +1720,50 @@ export abstract class AbstractRepository<
       const related = label !== this.descriptor.model.labelName;
       if (!this.securityService.recordAccessApplies({ label, action: "read", ...(related ? { related } : {}) }))
         continue;
-      const candidates = entityDescriptorRegistry.getByLabel(label);
-      const descriptor = candidates.find((candidate) => !candidate.isProjection) ?? candidates[0];
+      const descriptor = this.ownerDescriptorOf(label);
       if (!descriptor) continue;
 
       const ids = Array.from(idSet);
-      const seed = this.neo4j.initQuery({ serialiser: descriptor.model });
-      const query = `${seed.query} ${buildDescriptorMatch({
-        descriptor,
-        alias: "n",
-        action: "read",
-        related,
-        aliases: this.boundRequestAliases(),
-        securityService: this.securityService,
-      })} WHERE n.id IN $ids RETURN n.id AS id`;
-      const found = new Set(await this.scalarIds({ query, queryParams: { ...seed.queryParams, ids }, tx }));
+      const found = new Set(await this.idsReadableThrough({ descriptor, ids, related, tx }));
       if (ids.some((id) => !found.has(id))) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);
     }
+  }
+
+  /**
+   * The ids, of those given, of the records of another label that the current user may read: the
+   * check behind `assertLinkable`, for a caller that needs the answer rather than a 403. Company
+   * scope and the permission rule of that label; its repository's `buildUserHasAccess` is not known here.
+   */
+  protected async readableRelatedIds(params: { label: string; ids: string[] }): Promise<string[]> {
+    if (params.ids.length === 0) return [];
+    const descriptor = this.ownerDescriptorOf(params.label);
+    if (!descriptor) throw new Error(`readableRelatedIds: no descriptor is registered for ${params.label}`);
+    return this.idsReadableThrough({ descriptor, ids: params.ids, related: true, tx: null });
+  }
+
+  /** The descriptor that owns a label, or its first projection when no owner is registered. */
+  private ownerDescriptorOf(label: string): EntityDescriptor<any, any> | undefined {
+    const candidates = entityDescriptorRegistry.getByLabel(label);
+    return candidates.find((candidate) => !candidate.isProjection) ?? candidates[0];
+  }
+
+  private async idsReadableThrough(params: {
+    descriptor: EntityDescriptor<any, any>;
+    ids: string[];
+    related: boolean;
+    tx: Neo4jWriteTransaction | null;
+  }): Promise<string[]> {
+    const { descriptor, ids, related, tx } = params;
+    const seed = this.neo4j.initQuery({ serialiser: descriptor.model });
+    const query = `${seed.query} ${buildDescriptorMatch({
+      descriptor,
+      alias: "n",
+      action: "read",
+      related,
+      aliases: this.boundRequestAliases(),
+      securityService: this.securityService,
+    })} WHERE n.id IN $ids RETURN n.id AS id`;
+    return this.scalarIds({ query, queryParams: { ...seed.queryParams, ids }, tx });
   }
 
   /**

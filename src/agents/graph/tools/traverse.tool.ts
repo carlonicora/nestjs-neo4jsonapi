@@ -492,11 +492,16 @@ export class TraverseTool {
         // read_entity applies to its includes. Every other source keeps the
         // target's edge lookup.
         const sourceSvc = this.factory.resolveService(source.type);
-        const read =
-          sourceSvc && answersRelatedIds(sourceSvc, rel)
-            ? await this.readExternalRelated({ source, sourceSvc, rel, input, filters, sort, limit, ctx })
-            : await this.readEdgeRelated({ source, target, targetSvc, rel, input, filters, sort, limit, ctx });
-        if ("error" in read) return read;
+        if (!sourceSvc) return { error: `Service not available for "${source.type}".` };
+
+        // Source gate, the same read the polymorphic path performs: the target's own rule does not
+        // cover the source, so without it the records linked to a hidden record would be listed.
+        const sourceRecord = await sourceSvc.findRecordById({ id: input.fromId });
+        if (!sourceRecord) return { error: `No ${source.type} with id ${input.fromId}.` };
+
+        const read = answersRelatedIds(sourceSvc, rel)
+          ? await this.readExternalRelated({ sourceSvc, rel, input, filters, sort, limit, ctx })
+          : await this.readEdgeRelated({ source, target, targetSvc, rel, input, filters, sort, limit, ctx });
         const { rows, truncation } = read;
 
         const baseItems = rows.map(({ entity, record }) => this.listItem(entity, record, ctx));
@@ -667,7 +672,6 @@ export class TraverseTool {
    * `ToolFactory.capture`, which turns it into the unavailable-source result.
    */
   private async readExternalRelated(params: {
-    source: CatalogEntity;
     sourceSvc: Required<Pick<ExternalEntitySource, "findRelatedIds">> &
       NonNullable<ReturnType<ToolFactory["resolveService"]>>;
     rel: CatalogRelationship;
@@ -676,12 +680,8 @@ export class TraverseTool {
     sort: NormalisedSort[];
     limit: number;
     ctx: UserContext;
-  }): Promise<RelatedRead | { error: string }> {
-    const { source, sourceSvc, rel, input, filters, sort, limit, ctx } = params;
-
-    // Source gate: the same company-scoped read the polymorphic path performs.
-    const sourceRecord = await sourceSvc.findRecordById({ id: input.fromId });
-    if (!sourceRecord) return { error: `No ${source.type} with id ${input.fromId}.` };
+  }): Promise<RelatedRead> {
+    const { sourceSvc, rel, input, filters, sort, limit, ctx } = params;
 
     const pairs = await sourceSvc.findRelatedIds({
       id: input.fromId,

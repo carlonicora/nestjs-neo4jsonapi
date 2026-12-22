@@ -59,7 +59,7 @@ describe("AssistantMessage lifecycle (integration, in-memory stubs)", () => {
       has: () => true,
     } as any;
 
-    service = new AssistantMessageService(jsonApi, repo, cls);
+    service = new AssistantMessageService(jsonApi, repo, cls, { get: () => undefined } as any);
   });
 
   it("creates a child message linked to an assistant via createFromDTO", async () => {

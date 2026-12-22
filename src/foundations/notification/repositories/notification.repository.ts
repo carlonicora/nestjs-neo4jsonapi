@@ -51,14 +51,11 @@ const SAFE_LABEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * CLS-bound `company` variable that `initQuery()` seeds:
  * `MATCH (notification:Notification)-[:BELONGS_TO]->(company)`.
  *
- * Be precise about the two read methods — they are NOT equally scoped:
- *   - `findForUser` is company- AND user-scoped: it additionally matches
- *     `-[:TRIGGERED_FOR]->(user:User {id: $userId})-[:BELONGS_TO]->(company)`.
- *   - `findByIdForUser` is company-scoped ONLY. It takes a `userId` param and
- *     binds it as a query param, but its Cypher never references `$userId`, so
- *     any user of the same company can read any other user's notification by
- *     id. Pre-existing behaviour, preserved verbatim by this port; tightening it
- *     is a behavioural change outside the port's scope.
+ * RECIPIENT SCOPING — a notification belongs to the user it was triggered for:
+ * its message can name a record only they may see. `findForUser`,
+ * `findByIdForUser`, `markAsRead` and `archive` all match
+ * `-[:TRIGGERED_FOR]->(user:User {id: $userId})`, so another user's
+ * notification reads as not found and cannot be changed.
  *
  * Any new query added to this file MUST join `company` the same way —
  * dropping that join is a cross-tenant read.
@@ -164,6 +161,7 @@ export class NotificationRepository extends AbstractRepository<
 
     query.query += `
       MATCH (notification:Notification {id: $notificationId})-[:BELONGS_TO]->(company)
+      MATCH (notification)-[:TRIGGERED_FOR]->(user:User {id: $userId})
       OPTIONAL MATCH (${notificationMeta.nodeName})-[:TRIGGERED_BY]->(${notificationMeta.nodeName}_actor:${userMeta.labelName})
 
       RETURN ${notificationMeta.nodeName},
@@ -192,16 +190,18 @@ export class NotificationRepository extends AbstractRepository<
     await this.neo4j.writeOne(query);
   }
 
-  async archive(params: { notificationId: string }) {
+  async archive(params: { notificationId: string; userId: string }) {
     const query = this.neo4j.initQuery({ serialiser: this.getNotificationModel() });
 
     query.queryParams = {
       ...query.queryParams,
       notificationId: params.notificationId,
+      userId: params.userId,
     };
 
     query.query += `
       MATCH (notification:Notification {id: $notificationId})-[:BELONGS_TO]->(company)
+      MATCH (notification)-[:TRIGGERED_FOR]->(user:User {id: $userId})
       SET notification.isArchived = true, notification.updatedAt = datetime()
     `;
 

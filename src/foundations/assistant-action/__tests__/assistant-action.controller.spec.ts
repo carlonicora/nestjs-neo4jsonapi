@@ -38,6 +38,7 @@ describe("AssistantActionController", () => {
       assistantMessage: makeMessage(),
       action: makeAction(),
     })),
+    filterForReader: vi.fn(async () => undefined),
   };
   const assistantActions: any = {};
   const jsonApi: any = {
@@ -114,6 +115,22 @@ describe("AssistantActionController", () => {
       expect(document.included).toEqual(
         expect.arrayContaining([expect.objectContaining({ type: assistantActionMeta.type, id: "act-1" })]),
       );
+    });
+
+    it("filters the answer and the action for the reader before sending them", async () => {
+      jsonApi.buildSingle.mockImplementationOnce(async (model: any, data: any) => ({
+        data: { type: model.type, id: data.id, attributes: {} },
+        included: [{ type: "tasks", id: "lost", attributes: { name: "Secret" } }],
+      }));
+      assistants.filterForReader.mockImplementationOnce(async (document: any) => {
+        document.included = [];
+      });
+
+      const send = vi.fn();
+      await ctl.approve(makeRequest(), { send } as any, "act-1");
+
+      expect(assistants.filterForReader).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(send.mock.calls[0][0])).not.toContain("Secret");
     });
 
     it("dedupes included by (type,id) and never echoes the primary message into included", async () => {

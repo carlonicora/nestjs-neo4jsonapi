@@ -35,7 +35,7 @@ export class NotificationController {
 
   @Get(`${notificationMeta.endpoint}/:notificationId`)
   async findById(@Req() request: any, @Param("notificationId") notificationId: string) {
-    return await this.service.findByIdForUser({ notificationId: notificationId, userId: request.user.id });
+    return await this.service.findByIdForUser({ notificationId: notificationId, userId: request.user.userId });
   }
 
   @Patch(notificationMeta.endpoint)
@@ -54,6 +54,7 @@ export class NotificationController {
   async archive(@Req() request: any, @Query() query: any, @Param("notificationId") notificationId: string) {
     await this.service.archive({
       notificationId: notificationId,
+      userId: request.user.userId,
     });
   }
 }

@@ -114,6 +114,15 @@ export class JsonApiService implements OnApplicationBootstrap {
     );
   }
 
+  /**
+   * A document with no resource (`{ "data": null }`), answered with 200. For a write that
+   * succeeded and whose result the caller may no longer see, e.g. a save that ended the caller's
+   * own access. A record that was not found stays a 404 from {@link buildSingle}.
+   */
+  async buildEmpty(): Promise<JsonApiDocument<null>> {
+    return { data: null };
+  }
+
   async buildList<T extends DataModelInterface<any>>(
     model: T,
     records: any[],

@@ -66,7 +66,7 @@ function buildSut(resolver: FieldAccessResolver) {
     })),
   } as any;
   const cls = { get: vi.fn(), has: vi.fn(() => false) } as unknown as ClsService;
-  return new AssistantMessageService(jsonApi, repository, cls);
+  return new AssistantMessageService(jsonApi, repository, cls, { get: () => undefined } as any);
 }
 
 const csvOnly: FieldAccessResolver = { allows: async ({ moduleId }) => moduleId === CSV };
@@ -96,5 +96,30 @@ describe("AssistantMessageService figure results on read", () => {
   it("UNRESTRICTED_FIELD_ACCESS → nothing dropped", async () => {
     const document = await buildSut(UNRESTRICTED_FIELD_ACCESS).findById({ id: "m-1" });
     expect(JSON.parse(document.data.attributes!.figureResults)).toEqual(JSON.parse(STORED));
+  });
+});
+
+describe("AssistantMessageService cited records on read", () => {
+  const cited = () => ({
+    data: {
+      type: "assistant-messages",
+      id: "m-1",
+      attributes: {},
+      relationships: { references: { data: [{ type: "tasks", id: "t-lost" }] } },
+    },
+    included: [{ type: "tasks", id: "t-lost", attributes: { name: "Secret" } }],
+  });
+
+  it.each(["findById", "findByRelated"] as const)("%s leaves out a record the reader lost", async (method) => {
+    const repository = { findById: vi.fn(async () => ({})), findByRelated: vi.fn(async () => [{}]) } as any;
+    const jsonApi = {
+      fieldAccessResolver: UNRESTRICTED_FIELD_ACCESS,
+      buildSingle: vi.fn(async () => cited()),
+      buildList: vi.fn(async () => ({ ...cited(), data: [cited().data] })),
+    } as any;
+    const entityServices = { get: () => ({ findReadableIds: async () => [] }) } as any;
+    const service = new AssistantMessageService(jsonApi, repository, { get: vi.fn() } as any, entityServices);
+    const document = await service[method]({ id: "m-1", relationship: "assistant", query: {} } as any);
+    expect(JSON.stringify(document)).not.toMatch(/Secret|t-lost/);
   });
 });

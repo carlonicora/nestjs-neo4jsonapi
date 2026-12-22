@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
   Inject,
   Injectable,
   Logger,
@@ -105,6 +106,7 @@ import {
   filterFigureResultsInDocument,
   withoutFigures,
 } from "../../../agents/figures/services/figure.result.access";
+import { filterUnreadableRecordsInDocument } from "../../assistant-message/services/linked.record.access";
 import { ResponseLanguageService } from "../../user/services/response-language.service";
 
 /**
@@ -1017,6 +1019,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
         AssistantMessageDescriptor.model,
         outcome.assistantMessage,
       );
+      await this.filterForReader(document);
       await this.webSocketService.sendMessageToUser(userId, "assistant:message", document);
     } catch (err) {
       this.assistantLogger.warn(
@@ -1138,7 +1141,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
    */
   async findById(params: { id: string }): Promise<JsonApiSingleDocument> {
     const document = await super.findById(params);
-    await this.filterFigures(document);
+    await this.filterForReader(document);
     return document;
   }
 
@@ -1147,11 +1150,16 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     params: Parameters<AbstractService<Assistant, typeof AssistantDescriptor.relationships>["find"]>[0],
   ): Promise<JsonApiListDocument> {
     const document = await super.find(params);
-    await this.filterFigures(document);
+    await this.filterForReader(document);
     return document;
   }
 
-  private async filterFigures(document: JsonApiSingleDocument | JsonApiListDocument): Promise<void> {
+  /**
+   * Drops from a built document what the reader may not see today. Public for the approval endpoint:
+   * a paused run can cite records it read days earlier.
+   */
+  async filterForReader(document: JsonApiSingleDocument | JsonApiListDocument): Promise<void> {
+    await filterUnreadableRecordsInDocument(document, this.entityServices);
     await filterFigureResultsInDocument(document, (moduleId) =>
       this.jsonApiService.fieldAccessResolver.allows({ moduleId, action: "read" }),
     );
@@ -1185,7 +1193,7 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
     });
 
     const document = await this.jsonApiService.buildList(AssistantDescriptor.model, data, paginator);
-    await this.filterFigures(document);
+    await this.filterForReader(document);
     return document;
   }
 
@@ -1421,7 +1429,23 @@ export class AssistantService extends AbstractService<Assistant, typeof Assistan
       throw new ForbiddenException("You cannot bind an assistant to this resource.");
     }
 
+    await this.assertBindable({ ...boundContent, label: model.labelName });
     return model.labelName;
+  }
+
+  /**
+   * The thread will return the bound record, so the caller must be able to read it: its own service
+   * answers (company, permissions, the entity's read rule), and an unreadable record looks like a
+   * missing one. A type with no registered service still has to belong to the caller's company.
+   */
+  private async assertBindable(params: { type: string; id: string; label: string }): Promise<void> {
+    const service = this.entityServices.get(params.type);
+    if (!service) {
+      await (this.repository as AssistantRepository).assertBindTarget({ label: params.label, id: params.id });
+      return;
+    }
+    const readable = await service.findReadableIds({ ids: [params.id] });
+    if (!readable.includes(params.id)) throw new NotFoundException("The assistant's bound content was not found.");
   }
 
   private toContentScope(boundContent?: { type: string; id: string }): {

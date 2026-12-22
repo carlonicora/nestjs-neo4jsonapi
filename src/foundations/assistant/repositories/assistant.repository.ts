@@ -61,6 +61,11 @@ export class AssistantRepository extends AbstractRepository<Assistant, typeof As
     });
   }
 
+  /** Throws unless the target exists in the caller's company: `bindContent` is a hand-written relationship write. */
+  async assertBindTarget(params: { label: string; id: string }): Promise<void> {
+    await this.neo4j.validateRelatedNodes({ nodes: [params] });
+  }
+
   /**
    * Override delete to cascade through HAS_MESSAGE children so that
    * `AssistantMessage` nodes (and their REFERENCES edges) are removed with

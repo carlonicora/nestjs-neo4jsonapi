@@ -272,4 +272,28 @@ describe("AbstractRepository reads — path rule", () => {
     const { repo } = buildSut(companyDescriptor, { readOne: () => (call++ === 0 ? null : { id: "e-1" }) });
     await expect(repo.findById({ id: "e-1" })).rejects.toBeInstanceOf(HttpException);
   });
+
+  it("findReadableIds: company, the entity's own rule and the related permission rule", async () => {
+    const { repo, neo4j, securityService } = buildSut(companyDescriptor);
+    (securityService.userHasAccess as any).mockReturnValue("WITH exam WHERE OWN_RULE");
+    (securityService.recordAccess as any).mockImplementation((params: any) => (params.related ? "RELATED" : "OPEN"));
+    (neo4j as any).readScalars = vi.fn(async ({ map }: any) => [map({ id: "e-1" })]);
+
+    await expect(repo.findReadableIds({ ids: ["e-1", "e-2"] })).resolves.toEqual(["e-1"]);
+
+    const call = (neo4j as any).readScalars.mock.calls[0][0];
+    const cypher = squash(call.query);
+    expect(cypher).toContain("WHERE ($companyId IS NULL OR EXISTS {");
+    expect(cypher).toMatch(
+      /WITH exam WHERE OWN_RULE WITH exam WHERE exam\.id IN \$ids AND RELATED RETURN DISTINCT exam\.id AS id$/,
+    );
+    expect(call.queryParams).toMatchObject({ companyId: "c-1", currentUserId: "u-1", ids: ["e-1", "e-2"] });
+  });
+
+  it("findReadableIds with no id reads nothing", async () => {
+    const { repo, neo4j } = buildSut(companyDescriptor);
+    (neo4j as any).readScalars = vi.fn();
+    await expect(repo.findReadableIds({ ids: [] })).resolves.toEqual([]);
+    expect((neo4j as any).readScalars).not.toHaveBeenCalled();
+  });
 });

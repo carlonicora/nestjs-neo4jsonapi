@@ -131,6 +131,9 @@ export class AssistantActionController {
 
     const document: any = await this.jsonApi.buildSingle(AssistantMessageDescriptor.model, assistantMessage);
     const actionDocument: any = await this.jsonApi.buildSingle(AssistantActionDescriptor.model, action);
+    // Before the merge: the filter drops from `included` whatever its own primary resource does not reach.
+    await this.assistants.filterForReader(document);
+    await this.assistants.filterForReader(actionDocument);
 
     // Merge the resolved action into `included`, deduping by (type,id) and
     // never echoing the primary message resource back into `included`.

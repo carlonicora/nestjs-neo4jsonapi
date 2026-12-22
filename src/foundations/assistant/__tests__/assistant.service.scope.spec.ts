@@ -158,7 +158,14 @@ describe("AssistantService — project binding, mentions and pinned focus", () =
     } as any;
 
     const entityServices = {
-      get: vi.fn(() => ({ findRecordById: vi.fn(async ({ id }: any) => ({ id, name: `${id}-name` })) })),
+      get: vi.fn((type: string) =>
+        type === "unserved"
+          ? undefined
+          : {
+              findRecordById: vi.fn(async ({ id }: any) => ({ id, name: `${id}-name` })),
+              findReadableIds: vi.fn(async ({ ids }: any) => ids.filter((id: string) => !id.startsWith("hidden"))),
+            },
+      ),
     } as any;
 
     const assistantActions = { createPendingAction: vi.fn() } as any;
@@ -430,6 +437,47 @@ describe("AssistantService — project binding, mentions and pinned focus", () =
       expect(bindGuard.canBind).toHaveBeenCalledWith({ type: "projects", id: "proj-1", userId: "u", companyId: "c" });
       expect(repo.bindContent).not.toHaveBeenCalled();
       // A refused bind must not leave an unbound thread behind.
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each(["createWithFirstMessage", "createWithFirstMessageOperator"] as const)(
+      "%s: a record the caller cannot read answers 404 and creates no thread",
+      async (method) => {
+        const { service, repo } = buildSut();
+        const create = vi.spyOn(service as any, "createFromDTO").mockResolvedValue(undefined);
+
+        const error: any = await service[method]({
+          companyId: "c",
+          userId: "u",
+          firstMessage: "hello",
+          boundContent: { type: "projects", id: "hidden-1" },
+        }).then(
+          () => undefined,
+          (err: unknown) => err,
+        );
+
+        expect(error?.getStatus()).toBe(404);
+        expect(create).not.toHaveBeenCalled();
+        expect(repo.bindContent).not.toHaveBeenCalled();
+      },
+    );
+
+    it("a type with no registered service must still belong to the caller's company", async () => {
+      modelRegistry.register({ nodeName: "unserved", labelName: "Unserved", type: "unserved" } as any);
+      const { service, repo } = buildSut();
+      const create = vi.spyOn(service as any, "createFromDTO").mockResolvedValue(undefined);
+      repo.assertBindTarget = vi.fn().mockRejectedValue(new Error("One or more related nodes do not exist"));
+
+      await expect(
+        service.createWithFirstMessage({
+          companyId: "c",
+          userId: "u",
+          firstMessage: "hello",
+          boundContent: { type: "unserved", id: "x-1" },
+        }),
+      ).rejects.toThrow(/do not exist/);
+
+      expect(repo.assertBindTarget).toHaveBeenCalledWith({ label: "Unserved", id: "x-1" });
       expect(create).not.toHaveBeenCalled();
     });
 

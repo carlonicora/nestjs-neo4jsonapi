@@ -239,6 +239,8 @@ describe("NotificationRepository", () => {
       expect(mockQuery.queryParams.notificationId).toBe(TEST_IDS.notificationId1);
       expect(mockQuery.queryParams.userId).toBe(TEST_IDS.userId);
       expect(mockQuery.query).toContain("id: $notificationId");
+      // Only its recipient: another user's id matches nothing.
+      expect(mockQuery.query).toContain("MATCH (notification)-[:TRIGGERED_FOR]->(user:User {id: $userId})");
       expect(result).toEqual(MOCK_NOTIFICATION);
     });
 
@@ -279,9 +281,11 @@ describe("NotificationRepository", () => {
       neo4jService.initQuery.mockReturnValue(mockQuery);
       neo4jService.writeOne.mockResolvedValue(undefined);
 
-      await repository.archive({ notificationId: TEST_IDS.notificationId1 });
+      await repository.archive({ notificationId: TEST_IDS.notificationId1, userId: TEST_IDS.userId });
 
       expect(mockQuery.queryParams.notificationId).toBe(TEST_IDS.notificationId1);
+      expect(mockQuery.queryParams.userId).toBe(TEST_IDS.userId);
+      expect(mockQuery.query).toContain("MATCH (notification)-[:TRIGGERED_FOR]->(user:User {id: $userId})");
       expect(mockQuery.query).toContain("SET notification.isArchived = true");
       expect(mockQuery.query).toContain("notification.updatedAt = datetime()");
       expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);

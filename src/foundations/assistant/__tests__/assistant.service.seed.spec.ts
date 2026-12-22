@@ -124,7 +124,10 @@ describe("AssistantService — seed contexts", () => {
     } as any;
 
     const entityServices = {
-      get: vi.fn(() => ({ findRecordById: vi.fn(async ({ id }: any) => ({ id, name: `${id}-name` })) })),
+      get: vi.fn(() => ({
+        findRecordById: vi.fn(async ({ id }: any) => ({ id, name: `${id}-name` })),
+        findReadableIds: vi.fn(async ({ ids }: any) => ids),
+      })),
     } as any;
 
     const assistantActions = { createPendingAction: vi.fn() } as any;

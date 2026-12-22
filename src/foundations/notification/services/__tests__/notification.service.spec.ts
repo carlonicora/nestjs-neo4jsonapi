@@ -279,11 +279,12 @@ describe("NotificationServices", () => {
       notificationRepository.archive.mockResolvedValue(undefined);
 
       // Act
-      await service.archive({ notificationId: TEST_IDS.notificationId1 });
+      await service.archive({ notificationId: TEST_IDS.notificationId1, userId: TEST_IDS.userId });
 
       // Assert
       expect(notificationRepository.archive).toHaveBeenCalledWith({
         notificationId: TEST_IDS.notificationId1,
+        userId: TEST_IDS.userId,
       });
     });
 
@@ -292,7 +293,9 @@ describe("NotificationServices", () => {
       notificationRepository.archive.mockRejectedValue(new Error("Archive failed"));
 
       // Act & Assert
-      await expect(service.archive({ notificationId: TEST_IDS.notificationId1 })).rejects.toThrow("Archive failed");
+      await expect(
+        service.archive({ notificationId: TEST_IDS.notificationId1, userId: TEST_IDS.userId }),
+      ).rejects.toThrow("Archive failed");
     });
   });
 

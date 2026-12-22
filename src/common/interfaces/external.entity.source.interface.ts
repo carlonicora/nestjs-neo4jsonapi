@@ -5,6 +5,9 @@ import type { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../../
  * implements when its records live outside the app database (for example a
  * corpus served over HTTP).
  *
+ * `AbstractService.findReadableIds` answers every id for such a service. One whose records are not
+ * readable by everyone MUST override it: the assistant asks it before showing a cited or bound record.
+ *
  * Every hook is optional and discovered on the registered service instance
  * (`EntityServiceRegistry.get(type)`). A service that implements none of them
  * behaves exactly as before.

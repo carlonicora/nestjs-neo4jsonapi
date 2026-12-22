@@ -396,6 +396,25 @@ describe("CacheService", () => {
 
       expect(mockRedisInstance.smembers).toHaveBeenCalledTimes(2);
     });
+
+    it("clears a cached list through a record it only includes", async () => {
+      mockRedisInstance.setex.mockResolvedValue("OK");
+      const members = new Map<string, string[]>();
+      mockPipeline.sadd.mockImplementation((key: string, value: string) => {
+        members.set(key, [...(members.get(key) ?? []), value]);
+        return mockPipeline;
+      });
+      mockRedisInstance.smembers.mockImplementation(async (key: string) => members.get(key) ?? []);
+
+      // A task's comments: the primary records are the comments, the task is in `included`.
+      await service.set("comments-of-task", {
+        data: [{ type: "task-comments", id: "c1", attributes: {} }],
+        included: [{ type: "tasks", id: "t1", attributes: {} }],
+      });
+      await service.invalidateByElements([{ type: "tasks", id: "t1" }]);
+
+      expect(mockPipeline.del).toHaveBeenCalledWith("comments-of-task");
+    });
   });
 
   describe("invalidateByType", () => {

@@ -103,7 +103,7 @@ export class NotificationServices extends AbstractService<Notification, typeof N
     }
   }
 
-  async archive(params: { notificationId: string }) {
-    await this.notificationRepository.archive({ notificationId: params.notificationId });
+  async archive(params: { notificationId: string; userId: string }) {
+    await this.notificationRepository.archive({ notificationId: params.notificationId, userId: params.userId });
   }
 }

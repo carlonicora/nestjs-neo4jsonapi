@@ -6,6 +6,9 @@ import { BlockNoteService } from "../../../../core/blocknote/services/blocknote.
 import { ToolFactory } from "../tool.factory";
 import { ExternalSourceUnavailableError } from "../../../../common/interfaces/external.entity.source.interface";
 
+/** The service of the record a traverse starts from: every id is readable. */
+const readableSource = { findRecordById: vi.fn(async ({ id }: { id: string }) => ({ id })) };
+
 describe("TraverseTool", () => {
   const formatter = new ToolFieldFormatterService(new BlockNoteService());
 
@@ -53,7 +56,7 @@ describe("TraverseTool", () => {
   };
   const factory: any = {
     resolveEntity: (t: string) => (t === "accounts" ? accounts : t === "orders" ? orders : { error: "nope" }),
-    resolveService: (t: string) => (t === "orders" ? targetSvc : undefined),
+    resolveService: (t: string) => (t === "orders" ? targetSvc : readableSource),
     capture: async (_r: any, fn: any, rec: any[]) => {
       const v = await fn();
       rec.push({});
@@ -70,6 +73,17 @@ describe("TraverseTool", () => {
       "## accounts\nA\nFields:\n- name (string) [filter O1]: Display name.\nRelationships:\n- orders -> orders (many): x",
     );
     expect(out.schema).toContain("- O1: eq, ne, in, like, isNull, isNotNull");
+  });
+
+  it("lists nothing from a record the user cannot read, with the message of an id that does not exist", async () => {
+    targetSvc.findRelatedRecordsByEdge.mockClear();
+    readableSource.findRecordById.mockResolvedValueOnce(null as any);
+    const tool = new TraverseTool(factory, {} as any, {} as any, {} as any, formatter, {} as any);
+    const out: any = await tool.invoke({ fromType: "accounts", fromId: "hidden", relationship: "orders" }, ctx, [
+      { tool: "describe_entity", input: { type: "accounts" }, durationMs: 0 },
+    ]);
+    expect(out).toEqual({ error: "No accounts with id hidden." });
+    expect(targetSvc.findRelatedRecordsByEdge).not.toHaveBeenCalled();
   });
 
   it("traverses via catalog edge spec and applies target-field filter + sort", async () => {
@@ -283,7 +297,7 @@ describe("TraverseTool", () => {
     };
     const reverseFactory: any = {
       resolveEntity: (t: string) => (t === "accounts" ? accountsWithReverse : orders),
-      resolveService: (t: string) => (t === "orders" ? reverseTargetSvc : undefined),
+      resolveService: (t: string) => (t === "orders" ? reverseTargetSvc : readableSource),
       capture: async (_r: any, fn: any, rec: any[]) => {
         const v = await fn();
         rec.push({});
@@ -372,7 +386,7 @@ describe("TraverseTool", () => {
     const f: any = {
       resolveEntity: (t: string) =>
         t === "boms" ? boms : t === "bom-entries" ? bomEntries : t === "items" ? items : { error: "nope" },
-      resolveService: (t: string) => (t === "bom-entries" ? targetSvcEntries : undefined),
+      resolveService: (t: string) => (t === "bom-entries" ? targetSvcEntries : readableSource),
       capture: async (_r: any, fn: any, rec: any[]) => {
         const v = await fn();
         rec.push({});
@@ -454,7 +468,7 @@ describe("TraverseTool", () => {
           : t === "accounts"
             ? { ...accounts, relationships: [] } // no keys needed on Account side
             : { error: "nope" },
-      resolveService: (t: string) => (t === "accounts" ? accountSvc : undefined),
+      resolveService: (t: string) => (t === "accounts" ? accountSvc : readableSource),
       capture: async (_r: any, fn: any, rec: any[]) => {
         const v = await fn();
         rec.push({});
@@ -510,7 +524,7 @@ describe("TraverseTool", () => {
     };
     const stagedFactory: any = {
       resolveEntity: (t: string) => (t === "accounts" ? stagedSource : t === "notes" ? notes : { error: "nope" }),
-      resolveService: (t: string) => (t === "notes" ? notesSvc : undefined),
+      resolveService: (t: string) => (t === "notes" ? notesSvc : readableSource),
       capture: async (_r: any, fn: any, rec: any[]) => {
         const v = await fn();
         rec.push({});
@@ -929,7 +943,7 @@ describe("TraverseTool — filter capabilities and generated", () => {
     new TraverseTool(
       {
         resolveEntity: (t: string) => (t === "laws" ? laws : judgements),
-        resolveService: (t: string) => (t === "judgements" ? targetSvc : undefined),
+        resolveService: (t: string) => (t === "judgements" ? targetSvc : readableSource),
         capture: async (_r: any, fn: any, rec: any[]) => {
           const v = await fn();
           rec.push({});

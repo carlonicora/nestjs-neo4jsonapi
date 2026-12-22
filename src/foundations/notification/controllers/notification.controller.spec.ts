@@ -47,9 +47,9 @@ describe("NotificationController", () => {
   const MOCK_NOTIFICATION_ID_2 = "550e8400-e29b-41d4-a716-446655440001";
   const MOCK_USER_ID = "660e8400-e29b-41d4-a716-446655440002";
 
+  // The token payload carries `userId`, never `id`.
   const mockUser = {
     userId: MOCK_USER_ID,
-    id: MOCK_USER_ID,
   };
 
   // A real request always carries the route params object
@@ -302,6 +302,7 @@ describe("NotificationController", () => {
 
       expect(notificationService.archive).toHaveBeenCalledWith({
         notificationId: MOCK_NOTIFICATION_ID,
+        userId: MOCK_USER_ID,
       });
     });
 

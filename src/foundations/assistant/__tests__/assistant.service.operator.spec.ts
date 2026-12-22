@@ -188,6 +188,7 @@ describe("AssistantService — operator turns", () => {
     const entityServices = {
       get: vi.fn((_type: string) => ({
         findRecordById: vi.fn(async ({ id }: any) => ({ id, name: `${id}-name` })),
+        findReadableIds: vi.fn(async ({ ids }: any) => ids),
       })),
     } as any;
 
@@ -216,6 +217,7 @@ describe("AssistantService — operator turns", () => {
       operator,
       clsService,
       graphCatalog,
+      entityServices,
       userModules,
       repo,
       jsonApi,
@@ -590,6 +592,26 @@ describe("AssistantService — operator turns", () => {
       expect(userId).toBe("u");
       expect(event).toBe("assistant:message");
       expect(payload).toBeDefined();
+    });
+
+    it("approve: the pushed message leaves out a cited record the reader has lost since the run paused", async () => {
+      const { service, webSocketService, jsonApi, entityServices } = buildSut();
+      jsonApi.buildSingle.mockResolvedValue({
+        data: {
+          type: "assistant-messages",
+          id: "m-1",
+          attributes: {},
+          relationships: { references: { data: [{ type: "tasks", id: "lost" }] } },
+        },
+        included: [{ type: "tasks", id: "lost", attributes: { name: "Secret" } }],
+      });
+      entityServices.get.mockReturnValue({ findReadableIds: vi.fn(async () => []) });
+
+      await service.resolveAction({ actionId: "act-1", approved: true });
+
+      const payload = (webSocketService.sendMessageToUser as any).mock.calls[0][2];
+      expect(payload.data.relationships.references.data).toEqual([]);
+      expect(payload.included).toEqual([]);
     });
 
     it("deny: transitions pending → denied, resumes with approved=false and never marks executed", async () => {

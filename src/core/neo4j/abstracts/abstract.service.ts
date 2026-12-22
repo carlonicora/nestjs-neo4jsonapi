@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { isExternalEntitySource } from "../../../common/interfaces/external.entity.source.interface";
 import { ClsService } from "nestjs-cls";
 import { stripRestrictedWrites } from "../../../common/helpers/strip-restricted-writes";
 import { DataModelInterface } from "../../../common/interfaces/datamodel.interface";
@@ -206,6 +207,16 @@ export abstract class AbstractService<
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The ids, of those given, whose record the current user may read (see `AbstractRepository.findReadableIds`).
+   * A service whose records live outside the app database (`ExternalEntitySource`) has nothing to ask
+   * there: its records are global reference data, readable by everyone who can reach the type.
+   */
+  async findReadableIds(params: { ids: string[] }): Promise<string[]> {
+    if (isExternalEntitySource(this)) return params.ids;
+    return this.repository.findReadableIds(params);
   }
 
   /**
