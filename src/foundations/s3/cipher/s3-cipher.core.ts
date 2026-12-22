@@ -12,7 +12,10 @@ import {
 } from "@aws-crypto/client-node";
 import { createHmac, hkdfSync, timingSafeEqual } from "crypto";
 import { Duplex } from "stream";
-import { ConfigS3EncryptionInterface } from "../../../config/interfaces/config.s3.interface";
+import {
+  ConfigS3EncryptionInterface,
+  ConfigS3EncryptionLabelsInterface,
+} from "../../../config/interfaces/config.s3.interface";
 
 /**
  * S3 cipher core — Nest-free so the sweep CLI can import it directly.
@@ -22,18 +25,66 @@ import { ConfigS3EncryptionInterface } from "../../../config/interfaces/config.s
  * in the decrypt keyring so rotation never strands old objects.
  */
 
+/** Library default metadata flag key. An app may set its own (`s3.encryption.labels.metadataKey`). */
 export const S3_ENCRYPTION_METADATA_KEY = "njaenc";
+/** Library default metadata flag value. An app may set its own (`s3.encryption.labels.metadataValue`). */
 export const S3_ENCRYPTION_METADATA_VALUE = "esdk-1";
+/** Library default encryption context. An app may set its own (`s3.encryption.labels.context`). */
 export const S3_ENCRYPTION_CONTEXT = { nja: "s3", v: "1" } as const;
 export const S3_OBJECT_TOKEN_TTL_SECONDS = 3600;
 
-const KEY_NAMESPACE = "nestjs-neo4jsonapi";
+export type S3EncryptionLabels = ConfigS3EncryptionLabelsInterface;
+
+/** The labels used when an app sets none (the 8.61.0 values). */
+export const DEFAULT_S3_ENCRYPTION_LABELS: Readonly<S3EncryptionLabels> = Object.freeze({
+  metadataKey: S3_ENCRYPTION_METADATA_KEY,
+  metadataValue: S3_ENCRYPTION_METADATA_VALUE,
+  context: Object.freeze({ ...S3_ENCRYPTION_CONTEXT }),
+  keyNamespace: "nestjs-neo4jsonapi",
+  signingKeyInfo: "nestjs-neo4jsonapi/s3-url-signing",
+  fallbackSigningKeyInfo: "nestjs-neo4jsonapi/s3-url-signing/jwt",
+});
+
 const FRAME_LENGTH = 65536;
 const SUITE_ID = AlgorithmSuiteIdentifier.ALG_AES256_GCM_IV12_TAG16_HKDF_SHA512_COMMIT_KEY;
-const SIGNING_KEY_INFO = "nestjs-neo4jsonapi/s3-url-signing";
-const FALLBACK_SIGNING_KEY_INFO = "nestjs-neo4jsonapi/s3-url-signing/jwt";
 /** A raw AES keyring's provider info is the key name followed by tag length (4), IV length (4) and IV (12). */
 const RAW_AES_PROVIDER_INFO_SUFFIX_BYTES = 20;
+
+/**
+ * The complete label set: each field of `labels` that is set wins over the library default.
+ * Throws on an empty string or an empty context, so a misconfigured app fails at boot.
+ */
+export function resolveS3EncryptionLabels(labels?: Partial<S3EncryptionLabels>): S3EncryptionLabels {
+  const resolved: S3EncryptionLabels = {
+    metadataKey: labels?.metadataKey ?? DEFAULT_S3_ENCRYPTION_LABELS.metadataKey,
+    metadataValue: labels?.metadataValue ?? DEFAULT_S3_ENCRYPTION_LABELS.metadataValue,
+    context: { ...(labels?.context ?? DEFAULT_S3_ENCRYPTION_LABELS.context) },
+    keyNamespace: labels?.keyNamespace ?? DEFAULT_S3_ENCRYPTION_LABELS.keyNamespace,
+    signingKeyInfo: labels?.signingKeyInfo ?? DEFAULT_S3_ENCRYPTION_LABELS.signingKeyInfo,
+    fallbackSigningKeyInfo: labels?.fallbackSigningKeyInfo ?? DEFAULT_S3_ENCRYPTION_LABELS.fallbackSigningKeyInfo,
+  };
+
+  for (const name of [
+    "metadataKey",
+    "metadataValue",
+    "keyNamespace",
+    "signingKeyInfo",
+    "fallbackSigningKeyInfo",
+  ] as const) {
+    if (typeof resolved[name] !== "string" || resolved[name].length === 0) {
+      throw new Error(`S3 encryption labels: "${name}" must be a non-empty string`);
+    }
+  }
+  const contextEntries = Object.entries(resolved.context);
+  if (contextEntries.length === 0) throw new Error(`S3 encryption labels: "context" must have at least one entry`);
+  for (const [name, value] of contextEntries) {
+    if (!name || typeof value !== "string" || value.length === 0) {
+      throw new Error(`S3 encryption labels: "context" entry "${name}" must be a non-empty string`);
+    }
+  }
+
+  return resolved;
+}
 
 export type S3CipherKey = { keyId: string; material: Buffer };
 export type S3CipherOptions = {
@@ -43,6 +94,8 @@ export type S3CipherOptions = {
   plaintextPrefixes: string[];
   /** JWT_SECRET; used to sign/verify object tokens when no `key` is configured. */
   fallbackSigningSecret?: string;
+  /** The app's encryption labels; omitted (or any field omitted), the library defaults apply. */
+  labels?: Partial<S3EncryptionLabels>;
 };
 export type S3ObjectTokenOp = "get" | "put";
 export type S3ObjectTokenPayload = {
@@ -134,16 +187,31 @@ export function parseS3CipherOptions(config: ConfigS3EncryptionInterface): S3Cip
     key,
     retiredKeys,
     plaintextPrefixes: splitList(config.plaintextPrefixes ?? ""),
+    labels: resolveS3EncryptionLabels(config.labels),
   };
 }
 
-export function isEncryptedObjectMetadata(metadata: Record<string, string> | undefined): boolean {
-  return metadata?.[S3_ENCRYPTION_METADATA_KEY] === S3_ENCRYPTION_METADATA_VALUE;
+/**
+ * True when the object metadata carries the encryption flag. Pass the app's labels
+ * (`s3.encryption.labels`); omitted, the library default flag is checked.
+ */
+export function isEncryptedObjectMetadata(
+  metadata: Record<string, string> | undefined,
+  labels?: Partial<S3EncryptionLabels>,
+): boolean {
+  const { metadataKey, metadataValue } = resolveS3EncryptionLabels(labels);
+  return metadata?.[metadataKey] === metadataValue;
 }
 
-function buildKeyring(key: S3CipherKey): RawAesKeyringNode {
+/** The metadata flag an encrypted object is written with, for the given labels (library default when omitted). */
+export function encryptedObjectMetadata(labels?: Partial<S3EncryptionLabels>): Record<string, string> {
+  const { metadataKey, metadataValue } = resolveS3EncryptionLabels(labels);
+  return { [metadataKey]: metadataValue };
+}
+
+function buildKeyring(key: S3CipherKey, keyNamespace: string): RawAesKeyringNode {
   return new RawAesKeyringNode({
-    keyNamespace: KEY_NAMESPACE,
+    keyNamespace,
     keyName: key.keyId,
     unencryptedMasterKey: new Uint8Array(key.material),
     wrappingSuite: RawAesWrappingSuiteIdentifier.AES256_GCM_IV12_TAG16_NO_PADDING,
@@ -160,7 +228,10 @@ class KeyIdRecordingKeyring extends KeyringNode {
   private asked = false;
   private unwrapped = false;
 
-  constructor(private readonly inner: KeyringNode) {
+  constructor(
+    private readonly inner: KeyringNode,
+    private readonly keyNamespace: string,
+  ) {
     super();
   }
 
@@ -174,7 +245,7 @@ class KeyIdRecordingKeyring extends KeyringNode {
   ): Promise<NodeDecryptionMaterial> {
     this.asked = true;
     for (const edk of encryptedDataKeys) {
-      if (edk.providerId !== KEY_NAMESPACE || !edk.rawInfo) continue;
+      if (edk.providerId !== this.keyNamespace || !edk.rawInfo) continue;
       const name = Buffer.from(edk.rawInfo.subarray(0, -RAW_AES_PROVIDER_INFO_SUFFIX_BYTES)).toString("utf8");
       if (name) this.storedKeyIds.push(name);
     }
@@ -189,12 +260,12 @@ class KeyIdRecordingKeyring extends KeyringNode {
   }
 }
 
-function deriveSigningKey(key: S3CipherKey): Buffer {
-  return Buffer.from(hkdfSync("sha256", key.material, "", SIGNING_KEY_INFO, 32));
+function deriveSigningKey(key: S3CipherKey, info: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", key.material, "", info, 32));
 }
 
-function deriveFallbackSigningKey(secret: string): Buffer {
-  return Buffer.from(hkdfSync("sha256", Buffer.from(secret, "utf8"), "", FALLBACK_SIGNING_KEY_INFO, 32));
+function deriveFallbackSigningKey(secret: string, info: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", Buffer.from(secret, "utf8"), "", info, 32));
 }
 
 /** Key carried by an api object URL (`…/s3/objects/<payload>.<sig>`), WITHOUT verifying it; undefined otherwise. */
@@ -270,8 +341,11 @@ function toNativeDuplex(
   return native;
 }
 
-function assertEncryptionContext(context: Record<string, string> | undefined): void {
-  for (const [name, value] of Object.entries(S3_ENCRYPTION_CONTEXT)) {
+function assertEncryptionContext(
+  expected: Readonly<Record<string, string>>,
+  context: Record<string, string> | undefined,
+): void {
+  for (const [name, value] of Object.entries(expected)) {
     if (context?.[name] !== value) {
       throw new Error(`S3 cipher: encryption context mismatch on "${name}"`);
     }
@@ -285,10 +359,14 @@ export class S3Cipher {
   /** Verification order: current key, retired keys, then the JWT_SECRET-derived key. */
   private readonly signingKeys: Buffer[];
   private readonly tokenSigningKey?: Buffer;
+  /** The labels this cipher writes and accepts (library defaults for any field the options omit). */
+  readonly labels: S3EncryptionLabels;
 
   constructor(private readonly options: S3CipherOptions) {
-    const current = options.key ? buildKeyring(options.key) : undefined;
-    const retired = options.retiredKeys.map(buildKeyring);
+    this.labels = resolveS3EncryptionLabels(options.labels);
+    const { keyNamespace, signingKeyInfo, fallbackSigningKeyInfo } = this.labels;
+    const current = options.key ? buildKeyring(options.key, keyNamespace) : undefined;
+    const retired = options.retiredKeys.map((key) => buildKeyring(key, keyNamespace));
 
     this.encryptKeyring = current;
     if (current) {
@@ -298,13 +376,25 @@ export class S3Cipher {
     }
 
     const fallbackSigningKey = options.fallbackSigningSecret
-      ? deriveFallbackSigningKey(options.fallbackSigningSecret)
+      ? deriveFallbackSigningKey(options.fallbackSigningSecret, fallbackSigningKeyInfo)
       : undefined;
     this.signingKeys = [
-      ...[...(options.key ? [options.key] : []), ...options.retiredKeys].map(deriveSigningKey),
+      ...[...(options.key ? [options.key] : []), ...options.retiredKeys].map((key) =>
+        deriveSigningKey(key, signingKeyInfo),
+      ),
       ...(fallbackSigningKey ? [fallbackSigningKey] : []),
     ];
-    this.tokenSigningKey = options.key ? deriveSigningKey(options.key) : fallbackSigningKey;
+    this.tokenSigningKey = options.key ? deriveSigningKey(options.key, signingKeyInfo) : fallbackSigningKey;
+  }
+
+  /** True when the object metadata carries this cipher's encryption flag. */
+  isEncryptedMetadata(metadata: Record<string, string> | undefined): boolean {
+    return metadata?.[this.labels.metadataKey] === this.labels.metadataValue;
+  }
+
+  /** The metadata flag an object encrypted by this cipher is written with. */
+  encryptedMetadata(): Record<string, string> {
+    return { [this.labels.metadataKey]: this.labels.metadataValue };
   }
 
   get enabled(): boolean {
@@ -323,21 +413,21 @@ export class S3Cipher {
   async encrypt(plaintext: Buffer): Promise<Buffer> {
     const { result } = await this.client.encrypt(this.requireEncryptKeyring(), plaintext, {
       suiteId: SUITE_ID,
-      encryptionContext: { ...S3_ENCRYPTION_CONTEXT },
+      encryptionContext: { ...this.labels.context },
       frameLength: FRAME_LENGTH,
     });
     return Buffer.from(result);
   }
 
   async decrypt(ciphertext: Buffer): Promise<Buffer> {
-    const keyring = new KeyIdRecordingKeyring(this.requireDecryptKeyring());
+    const keyring = new KeyIdRecordingKeyring(this.requireDecryptKeyring(), this.labels.keyNamespace);
     let result: Awaited<ReturnType<typeof this.client.decrypt>>;
     try {
       result = await this.client.decrypt(keyring, ciphertext);
     } catch (error) {
       throw keyring.translate(error as Error);
     }
-    assertEncryptionContext(result.messageHeader.encryptionContext);
+    assertEncryptionContext(this.labels.context, result.messageHeader.encryptionContext);
     return Buffer.from(result.plaintext);
   }
 
@@ -345,21 +435,21 @@ export class S3Cipher {
     return toNativeDuplex(
       this.client.encryptStream(this.requireEncryptKeyring(), {
         suiteId: SUITE_ID,
-        encryptionContext: { ...S3_ENCRYPTION_CONTEXT },
+        encryptionContext: { ...this.labels.context },
         frameLength: FRAME_LENGTH,
       }) as unknown as Duplex,
     );
   }
 
   decryptStream(): Duplex {
-    const keyring = new KeyIdRecordingKeyring(this.requireDecryptKeyring());
+    const keyring = new KeyIdRecordingKeyring(this.requireDecryptKeyring(), this.labels.keyNamespace);
     const stream = this.client.decryptUnsignedMessageStream(keyring) as unknown as Duplex;
     const native = toNativeDuplex(
       stream,
       (fail) =>
         stream.once("MessageHeader", (header: { encryptionContext?: Record<string, string> }) => {
           try {
-            assertEncryptionContext(header?.encryptionContext);
+            assertEncryptionContext(this.labels.context, header?.encryptionContext);
           } catch (error) {
             fail(error as Error);
           }

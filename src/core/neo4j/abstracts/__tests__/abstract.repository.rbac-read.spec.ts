@@ -180,6 +180,38 @@ describe("AbstractRepository reads — path rule", () => {
     expect(securityService.recordAccess).toHaveBeenCalledTimes(1);
   });
 
+  it("_validateForbidden probes the caller's company only, so another company's record is not found", async () => {
+    const probes: any[] = [];
+    let call = 0;
+    const { repo } = buildSut(companyDescriptor, {
+      readOne: (q: any) => {
+        if (call++ === 0) return null; // the filtered read
+        probes.push(q);
+        return null; // the company-bound probe: the id exists only in another company
+      },
+    });
+    await expect(repo.findById({ id: "e-other" })).resolves.toBeNull();
+    expect(probes).toHaveLength(1);
+    expect(squash(probes[0].query)).toMatch(/^MATCH \(company:Company \{id: \$companyId\}\) MATCH \(exam:Exam/);
+    expect(probes[0].queryParams).toMatchObject({ companyId: "c-1", currentUserId: null, searchValue: "e-other" });
+  });
+
+  it("_validateForbidden with no company in the context probes every company", async () => {
+    const probes: any[] = [];
+    let call = 0;
+    const { repo } = buildSut(companyDescriptor, {
+      readOne: (q: any) => {
+        if (call++ === 0) return null;
+        probes.push(q);
+        return { id: "e-1" };
+      },
+    });
+    (repo as any).clsService = { get: () => undefined, has: () => false };
+    await expect(repo.findById({ id: "e-1" })).rejects.toMatchObject({ status: 403 });
+    expect(probes[0].query).not.toContain("MATCH (company:Company");
+    expect(probes[0].queryParams.companyId).toBeNull();
+  });
+
   it("_validateForbidden answers null when the record does not exist", async () => {
     const { repo } = buildSut(companyDescriptor, { readOne: () => null });
     await expect(repo.findById({ id: "missing" })).resolves.toBeNull();

@@ -11,6 +11,7 @@ import { ConfigPromptsInterface } from "./interfaces/config.prompts.interface";
 import { ConfigResponderInterface } from "./interfaces/config.responder.interface";
 import { ConfigSummariserInterface } from "./interfaces/config.summariser.interface";
 import { AiTierConfig, AudioTierConfig } from "./interfaces/config.ai.interface";
+import { ConfigS3EncryptionLabelsInterface } from "./interfaces/config.s3.interface";
 import { OAuthScopeDefinition } from "../foundations/oauth/constants/oauth.scopes";
 
 /**
@@ -278,6 +279,17 @@ export interface BaseConfigOptions {
    * @default []
    */
   oauthScopes?: OAuthScopeDefinition[];
+
+  /**
+   * The app's own S3 encryption labels (metadata flag, encryption context, keyring
+   * namespace, object-link signing key infos). Exposed as `s3.encryption.labels`.
+   * Every field is optional; an omitted one keeps the library default. Set them in
+   * every process of the app (api, worker, CLIs) and never change them while
+   * encrypted objects or signed links exist: objects and links made under other
+   * labels are not recognised.
+   * @default the library labels (`DEFAULT_S3_ENCRYPTION_LABELS`)
+   */
+  s3EncryptionLabels?: Partial<ConfigS3EncryptionLabelsInterface>;
 }
 
 /**
@@ -430,6 +442,7 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
         key: process.env.S3_ENCRYPTION_KEY || "",
         retiredKeys: process.env.S3_ENCRYPTION_RETIRED_KEYS || "",
         plaintextPrefixes: process.env.S3_ENCRYPTION_PLAINTEXT_PREFIXES || "",
+        ...(options?.s3EncryptionLabels ? { labels: { ...options.s3EncryptionLabels } } : {}),
       },
       uploadMaxBytes: parseInt(process.env.S3_UPLOAD_MAX_BYTES || "104857600"),
     },

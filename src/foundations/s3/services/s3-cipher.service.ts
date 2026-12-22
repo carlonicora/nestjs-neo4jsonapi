@@ -40,6 +40,16 @@ export class S3CipherService {
     return this.cipher.shouldEncrypt(key);
   }
 
+  /** True when the object metadata carries the app's encryption flag (`s3.encryption.labels`). */
+  isEncryptedMetadata(metadata: Record<string, string> | undefined): boolean {
+    return this.cipher.isEncryptedMetadata(metadata);
+  }
+
+  /** The metadata flag an encrypted object is written with (`s3.encryption.labels`). */
+  encryptedMetadata(): Record<string, string> {
+    return this.cipher.encryptedMetadata();
+  }
+
   encrypt(plaintext: Buffer): Promise<Buffer> {
     return this.cipher.encrypt(plaintext);
   }

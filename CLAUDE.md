@@ -99,6 +99,10 @@ Off by default; an app with it off behaves exactly as before. Switch it on in `b
 - **Before switching on**, the app must: seed a `(Module)` node for every section its mounted controllers reference (including the `CoreModuleId` ones); declare a section on every session-guarded write route; give every role, the platform Administrator included, its grants in the `RbacMatrix` (the reconciler writes Administrator edges only while the gate is on).
 - `RbacPermissionService.can()` delegates to the same resolver while the gate is on, so tool calls and HTTP routes never disagree.
 
+### S3 encryption labels
+
+The S3 metadata flag, encryption context, keyring namespace and object-link signing key infos are per-app labels: `createBaseConfig({ s3EncryptionLabels })` → `s3.encryption.labels`, each field optional with the library default (`DEFAULT_S3_ENCRYPTION_LABELS`). Never read the label constants (`S3_ENCRYPTION_METADATA_KEY`, `S3_ENCRYPTION_CONTEXT`, ...) to check or write an object: they are only the defaults. Use `S3CipherService.isEncryptedMetadata` / `encryptedMetadata` (or `S3Cipher`'s, outside Nest). No app-specific label value belongs in the library. Full text in README.md ("S3 Encryption").
+
 ### Projections, field restriction, return statement params, schema migrations
 
 Full text in README.md ("Projections", "Field-level restriction", "Return statement parameters", "Migrations").

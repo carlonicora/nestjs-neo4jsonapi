@@ -13,6 +13,7 @@ A comprehensive NestJS foundation package providing JSON:API compliant APIs, Neo
 - [Required Configuration Files](#required-configuration-files)
 - [Core Modules](#core-modules)
 - [Health Check Endpoints](#health-check-endpoints)
+- [S3 Encryption](#s3-encryption)
 - [Foundation Modules](#foundation-modules)
 - [AI Agents](#ai-agents)
 - [DRIFT Module (Advanced Semantic Search)](#drift-module-advanced-semantic-search)
@@ -327,6 +328,11 @@ S3_SECRET_ACCESS_KEY=
 S3_REGION=eu-west-1
 # Signed read links stay identical for this many seconds so image caches can hit; keep it at most 604800 minus the longest ttl
 S3_SIGNING_WINDOW_SECONDS=3600
+# Object encryption (optional, see "S3 Encryption")
+S3_ENCRYPTION_ENABLED=false
+S3_ENCRYPTION_KEY=           # <keyId>:<base64 of 32 bytes>
+S3_ENCRYPTION_RETIRED_KEYS=  # comma-separated <keyId>:<base64>, decrypt only
+S3_ENCRYPTION_PLAINTEXT_PREFIXES=  # comma-separated key prefixes stored as plaintext
 
 # Email (supports: sendgrid, smtp, brevo)
 EMAIL_PROVIDER=sendgrid
@@ -773,6 +779,52 @@ The library includes 19 core infrastructure modules:
 | `MigratorModule`  | Database migrations (see [Migrations](#migrations)) |
 | `AppModeModule`   | Application mode (API/Worker)                    |
 | `HealthModule`    | Health check endpoints for liveness/readiness    |
+
+## S3 Encryption
+
+With `S3_ENCRYPTION_ENABLED=true`, `S3Service` encrypts every object outside `S3_ENCRYPTION_PLAINTEXT_PREFIXES`
+with the AWS Encryption SDK (a fresh data key per object, wrapped by `S3_ENCRYPTION_KEY`; retired keys stay in
+the decrypt keyring), flags it in the object metadata, and decrypts on read only an object that carries the flag.
+Object links (`…/s3/objects/<token>`) are signed with a key derived from the encryption key, or from `JWT_SECRET`
+when no encryption key is set.
+
+### Encryption labels
+
+Every object and link carries names that identify the app's data format:
+
+| Label | Used for | Library default |
+| ----- | -------- | --------------- |
+| `metadataKey` / `metadataValue` | the metadata flag that marks an encrypted object | `njaenc` / `esdk-1` |
+| `context` | the encryption context written into, and checked on, every message | `{ nja: "s3", v: "1" }` |
+| `keyNamespace` | the raw AES keyring namespace (the data key's provider id) | `nestjs-neo4jsonapi` |
+| `signingKeyInfo` | HKDF info of the link-signing key derived from the encryption key | `nestjs-neo4jsonapi/s3-url-signing` |
+| `fallbackSigningKeyInfo` | HKDF info of the link-signing key derived from `JWT_SECRET` | `nestjs-neo4jsonapi/s3-url-signing/jwt` |
+
+An object written under one set of labels is not recognised, and does not decrypt, under another; a link signed
+under one set does not verify under another. An app that sets nothing uses the library defaults. An app sets
+its own in code, through `createBaseConfig`, so every process built from the same config (api, worker) uses
+the same labels:
+
+```typescript
+createBaseConfig({
+  appName: "my-app",
+  // Any field left out keeps the library default.
+  s3EncryptionLabels: {
+    metadataKey: "myappenc",
+    context: { myapp: "s3", v: "1" },
+    keyNamespace: "my-app",
+    signingKeyInfo: "my-app/s3-url-signing",
+    fallbackSigningKeyInfo: "my-app/s3-url-signing/jwt",
+  },
+});
+```
+
+They land in `s3.encryption.labels`. Pick them once and never change them while encrypted objects or signed
+links exist. A script that builds the cipher outside Nest passes the same labels:
+`new S3Cipher(parseS3CipherOptions({ ...encryptionConfig, labels }))`, then `cipher.isEncryptedMetadata(metadata)`
+and `cipher.encryptedMetadata()`; the free `isEncryptedObjectMetadata(metadata, labels)` and
+`encryptedObjectMetadata(labels)` take them as their last argument. The exported `S3_ENCRYPTION_METADATA_KEY`,
+`S3_ENCRYPTION_METADATA_VALUE` and `S3_ENCRYPTION_CONTEXT` are the defaults, not the app's labels.
 
 ## Migrations
 

@@ -179,7 +179,9 @@ describe("AbstractRepository writes — path rule", () => {
     expect(squash(txRun.mock.calls[0][0])).toContain("AND /*rbac:Exam*/ (P)");
     expect(squash(txRun.mock.calls[0][0])).toContain("WHERE exam.id IN $ids RETURN exam.id AS id");
     expect(txRun.mock.calls[1][0]).toContain("/*rbac:Exam existence*/");
-    expect(txRun.mock.calls[1][1]).toMatchObject({ companyId: null, currentUserId: null, searchValue: "e-1" });
+    // The probe looks in the caller's company only: another company's record is not found (404).
+    expect(squash(txRun.mock.calls[1][0])).toMatch(/^MATCH \(company:Company \{id: \$companyId\}\) MATCH \(exam:Exam/);
+    expect(txRun.mock.calls[1][1]).toMatchObject({ companyId: "c-1", currentUserId: null, searchValue: "e-1" });
     expect(events).toContain("rollback");
     expect(events).not.toContain("commit");
     expect(neo4j.writeOne).not.toHaveBeenCalled();
@@ -359,7 +361,28 @@ describe("AbstractRepository writes — path rule", () => {
     expect(check.queryParams.ids).toEqual(["a", "b"]);
     const probe = neo4j.readScalars.mock.calls[1][0] as any;
     expect(probe.query).toContain("/*rbac:Exam existence*/");
-    expect(probe.queryParams).toMatchObject({ companyId: null, currentUserId: null, searchValue: "b" });
+    expect(squash(probe.query)).toMatch(/^MATCH \(company:Company \{id: \$companyId\}\) MATCH \(exam:Exam/);
+    expect(probe.queryParams).toMatchObject({ companyId: "c-1", currentUserId: null, searchValue: "b" });
+  });
+
+  it("assertRecordAccess: a record only another company holds is 404, never 403", async () => {
+    const { repo, neo4j } = buildSut(examDescriptor, ["Exam|update"]);
+    neo4j.readScalars.mockImplementationOnce(scalarIds([]) as any); // the rule hides it
+    neo4j.readScalars.mockImplementationOnce(scalarIds([]) as any); // the company-bound probe finds nothing
+    await expect(repo.assertRecordAccess({ ids: ["x-1"], action: "update" })).rejects.toMatchObject({ status: 404 });
+    const probe = neo4j.readScalars.mock.calls[1][0] as any;
+    expect(probe.queryParams.companyId).toBe("c-1");
+  });
+
+  it("assertRecordAccess with no company in the context probes every company", async () => {
+    const { repo, neo4j } = buildSut(examDescriptor, ["Exam|update"]);
+    (repo as any).clsService = { get: () => undefined, has: () => false };
+    neo4j.readScalars.mockImplementationOnce(scalarIds([]) as any);
+    neo4j.readScalars.mockImplementationOnce(scalarIds(["x-1"]) as any);
+    await expect(repo.assertRecordAccess({ ids: ["x-1"], action: "update" })).rejects.toMatchObject({ status: 403 });
+    const probe = neo4j.readScalars.mock.calls[1][0] as any;
+    expect(probe.query).not.toContain("MATCH (company:Company");
+    expect(probe.queryParams.companyId).toBeNull();
   });
 
   it("assertRecordAccess returns at once when recordAccessApplies is false", async () => {

@@ -46,3 +46,36 @@ describe("S3CipherService", () => {
     expect(service.verifyObjectToken(token, "get").e).toBe(2000000000);
   });
 });
+
+describe("S3CipherService — encryption labels", () => {
+  const KEY = "a:" + Buffer.alloc(32, 1).toString("base64");
+
+  it("uses the library flag when s3.encryption.labels is not set", async () => {
+    const service = await build(s3Config({ enabled: true, key: KEY }));
+    expect(service.encryptedMetadata()).toEqual({ njaenc: "esdk-1" });
+    expect(service.isEncryptedMetadata({ njaenc: "esdk-1" })).toBe(true);
+  });
+
+  it("uses s3.encryption.labels for the flag, the check, encryption and signing", async () => {
+    const labels = {
+      metadataKey: "appenc",
+      context: { app: "s3", v: "1" },
+      keyNamespace: "my-app",
+      signingKeyInfo: "my-app/s3-url-signing",
+    };
+    const custom = await build(s3Config({ enabled: true, key: KEY, labels }));
+    const standard = await build(s3Config({ enabled: true, key: KEY }));
+
+    expect(custom.encryptedMetadata()).toEqual({ appenc: "esdk-1" });
+    expect(custom.isEncryptedMetadata({ appenc: "esdk-1" })).toBe(true);
+    expect(custom.isEncryptedMetadata({ njaenc: "esdk-1" })).toBe(false);
+
+    const ciphertext = await custom.encrypt(Buffer.from("hello"));
+    expect(await custom.decrypt(ciphertext)).toEqual(Buffer.from("hello"));
+    await expect(standard.decrypt(ciphertext)).rejects.toThrow();
+
+    const token = custom.signObjectToken({ op: "get", key: "k" });
+    expect(custom.verifyObjectToken(token, "get").k).toBe("k");
+    expect(() => standard.verifyObjectToken(token, "get")).toThrow(/signature/);
+  });
+});

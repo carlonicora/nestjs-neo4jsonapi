@@ -20,6 +20,7 @@ import { ResolveEntityTool } from "./tools/resolve-entity.tool";
 import { SearchEntitiesTool } from "./tools/search-entities.tool";
 import { ToolFactory } from "./tools/tool.factory";
 import { TraverseTool } from "./tools/traverse.tool";
+import { FiguresModule } from "../figures/figures.module";
 
 /**
  * `@Global()` so the CORE layer can resolve `SCOPE_PREDICATE_SOURCE` without
@@ -31,7 +32,10 @@ import { TraverseTool } from "./tools/traverse.tool";
  */
 @Global()
 @Module({
-  imports: [LLMModule, BlockNoteModule],
+  // FiguresModule: CountRecordsTool injects FigureRegistry. Imported here, not only by AgentsModule,
+  // so an app that boots with `agents: false` but loads a module importing GraphModule still starts.
+  // FiguresModule imports nothing, so there is no cycle; with AgentsModule loaded it is the same global module.
+  imports: [LLMModule, BlockNoteModule, FiguresModule],
   providers: [
     GraphDescriptorRegistry,
     {
@@ -46,7 +50,7 @@ import { TraverseTool } from "./tools/traverse.tool";
     SearchEntitiesTool,
     ReadEntityTool,
     TraverseTool,
-    // Injects FigureRegistry from the global FiguresModule (AgentsModule imports both).
+    // Injects FigureRegistry from FiguresModule (imported above).
     CountRecordsTool,
     UserModulesRepository,
     GraphIndexManager,

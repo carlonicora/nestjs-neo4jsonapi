@@ -86,7 +86,11 @@ import { AppLoggingService } from "../../../../core/logging/services/logging.ser
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { S3CipherService } from "../s3-cipher.service";
-import { S3CipherKeyMissingError } from "../../cipher/s3-cipher.core";
+import {
+  encryptedObjectMetadata,
+  isEncryptedObjectMetadata,
+  S3CipherKeyMissingError,
+} from "../../cipher/s3-cipher.core";
 import { Global, Module } from "@nestjs/common";
 import { S3_KEY_ACCESS_POLICY, S3KeyAccessPolicy } from "../../../../common/interfaces/s3.key-access.policy.interface";
 import { S3ServiceModule } from "../../s3.service.module";
@@ -171,6 +175,8 @@ describe("S3Service", () => {
     enabled: false,
     canDecrypt: true,
     shouldEncrypt: vi.fn().mockReturnValue(false),
+    isEncryptedMetadata: vi.fn((metadata?: Record<string, string>) => isEncryptedObjectMetadata(metadata)),
+    encryptedMetadata: vi.fn(() => encryptedObjectMetadata()),
     encrypt: vi.fn(),
     decrypt: vi.fn(),
     encryptStream: vi.fn(),
@@ -719,6 +725,14 @@ describe("S3Service", () => {
         expect(mockUploadDone).toHaveBeenCalled();
       });
 
+      it("writes the flag the cipher's labels name", async () => {
+        cipher.encryptedMetadata.mockReturnValue({ appenc: "esdk-1" });
+
+        await service.uploadBufferWithKey({ buffer: PLAINTEXT, key: "docs/a.txt", contentType: "text/plain" });
+
+        expect(lastPutArgs().Metadata).toEqual({ appenc: "esdk-1" });
+      });
+
       it("writes plaintext without Metadata when shouldEncrypt is false", async () => {
         cipher.shouldEncrypt.mockReturnValue(false);
 
@@ -759,6 +773,23 @@ describe("S3Service", () => {
           if (method === "downloadFileBuffer") expect(result.contentType).toBe("text/plain");
         },
       );
+
+      it("reads the flag through the cipher's labels: an app flag decrypts, the library flag then does not", async () => {
+        const APP_FLAG = { appenc: "esdk-1" };
+        cipher.isEncryptedMetadata.mockImplementation(
+          (metadata?: Record<string, string>) => metadata?.appenc === "esdk-1",
+        );
+
+        mockS3Send.mockResolvedValue({ Body: s3Body(CIPHERTEXT), Metadata: APP_FLAG, ContentType: "text/plain" });
+        expect((await service.downloadFileAsBuffer({ key: "docs/a.txt" }))?.toString("utf-8")).toBe("hello world");
+        expect(cipher.isEncryptedMetadata).toHaveBeenCalledWith(APP_FLAG);
+        expect(cipher.decrypt).toHaveBeenCalledWith(CIPHERTEXT);
+
+        cipher.decrypt.mockClear();
+        mockS3Send.mockResolvedValue({ Body: s3Body(PLAINTEXT), Metadata: FLAG, ContentType: "text/plain" });
+        await service.downloadFileAsBuffer({ key: "docs/b.txt" });
+        expect(cipher.decrypt).not.toHaveBeenCalled();
+      });
 
       it("passes an unflagged object through without decrypting", async () => {
         mockS3Send.mockResolvedValue({ Body: s3Body(PLAINTEXT), ContentType: "text/plain" });

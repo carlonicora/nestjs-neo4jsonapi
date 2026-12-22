@@ -299,6 +299,26 @@ export abstract class AbstractRepository<
   }
 
   /**
+   * An existence probe (`_validateForbidden`, the write checks) bound to the caller's company, the
+   * way `initQuery()` binds it: a record of another company is not found (404, as a missing one),
+   * so the answer never tells the caller that an id exists in another company. Only a record the
+   * caller's company holds but the caller may not reach answers 403. With no company in the
+   * context (an automated job) or a Neo4jService that does not bind request context, the probe
+   * looks in every company, as `buildDefaultMatch` does for the same context.
+   */
+  private buildCompanyExistenceProbe(params: { searchField: string }): { query: string; companyId: string | null } {
+    const companyId: string | null =
+      this.neo4j.bindsRequestContext === false ? null : (this.clsService.get("companyId") ?? null);
+    return {
+      query: `
+        ${companyId ? `MATCH (company:Company {id: $companyId})` : ``}
+        ${this.buildExistenceMatch({ searchField: params.searchField })}
+      `,
+      companyId,
+    };
+  }
+
+  /**
    * `buildDefaultMatch` plus `existenceCheck`, set only through `buildExistenceMatch`: the rule is
    * skipped and the existence marker emitted.
    */
@@ -870,16 +890,15 @@ export abstract class AbstractRepository<
   }): Promise<T | null> {
     if (params.response) return params.response;
 
+    const probe = this.buildCompanyExistenceProbe({ searchField: params.searchField });
     const existsQuery = this.neo4j.initQuery({ serialiser: this.descriptor.model });
     existsQuery.queryParams = {
-      companyId: null,
+      companyId: probe.companyId,
       currentUserId: null,
       searchValue: params.searchValue,
       ...this.getPolyLabelParams(),
     };
-    existsQuery.query = `
-      ${this.buildExistenceMatch({ searchField: params.searchField })}
-    `;
+    existsQuery.query = probe.query;
     this.appendReturnStatement(existsQuery);
     const exists = await this.neo4j.readOne(existsQuery);
 
@@ -1657,7 +1676,8 @@ export abstract class AbstractRepository<
 
   /**
    * The before-check: every id must pass the `action` rule. An id that does not is 403 when the
-   * record exists anywhere (the existence probe, as `_validateForbidden`) and 404 otherwise.
+   * record exists in the caller's company (the existence probe, as `_validateForbidden`) and 404
+   * otherwise, a record of another company included.
    */
   private async checkRecordAccess(params: {
     ids: string[];
@@ -1670,9 +1690,10 @@ export abstract class AbstractRepository<
     if (missing.length === 0) return;
 
     for (const id of missing) {
+      const probe = this.buildCompanyExistenceProbe({ searchField: "id" });
       const found = await this.scalarIds({
-        query: `${this.buildExistenceMatch({ searchField: "id" })} RETURN ${nodeName}.id AS id`,
-        queryParams: { companyId: null, currentUserId: null, searchValue: id },
+        query: `${probe.query} RETURN ${nodeName}.id AS id`,
+        queryParams: { companyId: probe.companyId, currentUserId: null, searchValue: id, ...this.getPolyLabelParams() },
         tx: params.tx,
       });
       if (found.length > 0) throw new HttpException(`Forbidden`, HttpStatus.FORBIDDEN);

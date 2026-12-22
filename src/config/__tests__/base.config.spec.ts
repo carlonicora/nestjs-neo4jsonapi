@@ -445,6 +445,17 @@ describe("createBaseConfig — s3 signing window", () => {
   });
 });
 
+describe("createBaseConfig — s3 encryption labels", () => {
+  it("sets no labels when the app passes none (the cipher then uses the library defaults)", () => {
+    expect(createBaseConfig().s3.encryption.labels).toBeUndefined();
+  });
+
+  it("exposes the app's labels as s3.encryption.labels", () => {
+    const labels = { metadataKey: "appenc", context: { app: "s3", v: "1" }, keyNamespace: "my-app" };
+    expect(createBaseConfig({ s3EncryptionLabels: labels }).s3.encryption.labels).toEqual(labels);
+  });
+});
+
 /**
  * Coverage for the variables that moved into this file when the direct
  * `process.env` reads were removed from the services that used to own them.

@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
 import { AbstractRepository } from "../../../core/neo4j/abstracts/abstract.repository";
-import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
+import { Neo4jService, TransactionStatement } from "../../../core/neo4j/services/neo4j.service";
 import { SecurityService } from "../../../core/security/services/security.service";
+import { RbacSafeOverride } from "../../rbac/access/rbac-safe-override.decorator";
 import { Assistant, AssistantDescriptor } from "../entities/assistant";
 
 /**
@@ -67,20 +68,27 @@ export class AssistantRepository extends AbstractRepository<Assistant, typeof As
   }
 
   /**
-   * Override delete to cascade through HAS_MESSAGE children so that
-   * `AssistantMessage` nodes (and their REFERENCES edges) are removed with
-   * the parent Assistant. DETACH DELETE drops every relationship incident to
-   * the deleted nodes — including outgoing REFERENCES edges — without
-   * affecting the referenced domain entities.
+   * Deletes the Assistant through the generic delete (company scope and the record access rule
+   * for delete), with its `AssistantMessage` children removed first in the same transaction.
+   * DETACH DELETE drops every relationship incident to a message, including its outgoing
+   * REFERENCES edges, without affecting the referenced domain entities. Only delegates to `super`.
    */
-  async delete(params: { id: string }): Promise<void> {
-    await this.neo4j.writeOne({
-      query: `
-        MATCH (a:Assistant {id: $id})
-        OPTIONAL MATCH (a)-[:HAS_MESSAGE]->(m:AssistantMessage)
-        DETACH DELETE a, m
-      `,
-      queryParams: { id: params.id },
+  @RbacSafeOverride()
+  async delete(params: { id: string; companionStatements?: TransactionStatement[] }): Promise<void> {
+    await super.delete({
+      id: params.id,
+      companionStatements: [
+        {
+          // Scoped to the caller's company, as the generic delete's own match is.
+          query: `
+            MATCH (:Assistant {id: $id})-[:BELONGS_TO]->(:Company {id: $companyId})
+            MATCH (:Assistant {id: $id})-[:HAS_MESSAGE]->(m:AssistantMessage)
+            DETACH DELETE m
+          `,
+          params: { id: params.id, companyId: this.clsService.get("companyId") ?? null },
+        },
+        ...(params.companionStatements ?? []),
+      ],
     });
   }
 }

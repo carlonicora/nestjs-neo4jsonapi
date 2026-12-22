@@ -22,13 +22,7 @@ import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { S3Model } from "../../s3/entities/s3.model";
 import { S3_OBJECTS_SEGMENT, s3Meta } from "../../s3/entities/s3.meta";
-import {
-  S3_ENCRYPTION_METADATA_KEY,
-  S3_ENCRYPTION_METADATA_VALUE,
-  S3_OBJECT_TOKEN_TTL_SECONDS,
-  S3CipherKeyMissingError,
-  isEncryptedObjectMetadata,
-} from "../cipher/s3-cipher.core";
+import { S3_OBJECT_TOKEN_TTL_SECONDS, S3CipherKeyMissingError } from "../cipher/s3-cipher.core";
 import { S3CipherService } from "./s3-cipher.service";
 import { JsonApiSingleDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 import { S3_BODY_IDLE_TIMEOUT_MS, S3_REQUEST_HANDLER } from "../s3-request-handler";
@@ -64,7 +58,7 @@ export class S3Service {
 
   /** Object metadata flag for an encrypted write, or undefined when the key is stored as plaintext. */
   private _metadataFor(key: string): Record<string, string> | undefined {
-    return this.cipher.shouldEncrypt(key) ? { [S3_ENCRYPTION_METADATA_KEY]: S3_ENCRYPTION_METADATA_VALUE } : undefined;
+    return this.cipher.shouldEncrypt(key) ? this.cipher.encryptedMetadata() : undefined;
   }
 
   /** Body and metadata to write for `key`: ciphertext plus the flag when encrypting, the buffer untouched otherwise. */
@@ -93,7 +87,7 @@ export class S3Service {
 
   /** Decrypts the stored bytes when the object metadata (S3 `Metadata` / Azure `metadata`) carries the flag. */
   private async _readBody(key: string, metadata: Record<string, string> | undefined, bytes: Buffer): Promise<Buffer> {
-    if (!isEncryptedObjectMetadata(metadata)) return bytes;
+    if (!this.cipher.isEncryptedMetadata(metadata)) return bytes;
 
     this._assertCanDecrypt(key);
     try {
@@ -105,7 +99,7 @@ export class S3Service {
 
   /** Streaming counterpart of `_readBody`: a flagged object is piped through the cipher's decrypt stream. */
   private _readStream(key: string, metadata: Record<string, string> | undefined, stream: Readable): Readable {
-    if (!isEncryptedObjectMetadata(metadata)) return stream;
+    if (!this.cipher.isEncryptedMetadata(metadata)) return stream;
 
     this._assertCanDecrypt(key);
     const decrypting = this.cipher.decryptStream();
