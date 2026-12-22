@@ -1,3 +1,9 @@
+## [8.62.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.61.0...v8.62.0) (2026-12-22)
+
+### 🚀 Features
+
+* **s3:** each app can set its own S3 encryption labels (metadata flag, encryption context, keyring namespace, link signing infos) through createBaseConfig({ s3EncryptionLabels }), with the library labels as the default; a record of another company now answers 404 like a missing one, because the existence check of reads and writes looks only in the caller's company; deleting an assistant goes through the generic delete, so the company and the access rule apply, and its messages are removed in the same transaction; an app that boots without the AI agents now starts when it loads a module that imports GraphModule ([77d410b](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/77d410bf44407104baaddcf311cca68aef682d6f))
+
 ## [8.61.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.60.0...v8.61.0) (2026-12-22)
 
 ### 🚀 Features
