@@ -356,6 +356,53 @@ describe("EmailService", () => {
       );
     });
 
+    it("sends each attachment in the attachment field as a base64 item named by its filename", async () => {
+      await service.sendRendered({
+        to: "client@example.com",
+        subject: "S",
+        html: "<p>h</p>",
+        attachments: [
+          { filename: "a.pdf", content: Buffer.from("pdf-bytes"), contentType: "application/pdf" },
+          { filename: "b.txt", content: Buffer.from("text"), contentType: "text/plain" },
+        ],
+      });
+
+      expect(brevo.sendTransacEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attachment: [
+            { name: "a.pdf", content: Buffer.from("pdf-bytes").toString("base64") },
+            { name: "b.txt", content: Buffer.from("text").toString("base64") },
+          ],
+        }),
+      );
+    });
+
+    it("passes the attachments of a template email to Brevo", async () => {
+      await service.sendEmail(
+        "welcome",
+        {
+          to: "user@example.com",
+          attachments: [{ filename: "a.pdf", content: Buffer.from("x"), contentType: "application/pdf" }],
+        },
+        "en",
+      );
+
+      expect(brevo.sendTransacEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attachment: [{ name: "a.pdf", content: Buffer.from("x").toString("base64") }],
+        }),
+      );
+    });
+
+    it("leaves the attachment field out when there are no attachments", async () => {
+      await service.sendRendered({ to: "c@x.it", subject: "S", html: "<p>h</p>" });
+      await service.sendRendered({ to: "c@x.it", subject: "S", html: "<p>h</p>", attachments: [] });
+
+      expect(brevo.sendTransacEmail).toHaveBeenCalledTimes(2);
+      expect(brevo.sendTransacEmail.mock.calls[0][0]).not.toHaveProperty("attachment");
+      expect(brevo.sendTransacEmail.mock.calls[1][0]).not.toHaveProperty("attachment");
+    });
+
     it("should log and rethrow when Brevo rejects", async () => {
       const brevoError = Object.assign(new Error("Brevo rejected"), {
         statusCode: 400,

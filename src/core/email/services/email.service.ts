@@ -192,7 +192,7 @@ export class EmailService {
     try {
       const emailConfig = this.config.get<ConfigEmailInterface>("email");
       if (emailConfig.emailProvider === "brevo") {
-        await this.sendEmailWithBrevo(to, subject, html, replyTo, headers);
+        await this.sendEmailWithBrevo(to, subject, html, attachments, replyTo, headers);
       } else if (emailConfig.emailProvider === "sendgrid") {
         await this.sendEmailWithSendGrid(to, subject, html, attachments, replyTo, headers);
       } else {
@@ -208,6 +208,7 @@ export class EmailService {
     to: string | string[],
     subject: string,
     html: string,
+    attachments?: EmailAttachment[],
     replyTo?: string,
     headers?: Record<string, string>,
   ): Promise<void> {
@@ -222,6 +223,14 @@ export class EmailService {
         to: this.convertToEmailAddressArray(to),
         ...(replyTo ? { replyTo: this.convertToEmailAddressArray(replyTo)[0] } : {}),
         ...(headers ? { headers } : {}),
+        ...(attachments && attachments.length > 0
+          ? {
+              attachment: attachments.map((a) => ({
+                name: a.filename,
+                content: a.content.toString("base64"),
+              })),
+            }
+          : {}),
       });
     } catch (error) {
       this.logger.error("Error sending email via Brevo", error, "EmailService", {
