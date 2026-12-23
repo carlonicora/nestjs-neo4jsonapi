@@ -1,3 +1,9 @@
+## [8.62.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.62.0...v8.62.1) (2026-12-23)
+
+### 🐛 Bug Fixes
+
+* **email:** emails sent through Brevo now carry their attachments, for rendered and template emails alike; before, they were left out without an error ([952a8d5](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/952a8d5fef1fa2a99167890e8ce87d1757818a41))
+
 ## [8.62.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.61.0...v8.62.0) (2026-12-22)
 
 ### 🚀 Features
