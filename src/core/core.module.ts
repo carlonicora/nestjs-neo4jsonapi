@@ -17,6 +17,7 @@ import { validateJwtDurations } from "../config/jwt-durations";
 // Import all core modules
 import { BlockNoteModule } from "./blocknote/blocknote.module";
 import { CacheModule } from "./cache/cache.module";
+import { EncryptionModule } from "./encryption/encryption.module";
 import { HealthModule } from "./health/health.module";
 import { CorsModule } from "./cors/cors.module";
 import { EmailModule } from "./email/email.module";
@@ -78,6 +79,7 @@ function getCoreModules(queueIds: string[] = [], securityService?: Type<Security
     Neo4JModule,
     RedisModule,
     CacheModule,
+    EncryptionModule,
     // 3. Health module - needs Neo4j and Redis for health checks
     HealthModule,
     // 4. Queue module - uses ConfigService for Redis, explicit queue IDs for registration
@@ -103,6 +105,7 @@ function getCoreModuleExports() {
     Neo4JModule,
     RedisModule,
     CacheModule,
+    EncryptionModule,
     SecurityModule,
     EmailModule,
     CorsModule,

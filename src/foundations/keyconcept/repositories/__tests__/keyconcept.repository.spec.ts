@@ -56,6 +56,8 @@ const createMockAgentScopeFilter = () => ({
   current: vi.fn(() => undefined as any),
   build: vi.fn(() => ({ cypher: "", params: {}, applied: false })),
   predicate: vi.fn(() => null as any),
+  scopePredicate: vi.fn(() => null as any),
+  readRuleConjuncts: vi.fn(() => [] as string[]),
 });
 
 /**

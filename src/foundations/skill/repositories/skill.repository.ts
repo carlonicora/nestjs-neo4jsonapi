@@ -139,7 +139,7 @@ export class SkillRepository extends AbstractRepository<Skill, typeof SkillDescr
     } else {
       query.query += `
         ${this.buildDefaultMatch()}
-        ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+        ${this.buildAccessCheck()}
         WHERE ${notCopied}
         ${orderBy}
       `;

@@ -218,6 +218,11 @@ export abstract class AbstractRepository<
     }
   }
 
+  /** Whether this repository reads the records of `label` themselves, not a projection of them. */
+  owns(label: string): boolean {
+    return !!this.descriptor && !this.descriptor.isProjection && this.descriptor.model.labelName === label;
+  }
+
   /**
    * The request aliases initQuery() actually bound and a query may carry in a `WITH`: `company`
    * and `currentUser` when CLS holds them, none when the Neo4jService does not bind request
@@ -306,7 +311,7 @@ export abstract class AbstractRepository<
    * context (an automated job) or a Neo4jService that does not bind request context, the probe
    * looks in every company, as `buildDefaultMatch` does for the same context.
    */
-  private buildCompanyExistenceProbe(params: { searchField: string }): { query: string; companyId: string | null } {
+  protected buildCompanyExistenceProbe(params: { searchField: string }): { query: string; companyId: string | null } {
     const companyId: string | null =
       this.neo4j.bindsRequestContext === false ? null : (this.clsService.get("companyId") ?? null);
     return {
@@ -348,6 +353,17 @@ export abstract class AbstractRepository<
   protected buildUserHasAccess(): string {
     const { nodeName } = this.descriptor.model;
     return `WITH ${nodeName}`;
+  }
+
+  /**
+   * The access check of a read, always ending on a `WITH`, so the clause that follows (a filter's
+   * `WHERE`, an `ORDER BY`) has one to attach to. An automated job has no check: without the
+   * `WITH *` its filter would be a second `WHERE` right after the one of the match before it. It
+   * carries every variable and removes no row, and a read made by a user is built as before.
+   */
+  protected buildAccessCheck(): string {
+    const check = this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() });
+    return check?.trim() ? check : `WITH *`;
   }
 
   /**
@@ -1075,7 +1091,7 @@ export abstract class AbstractRepository<
     } else {
       query.query += `
       ${this.buildDefaultMatch()}
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       ${whereClause ? `WHERE ${whereClause}` : ""}
 
       ${orderByClause}
@@ -1127,7 +1143,7 @@ export abstract class AbstractRepository<
     const query = this.neo4j.initQuery({ serialiser: this.descriptor.model });
     query.query += `
       ${this.buildDefaultMatch()}
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       WITH ${nodeName}
       WHERE ${nodeName}.id IN $ids
       AND ${this.securityService.recordAccess({ label: labelName, alias: nodeName, action: "read", related: true })}
@@ -1154,7 +1170,7 @@ export abstract class AbstractRepository<
 
     query.query += `
       ${this.buildDefaultMatch()}
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       WHERE ${this.descriptor.model.nodeName}.id IN $ids
     `;
     this.appendReturnStatement(query);
@@ -1300,7 +1316,7 @@ export abstract class AbstractRepository<
       }
 
       query.query += `
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       ${whereClause ? `WHERE ${whereClause}` : ""}
 
       ${orderByClause}
@@ -1388,7 +1404,7 @@ export abstract class AbstractRepository<
     }
 
     query.query += `
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       ${filterResult.clause ? `WHERE ${filterResult.clause}` : ""}
 
       ${orderByClause}
@@ -1499,7 +1515,7 @@ export abstract class AbstractRepository<
         WHERE related.id = $aggregateRelatedId AND ${relatedRule}\n`;
     }
     query.query += `
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       ${whereClause ? `WHERE ${whereClause}` : ""}
     `;
 

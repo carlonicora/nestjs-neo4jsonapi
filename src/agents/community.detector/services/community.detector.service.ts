@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
+import { contentReadRuleRegistry } from "../../../common/registries/content-read-rule.registry";
 import { SCOPE_PREDICATE_SOURCE, ScopePredicateSource } from "../../../common/repositories/scope-predicate.source";
 import { COMMUNITY_SCOPE_FILTER, CommunityScopeFilterInterface } from "../../../common/tokens";
 import { AgentScope } from "../../../common/types/agent.scope";
@@ -191,6 +192,21 @@ export class CommunityDetectorService {
   }
 
   /**
+   * One condition on `data` per label kept out of communities (`excludeFromCommunities`). The read
+   * rule itself is never used here: a community has no reader to check it for.
+   */
+  private excludedLabelConditions(): string[] {
+    return contentReadRuleRegistry.communityExcludedLabels().map((label) => `NOT data:${label}`);
+  }
+
+  /** The conditions on `data`: the partition's predicate, if any, and the excluded labels. `""` with neither. */
+  private contentConditions(scopePredicate?: string): string {
+    const excluded = this.excludedLabelConditions();
+    if (excluded.length === 0) return scopePredicate ?? "";
+    return [...(scopePredicate ? [`(${scopePredicate})`] : []), ...excluded].join(" AND ");
+  }
+
+  /**
    * Count KeyConcepts for the current company
    */
   private async countKeyConceptsForCompany(scopeRoot?: AgentScope): Promise<number> {
@@ -198,10 +214,12 @@ export class CommunityDetectorService {
     const predicate = scopeRoot ? this.scopePredicates?.build({ alias: "data", scope: scopeRoot }) : undefined;
     if (scopeRoot && !predicate) return 0;
 
+    const conditions = this.contentConditions(predicate?.cypher);
+
     query.queryParams = { ...query.queryParams, ...(predicate?.params ?? {}) };
     query.query += `
       MATCH (company)<-[:BELONGS_TO]-(data)-[:HAS_CHUNK]->()-[:HAS_ATOMIC_FACT]->()-[:HAS_KEY_CONCEPT]->(kc:KeyConcept)
-      ${predicate ? `WHERE ${predicate.cypher}` : ""}
+      ${conditions ? `WHERE ${conditions}` : ""}
       RETURN count(DISTINCT kc) AS count
     `;
 
@@ -283,11 +301,9 @@ export class CommunityDetectorService {
       return false;
     }
 
-    const flat = predicate ? predicate.cypher.replace(/\s+/g, " ") : "";
-    const nodeWhere = predicate ? `WHERE ${flat}` : "";
-    const relWhere = predicate
-      ? `WHERE EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(data) WHERE ${flat} }`
-      : "";
+    const conditions = this.contentConditions(predicate?.cypher.replace(/\s+/g, " "));
+    const nodeWhere = conditions ? `WHERE ${conditions}` : "";
+    const relWhere = this.projectedRelationshipWhere({ conditions, scoped: !!predicate });
 
     // GDS cypher projection needs parameters passed via configuration
     // Path: Company <- BELONGS_TO - Content -> HAS_CHUNK -> Chunk -> HAS_ATOMIC_FACT -> AtomicFact -> HAS_KEY_CONCEPT -> KeyConcept
@@ -322,6 +338,26 @@ export class CommunityDetectorService {
     );
 
     return nodeCount > 0;
+  }
+
+  /**
+   * The `WHERE` on a projected KeyConceptRelationship, on one line and with no single quote (see
+   * `projectGraph`): some content that meets `conditions` must carry it.
+   *
+   * With an excluded label the content must also be this company's: the relationship node is shared
+   * across companies, so another company's content could otherwise vouch for one that here rests
+   * only on excluded content. With no scope root a relationship written before `OCCURS_IN` existed
+   * has no chunk and stays; with a root it is left out, since nothing says it belongs to the root.
+   */
+  private projectedRelationshipWhere(params: { conditions: string; scoped: boolean }): string {
+    if (!params.conditions) return "";
+    if (this.excludedLabelConditions().length === 0)
+      return `WHERE EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(data) WHERE ${params.conditions} }`;
+
+    const vouched = `EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(data)-[:BELONGS_TO]->(company) WHERE ${params.conditions} }`;
+    return params.scoped
+      ? `WHERE ${vouched}`
+      : `WHERE (NOT EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk) } OR ${vouched})`;
   }
 
   /**
@@ -573,9 +609,11 @@ export class CommunityDetectorService {
 
   /**
    * Incrementally assign KeyConcepts from a content to existing communities
-   * Called after document processing completes
+   * Called after document processing completes. Does nothing for a label kept out of communities.
    */
   async assignKeyConceptsToCommunities(contentId: string, label: string): Promise<void> {
+    if (contentReadRuleRegistry.communityExcludedLabels().includes(label)) return;
+
     this.logger.debug(`Assigning KeyConcepts from ${label}:${contentId} to communities`, "CommunityDetectorService");
 
     // Find KeyConcepts from this content that aren't in any community yet
@@ -628,9 +666,12 @@ export class CommunityDetectorService {
    * - If no communities exist: run full Louvain detection
    * - If communities exist: incrementally assign orphan KeyConcepts
    * With a scope filter bound, content whose scope root the filter rejects (or, with
-   * no scope root, whose company it rejects) is left out entirely.
+   * no scope root, whose company it rejects) is left out entirely. So is content of a label kept
+   * out of communities (`contentReadRuleRegistry`), before the filter is asked.
    */
   async detectAndAssignCommunities(contentId: string, label: string): Promise<void> {
+    if (contentReadRuleRegistry.communityExcludedLabels().includes(label)) return;
+
     if (this.scopeFilter) {
       const scopeRoot = await this.resolveScopeRootForContent(contentId, label);
       const groupable = scopeRoot

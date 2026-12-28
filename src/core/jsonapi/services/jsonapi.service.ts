@@ -166,10 +166,11 @@ export class JsonApiService implements OnApplicationBootstrap {
       data: undefined,
     };
 
-    // Add meta.total - check CLS first (auto-computed by Neo4jService), then paginator (manually set)
+    // Add meta.total - check CLS first (auto-computed by Neo4jService), then paginator (manually set).
+    // A list that drops rows after reading them has none: the total would count the dropped rows.
     const queryTotal = this.clsService?.get("queryTotal");
     const total = queryTotal ?? paginator?.total;
-    if (total !== undefined) {
+    if (total !== undefined && !paginator?.omitsTotal) {
       response.meta = { total };
     }
 

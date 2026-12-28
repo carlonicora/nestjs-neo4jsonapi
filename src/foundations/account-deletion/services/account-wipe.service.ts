@@ -4,6 +4,7 @@ import { ModuleRef } from "@nestjs/core";
 import { ConfigService } from "@nestjs/config";
 import { Queue } from "bullmq";
 import { ClsService } from "nestjs-cls";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { ConfigAuthInterface } from "../../../config/interfaces/config.auth.interface";
 import { QueueId } from "../../../config/enums/queue.id";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
@@ -99,6 +100,9 @@ export class AccountWipeService extends AbstractService<User, typeof UserDescrip
         `Deleting account ${userId}${wipedCompanyId ? ` with company ${wipedCompanyId}` : ""}`,
         "AccountWipeService",
       );
+
+      // Whoever registered for it acts before anything is removed; a throw fails the job
+      await deletionNoticeRegistry.notifyUserDeletion({ userId });
 
       // 1. App hook: the user's traces in companies that stay
       const handler = this.handler;

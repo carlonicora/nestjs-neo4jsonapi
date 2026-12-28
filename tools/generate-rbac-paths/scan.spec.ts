@@ -104,7 +104,7 @@ describe("scanDescriptorFolders", () => {
   });
 
   /**
-   * a360ai's portal descriptors reuse labels (Opportunity, Annotation, ...) with their own keys. The old
+   * An app's portal descriptors can reuse labels (Opportunity, Annotation, ...) with their own keys. The old
    * scan kept both and buildGraph let the last one win, so the result followed readdir order.
    */
   it("merges every descriptor of a label in one folder, the same whatever the file order", () => {
@@ -155,11 +155,11 @@ describe("scanDescriptorFolders", () => {
 
   /**
    * The serialiser emits a relationship under its `dtoKey` when one is declared, and the web model and
-   * nextjs-jsonapi web check looks it up under that name, case included (a360ai: Proceeding `user`
-   * has dtoKey "users", GoogleAccount `accessuser` has dtoKey "accessUsers").
+   * nextjs-jsonapi web check looks it up under that name, case included (for example, `user`
+   * has dtoKey "users", `accessuser` has dtoKey "accessUsers").
    */
   /**
-   * a360ai's portal Annotation is a projection (`isProjection: true`) that sends the JSON:API name
+   * A portal's Annotation can be a projection (`isProjection: true`) that sends the JSON:API name
    * "owner" to PortalUser while the owning Annotation sends it to User: the two cannot be merged, and a
    * record of the module is served through the owner, so the projection's relationships are not its keys.
    */

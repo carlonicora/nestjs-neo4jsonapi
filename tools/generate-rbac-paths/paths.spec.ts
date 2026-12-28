@@ -261,7 +261,7 @@ describe("regression guard", () => {
   });
 
   /**
-   * An app moving from a hand-written name-keyed map (a360ai: `annotation: [...]`) to the id-keyed one
+   * An app moving from a hand-written name-keyed map (`annotation: [...]`) to the id-keyed one
    * must still get a per-module comparison, not "every key disappeared".
    */
   it("matches old lower-cased name keys to the new id keys through the module id map", () => {

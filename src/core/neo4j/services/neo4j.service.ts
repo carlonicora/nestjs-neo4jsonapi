@@ -26,6 +26,7 @@ import { RbacAccessRegistry } from "../../../foundations/rbac/access/rbac-access
 import { JsonApiCursorInterface } from "../../jsonapi/interfaces/jsonapi.cursor.interface";
 import { AppLoggingService } from "../../logging/services/logging.service";
 import { EntityFactory } from "../factories/entity.factory";
+import { loggableQueryParams } from "../helpers/loggable-query-params";
 import { assertRbacMarked } from "./rbac-read-guard";
 
 const CYPHER_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -286,7 +287,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
         records: result.records,
       });
     } catch (error) {
-      this.logger.error(params.query, params.queryParams);
+      this.logger.error(params.query, undefined, undefined, { queryParams: loggableQueryParams(params.queryParams) });
       this.logger.error(error);
       throw error;
     }
@@ -344,7 +345,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
             });
           }
         } catch (error) {
-          this.logger.error(dataQuery, params.queryParams);
+          this.logger.error(dataQuery, undefined, undefined, { queryParams: loggableQueryParams(params.queryParams) });
           this.logger.error(error);
           throw error;
         }
@@ -360,7 +361,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
         records: result.records,
       });
     } catch (error) {
-      this.logger.error(params.query, params.queryParams);
+      this.logger.error(params.query, undefined, undefined, { queryParams: loggableQueryParams(params.queryParams) });
       this.logger.error(error);
       throw error;
     }
@@ -507,7 +508,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
         return result;
       });
     } catch (error) {
-      this.logger.error(query, params);
+      this.logger.error(query, undefined, undefined, { queryParams: loggableQueryParams(params) });
       this.logger.error(error);
       if (error instanceof Error) {
         throw new Error(`Neo4j Read Error: ${error.message}`);
@@ -685,7 +686,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       // Same trail the read path leaves: without the statement and its
       // parameters a driver error names nothing a caller can find.
-      this.logger.error(query, params);
+      this.logger.error(query, undefined, undefined, { queryParams: loggableQueryParams(params) });
       this.logger.error(error);
       throw error;
     } finally {

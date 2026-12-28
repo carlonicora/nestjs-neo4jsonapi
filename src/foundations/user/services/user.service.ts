@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { RoleId } from "../../../common/constants/system.roles";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { EmailService } from "../../../core/email/services/email.service";
 import { ResponseLanguageService } from "./response-language.service";
 import { hashPassword } from "../../../core/security/services/security.service";
@@ -507,8 +508,17 @@ export class UserService extends AbstractService<User, typeof UserDescriptor.rel
     });
   }
 
-  /** `isPlatformAdmin` lifts the company scope (see UserRepository.deleteUser). */
+  /**
+   * `isPlatformAdmin` lifts the company scope (see UserRepository.deleteUser).
+   *
+   * Gives the user deletion notice (`deletionNoticeRegistry`) first, for a user the caller can
+   * reach; a function that throws refuses the deletion. The inherited generic `delete` does not
+   * give it.
+   */
   async deleteUser(params: { userId: string; isPlatformAdmin?: boolean }): Promise<void> {
+    if (deletionNoticeRegistry.hasUserDeletion() && (await this.userRepository.isDeletionReachable(params))) {
+      await deletionNoticeRegistry.notifyUserDeletion({ userId: params.userId });
+    }
     await this.userRepository.deleteUser({ userId: params.userId, isPlatformAdmin: params.isPlatformAdmin });
   }
 

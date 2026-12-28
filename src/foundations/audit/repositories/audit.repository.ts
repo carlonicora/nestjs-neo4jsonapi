@@ -1,6 +1,8 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
+import { DiscoveryService } from "@nestjs/core";
 import { randomUUID } from "crypto";
 import { JsonApiCursorInterface } from "../../../core/jsonapi/interfaces/jsonapi.cursor.interface";
+import { AbstractRepository } from "../../../core/neo4j/abstracts/abstract.repository";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
 import { AuditLog } from "../entities/audit.entity";
 import { auditLogMeta } from "../entities/audit.meta";
@@ -9,7 +11,10 @@ import { userMeta } from "../../user/entities/user.meta";
 
 @Injectable()
 export class AuditRepository implements OnModuleInit {
-  constructor(private readonly neo4jService: Neo4jService) {}
+  constructor(
+    private readonly neo4jService: Neo4jService,
+    private readonly discovery: DiscoveryService,
+  ) {}
 
   async onModuleInit() {
     await this.neo4jService.writeOne({
@@ -78,13 +83,49 @@ export class AuditRepository implements OnModuleInit {
     await this.neo4jService.writeOne(query);
   }
 
+  /**
+   * Whether the caller may read the record of this type and id, by the answer of the type's own
+   * repositories: company, permission rule and the repository's own reader rule
+   * (`AbstractRepository.findReadableIds`), so history opens exactly when the record does.
+   *
+   * With several repositories for one label every one must agree: a specialised one may leave out the
+   * reader rule its sibling applies. False for a label no repository owns: its reader rule is unknown.
+   */
+  async isRecordReadable(params: { entityType: string; entityId: string }): Promise<boolean> {
+    const owners = this.ownersOf(params.entityType);
+    if (owners.length === 0) return false;
+
+    for (const owner of owners) {
+      const readable = await owner.findReadableIds({ ids: [params.entityId] });
+      if (!readable.includes(params.entityId)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The repositories of the running app that own a label, one per class. They are found among the
+   * app's providers: no repository has to announce itself.
+   */
+  private ownersOf(label: string): AbstractRepository<any, any>[] {
+    const owners = new Map<unknown, AbstractRepository<any, any>>();
+    for (const { instance } of this.discovery.getProviders()) {
+      if (instance instanceof AbstractRepository && instance.owns(label)) owners.set(instance.constructor, instance);
+    }
+    return Array.from(owners.values());
+  }
+
   async findByEntity(params: {
     entityType: string;
     entityId: string;
     companyId: string | null;
     cursor?: JsonApiCursorInterface;
+    fetchAll?: boolean;
   }): Promise<AuditLog[]> {
-    const query = this.neo4jService.initQuery({ serialiser: auditLogModel, cursor: params.cursor });
+    const query = this.neo4jService.initQuery({
+      serialiser: auditLogModel,
+      cursor: params.cursor,
+      fetchAll: params.fetchAll,
+    });
 
     query.queryParams = {
       ...query.queryParams,
@@ -99,27 +140,41 @@ export class AuditRepository implements OnModuleInit {
             entity_id: $entityId,
             company_id: $companyId
         })
+        ORDER BY ${auditLogMeta.nodeName}.createdAt DESC, ${auditLogMeta.nodeName}.id ASC
+        {CURSOR}
         OPTIONAL MATCH (${auditLogMeta.nodeName})-[:AUDITED]->(${auditLogMeta.nodeName}_audited)
         RETURN ${auditLogMeta.nodeName}, ${auditLogMeta.nodeName}_user, ${auditLogMeta.nodeName}_audited, labels(${auditLogMeta.nodeName}_audited) as ${auditLogMeta.nodeName}_audited_labels
-        ORDER BY ${auditLogMeta.nodeName}.createdAt DESC
     `;
 
     return this.neo4jService.readMany(query);
   }
 
-  async findByUser(params: { userId: string; cursor?: JsonApiCursorInterface }): Promise<AuditLog[]> {
-    const query = this.neo4jService.initQuery({ serialiser: auditLogModel, cursor: params.cursor });
+  async findByUser(params: {
+    userId: string;
+    companyId: string | null;
+    cursor?: JsonApiCursorInterface;
+    fetchAll?: boolean;
+  }): Promise<AuditLog[]> {
+    const query = this.neo4jService.initQuery({
+      serialiser: auditLogModel,
+      cursor: params.cursor,
+      fetchAll: params.fetchAll,
+    });
 
     query.queryParams = {
       ...query.queryParams,
       userId: params.userId,
+      companyId: params.companyId ?? null,
     };
 
     query.query = `
-        MATCH (${auditLogMeta.nodeName}_user:${userMeta.labelName} {id: $userId})-[:PERFORMED]->(${auditLogMeta.nodeName}:${auditLogMeta.labelName})
+        MATCH (${auditLogMeta.nodeName}_user:${userMeta.labelName} {id: $userId})-[:PERFORMED]->(${auditLogMeta.nodeName}:${auditLogMeta.labelName} {
+            company_id: $companyId
+        })
+        ORDER BY ${auditLogMeta.nodeName}.createdAt DESC, ${auditLogMeta.nodeName}.id ASC
+        {CURSOR}
         OPTIONAL MATCH (${auditLogMeta.nodeName})-[:AUDITED]->(${auditLogMeta.nodeName}_audited)
         RETURN ${auditLogMeta.nodeName}, ${auditLogMeta.nodeName}_user, ${auditLogMeta.nodeName}_audited, labels(${auditLogMeta.nodeName}_audited) as ${auditLogMeta.nodeName}_audited_labels
-        ORDER BY ${auditLogMeta.nodeName}.createdAt DESC
     `;
 
     return this.neo4jService.readMany(query);

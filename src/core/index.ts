@@ -17,6 +17,7 @@ export * from "./core.module";
 export * from "./neo4j";
 export * from "./redis";
 export * from "./cache";
+export * from "./encryption";
 export * from "./security";
 export * from "./appmode";
 export * from "./email";

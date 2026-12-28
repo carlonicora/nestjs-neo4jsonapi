@@ -16,6 +16,7 @@ import { JsonApiService } from "../../../../core/jsonapi/services/jsonapi.servic
 import { AppLoggingService } from "../../../../core/logging/services/logging.service";
 import { TracingService } from "../../../../core/tracing/services/tracing.service";
 import { AiStatus } from "../../../../common/enums/ai.status";
+import { contentReadRuleRegistry } from "../../../../common/registries/content-read-rule.registry";
 import { modelRegistry } from "../../../../common/registries/registry";
 import { ChunkAnalysisInterface } from "../../../../common/interfaces/agents/graph.creator.interface";
 import { Chunk } from "../../entities/chunk.entity";
@@ -769,6 +770,71 @@ describe("ChunkService", () => {
         expect(chunkRepository.updateDates).toHaveBeenCalledWith({
           chunkId: TEST_IDS.chunkId,
           dates: JSON.stringify([]),
+        });
+      });
+    });
+
+    describe("labels excluded from communities", () => {
+      beforeEach(() =>
+        contentReadRuleRegistry.register({
+          label: "PrivateNote",
+          predicate: () => "true",
+          excludeFromCommunities: true,
+        }),
+      );
+      afterEach(() => contentReadRuleRegistry.clear());
+
+      /** Runs `generateGraph` for a chunk of `type` with the analysis above. */
+      const generate = async (type: string) => {
+        const mockChunk = { id: TEST_IDS.chunkId, content: "Test content" } as Chunk;
+        chunkRepository.findChunkById.mockResolvedValue(mockChunk);
+        chunkRepository.updateStatus.mockResolvedValue(undefined);
+        graphCreatorService.generateGraph.mockResolvedValue(mockChunkAnalysis);
+        keyConceptRepository.createOrphanKeyConcepts.mockResolvedValue(undefined);
+        keyConceptRepository.updateKeyConceptDescriptions.mockResolvedValue(undefined);
+        atomicFactService.createAtomicFact.mockResolvedValue(undefined);
+        keyConceptService.addKeyConceptRelationships.mockResolvedValue(undefined);
+        clsService.get.mockReturnValue(TEST_IDS.companyId);
+        await service.generateGraph({
+          companyId: TEST_IDS.companyId,
+          userId: TEST_IDS.userId,
+          chunkId: TEST_IDS.chunkId,
+          id: TEST_IDS.contentId,
+          type,
+          finalise: false,
+        });
+      };
+
+      it("an excluded label writes no shared description but keeps its own graph", async () => {
+        await generate("PrivateNote");
+
+        expect(keyConceptRepository.updateKeyConceptDescriptions).not.toHaveBeenCalled();
+        expect(keyConceptRepository.createOrphanKeyConcepts).toHaveBeenCalledTimes(1);
+        expect(atomicFactService.createAtomicFact).toHaveBeenCalledTimes(2);
+        expect(keyConceptService.addKeyConceptRelationships).toHaveBeenCalledTimes(1);
+      });
+
+      it("recognises the excluded label from its JSON:API type", async () => {
+        modelRegistry.register({
+          type: "private-notes",
+          endpoint: "private-notes",
+          nodeName: "privateNote",
+          labelName: "PrivateNote",
+          entity: undefined,
+          mapper: undefined,
+        } as any);
+
+        await generate("private-notes");
+
+        expect(atomicFactService.createAtomicFact).toHaveBeenCalledTimes(2);
+        expect(keyConceptRepository.updateKeyConceptDescriptions).not.toHaveBeenCalled();
+      });
+
+      it("any other label writes its descriptions", async () => {
+        await generate("content");
+
+        expect(keyConceptRepository.updateKeyConceptDescriptions).toHaveBeenCalledWith({
+          descriptions: mockChunkAnalysis.keyConceptDescriptions,
         });
       });
     });

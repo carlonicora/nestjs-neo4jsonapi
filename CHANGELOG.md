@@ -1305,7 +1305,7 @@ There are no public signature changes.
 
 ### 🚀 Features
 
-* **chunker,s3:** config-seam chunker port + s3 a360 deltas ([b1db9f4](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/b1db9f4442374500d1a56a22d5f05952a7294905))
+* **chunker,s3:** config-seam chunker port + s3 deltas ([b1db9f4](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/b1db9f4442374500d1a56a22d5f05952a7294905))
 
 ### 🐛 Bug Fixes
 
@@ -1335,7 +1335,7 @@ There are no public signature changes.
 
 * **blocknote:** add convertToPlainText + plaintext helpers ([fccd264](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/fccd264ca8e0206662a5bd2bce59f39ebe873e01))
 * **migrator:** support s3-upload migration steps ([45a0185](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/45a0185ad2c64cd0f5c801ac1e40dc2aa8a80efc))
-* **security:** upstream a360 SecurityService deltas ([df54e87](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/df54e870404c85b1655a723545553a7d1aa7342b))
+* **security:** upstream SecurityService deltas ([df54e87](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/df54e870404c85b1655a723545553a7d1aa7342b))
 * **websocket:** forward app socket events + bundle presence cron ([4ffd4c2](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/4ffd4c2a2dab210ee5a204be8f6fbeeb7bd5cc69))
 
 ### 🐛 Bug Fixes
@@ -1350,7 +1350,7 @@ There are no public signature changes.
 
 ### 🚀 Features
 
-* adapt engine for a360 api migration ([0656d1b](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/0656d1bdeda97a84cda1ae1d6f13a6711cce4d6b))
+* adapt engine for an api migration ([0656d1b](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/0656d1bdeda97a84cda1ae1d6f13a6711cce4d6b))
 
 ## [1.99.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v1.98.0...v1.99.0) (2026-06-25)
 

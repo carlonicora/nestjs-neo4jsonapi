@@ -1,6 +1,7 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from "@nestjs/common";
 import { FastifyReply, FastifyRequest } from "fastify";
 import { catchError, Observable, tap, throwError } from "rxjs";
+import { redactStorageUrl } from "../../../common/helpers/storage-log";
 import { TracingService } from "../services/tracing.service";
 
 @Injectable()
@@ -16,8 +17,11 @@ export class TracingInterceptor implements NestInterceptor {
     const response = context.switchToHttp().getResponse<FastifyReply>();
     const startTime = Date.now();
 
+    // Spans leave the process, so they carry no storage key and no signed link.
+    const url = redactStorageUrl(request.url);
+
     // Start HTTP span
-    const span = this.tracingService.startHttpSpan(request.method, request.url, request.ip);
+    const span = this.tracingService.startHttpSpan(request.method, url, request.ip);
 
     if (!span) {
       return next.handle();
@@ -26,14 +30,14 @@ export class TracingInterceptor implements NestInterceptor {
     // Add initial request attributes using OpenTelemetry semantic conventions
     this.tracingService.addSpanAttributes({
       "http.method": request.method,
-      "http.url": request.url,
-      "http.route": request.url,
-      "http.target": request.url, // Standard HTTP target attribute
+      "http.url": url,
+      "http.route": url,
+      "http.target": url, // Standard HTTP target attribute
       "http.scheme": request.protocol || "http",
       "http.user_agent": request.headers["user-agent"] || "",
       "http.client_ip": request.ip,
       "http.host": request.headers.host || "",
-      "operation.name": `${request.method} ${request.url}`, // Explicit operation name
+      "operation.name": `${request.method} ${url}`, // Explicit operation name
       component: "nestjs-http",
       "span.kind": "server",
     });

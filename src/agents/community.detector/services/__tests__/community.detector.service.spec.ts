@@ -6,6 +6,7 @@ import { AppLoggingService } from "../../../../core/logging/services/logging.ser
 import { CommunityRepository } from "../../../../foundations/community/repositories/community.repository";
 import { ClsService } from "nestjs-cls";
 import { CommunityScopeFilterInterface } from "../../../../common/tokens";
+import { contentReadRuleRegistry } from "../../../../common/registries/content-read-rule.registry";
 import { ScopePredicateSource } from "../../../../common/repositories/scope-predicate.source";
 import { GraphCatalogService } from "../../../graph/services/graph.catalog.service";
 import { CommunityLayerService } from "../../../../foundations/community/services/community-layer.service";
@@ -512,6 +513,144 @@ describe("CommunityDetectorService", () => {
 
       expect(root).toBeUndefined();
       expect(neo4jService.readScalars).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  /** A detector whose scope predicate for any root is `cypher`. */
+  const withScopeSource = (cypher: string, scopeFilter?: CommunityScopeFilterInterface): CommunityDetectorService =>
+    new CommunityDetectorService(
+      neo4jService as unknown as Neo4jService,
+      logger as unknown as AppLoggingService,
+      communityRepository as unknown as CommunityRepository,
+      { get: vi.fn().mockReturnValue(TEST_IDS.companyId) } as unknown as ClsService,
+      layer,
+      undefined,
+      { build: () => ({ cypher, params: { agentScopeId: "x" } }) } as unknown as ScopePredicateSource,
+      scopeFilter,
+    );
+  const SCOPE_ROOT = { id: "x", type: "scope-roots", label: "ScopeRoot" };
+
+  // Whole texts, byte for byte: an application that registers no read rule keeps sending exactly these.
+  describe("queries with no label excluded from communities", () => {
+    beforeEach(() => neo4jService.read.mockResolvedValue({ records: [] }));
+
+    it("countKeyConceptsForCompany is unchanged", async () => {
+      await (service as any).countKeyConceptsForCompany();
+      expect(neo4jService.read.mock.calls[0][0]).toBe(`
+      MATCH (company)<-[:BELONGS_TO]-(data)-[:HAS_CHUNK]->()-[:HAS_ATOMIC_FACT]->()-[:HAS_KEY_CONCEPT]->(kc:KeyConcept)
+      
+      RETURN count(DISTINCT kc) AS count
+    `);
+    });
+
+    it("projectGraph is unchanged for the whole company", async () => {
+      await (service as any).projectGraph("g");
+      expect(neo4jService.read.mock.calls[0][0]).toBe(`
+      CALL gds.graph.project.cypher(
+        $graphName,
+        'MATCH (company:Company {id: $companyId})<-[:BELONGS_TO]-(data)-[:HAS_CHUNK]->()-[:HAS_ATOMIC_FACT]->()-[:HAS_KEY_CONCEPT]->(kc:KeyConcept)
+         
+         RETURN DISTINCT id(kc) AS id',
+        'MATCH (kc1:KeyConcept)<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(kc2:KeyConcept)
+         MATCH (rel)-[:BELONGS_TO]->(company:Company {id: $companyId})
+         
+         RETURN id(kc1) AS source, id(kc2) AS target, coalesce(rel.weight, 1.0) AS weight',
+        { parameters: { companyId: $companyId }, validateRelationships: false }
+      )
+      YIELD graphName, nodeCount, relationshipCount
+      RETURN graphName, nodeCount, relationshipCount
+    `);
+    });
+
+    it("projectGraph is unchanged for a scope root", async () => {
+      await (withScopeSource("data.id = $agentScopeId") as any).projectGraph("g", SCOPE_ROOT);
+      expect(neo4jService.read.mock.calls[0][0]).toBe(`
+      CALL gds.graph.project.cypher(
+        $graphName,
+        'MATCH (company:Company {id: $companyId})<-[:BELONGS_TO]-(data)-[:HAS_CHUNK]->()-[:HAS_ATOMIC_FACT]->()-[:HAS_KEY_CONCEPT]->(kc:KeyConcept)
+         WHERE data.id = $agentScopeId
+         RETURN DISTINCT id(kc) AS id',
+        'MATCH (kc1:KeyConcept)<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(kc2:KeyConcept)
+         MATCH (rel)-[:BELONGS_TO]->(company:Company {id: $companyId})
+         WHERE EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(data) WHERE data.id = $agentScopeId }
+         RETURN id(kc1) AS source, id(kc2) AS target, coalesce(rel.weight, 1.0) AS weight',
+        { parameters: { companyId: $companyId, agentScopeId: $agentScopeId }, validateRelationships: false }
+      )
+      YIELD graphName, nodeCount, relationshipCount
+      RETURN graphName, nodeCount, relationshipCount
+    `);
+    });
+  });
+
+  describe("labels excluded from communities", () => {
+    beforeEach(() =>
+      contentReadRuleRegistry.register({ label: "PrivateNote", predicate: () => "true", excludeFromCommunities: true }),
+    );
+    afterEach(() => contentReadRuleRegistry.clear());
+    beforeEach(() => neo4jService.read.mockResolvedValue({ records: [] }));
+
+    const raw = (call = 0) => neo4jService.read.mock.calls[call][0] as string;
+    const text = (call = 0) => raw(call).replace(/\s+/g, " ");
+
+    it("counts only key concepts of included content", async () => {
+      await (service as any).countKeyConceptsForCompany();
+      expect(text()).toContain("->(kc:KeyConcept) WHERE NOT data:PrivateNote RETURN");
+
+      neo4jService.initQuery.mockReturnValue({ query: "", queryParams: {} } as any);
+      await (withScopeSource("data.id = $agentScopeId") as any).countKeyConceptsForCompany(SCOPE_ROOT);
+      expect(text(1)).toContain("WHERE (data.id = $agentScopeId) AND NOT data:PrivateNote");
+    });
+
+    it("projects no node and no relationship that rests only on excluded content", async () => {
+      await (service as any).projectGraph("g");
+      expect(text()).toContain("WHERE NOT data:PrivateNote RETURN DISTINCT id(kc) AS id");
+      expect(text()).toContain(
+        "OR EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(data)-[:BELONGS_TO]->(company) " +
+          "WHERE NOT data:PrivateNote }) RETURN id(kc1)",
+      );
+    });
+
+    it("a relationship with no chunk is still projected", async () => {
+      await (service as any).projectGraph("g");
+      expect(text()).toContain("WHERE (NOT EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk) } OR EXISTS {");
+    });
+
+    it("keeps the scope root and the exclusion together", async () => {
+      await (withScopeSource("data.id = $agentScopeId") as any).projectGraph("g", SCOPE_ROOT);
+      const [, nodeQuery, , relQuery] = text().split("'");
+      for (const inner of [nodeQuery, relQuery])
+        expect(inner).toContain("(data.id = $agentScopeId) AND NOT data:PrivateNote");
+      expect(text()).not.toContain("NOT EXISTS");
+    });
+
+    it("keeps the projection inside its single-quoted literals", async () => {
+      await (withScopeSource("data.id =\n $agentScopeId") as any).projectGraph("g", SCOPE_ROOT);
+      expect(raw().split("'")).toHaveLength(5);
+      expect(raw()).toContain("(data.id = $agentScopeId)");
+    });
+
+    it("detectAndAssignCommunities and assignKeyConceptsToCommunities do nothing for an excluded label", async () => {
+      const canGroup = vi.fn(async () => true);
+      const filtered = withScopeSource("true", { canGroup } as unknown as CommunityScopeFilterInterface);
+
+      for (const detector of [service, filtered]) {
+        await detector.detectAndAssignCommunities(TEST_IDS.contentId, "PrivateNote");
+        await detector.assignKeyConceptsToCommunities(TEST_IDS.contentId, "PrivateNote");
+      }
+
+      expect(communityRepository.countByLevel).not.toHaveBeenCalled();
+      expect(communityRepository.deleteAllCommunities).not.toHaveBeenCalled();
+      expect(communityRepository.findOrphanKeyConceptsForContent).not.toHaveBeenCalled();
+      expect(canGroup).not.toHaveBeenCalled();
+    });
+
+    it("another label is detected as before", async () => {
+      communityRepository.countByLevel.mockResolvedValue([{ level: 0, count: 1 }]);
+      communityRepository.findOrphanKeyConceptsForContent.mockResolvedValue([]);
+
+      await service.detectAndAssignCommunities(TEST_IDS.contentId, "Article");
+
+      expect(communityRepository.countByLevel).toHaveBeenCalledTimes(1);
     });
   });
 });

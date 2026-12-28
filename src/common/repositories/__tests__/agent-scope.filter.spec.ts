@@ -1,5 +1,6 @@
 import { ClsService } from "nestjs-cls";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { contentReadRuleRegistry } from "../../registries/content-read-rule.registry";
 import { AGENT_SCOPE_CLS_KEY, AgentScope } from "../../types/agent.scope";
 import { AgentScopeFilterService } from "../agent-scope.filter";
 import { ScopePredicateSource } from "../scope-predicate.source";
@@ -100,6 +101,82 @@ describe("AgentScopeFilterService", () => {
 
       expect(result.cypher).not.toBe("");
       expect(result.applied).toBe(true);
+    });
+  });
+
+  describe("content read rules", () => {
+    const C = "(NOT data:PrivateNote OR (data.ownerId = $currentUserId))";
+    const context = (values: Record<string, unknown>) => {
+      cls.has.mockImplementation((k: string) => k in values);
+      cls.get.mockImplementation((k: string) => values[k]);
+    };
+
+    beforeEach(() =>
+      contentReadRuleRegistry.register({
+        label: "PrivateNote",
+        predicate: ({ alias }) => `${alias}.ownerId = $currentUserId`,
+      }),
+    );
+    afterEach(() => contentReadRuleRegistry.clear());
+
+    it("an unscoped run is filtered by the rule alone", () => {
+      context({ userId: "u-1" });
+
+      expect(make().build({ alias: "data" })).toEqual({ cypher: "WHERE " + C, params: {}, applied: true });
+    });
+
+    it.each([{ howToMode: true }, { limitToHowToId: "h-1" }])("how-to runs keep the rule (%o)", (dataLimits) => {
+      context({ userId: "u-1", [AGENT_SCOPE_CLS_KEY]: SCOPE });
+
+      expect(make().predicate({ alias: "data", dataLimits })).toEqual({ cypher: C, params: {} });
+      expect(predicates.build).not.toHaveBeenCalled();
+    });
+
+    it("a scoped run gets both, the scope in brackets", () => {
+      context({ userId: "u-1", [AGENT_SCOPE_CLS_KEY]: SCOPE });
+      predicates.build.mockReturnValue({
+        cypher: "data:Root OR data.rootId = $agentScopeId",
+        params: { agentScopeId: "root-1" },
+      });
+
+      const result = make().predicate({ alias: "data" });
+
+      expect(result?.cypher).toBe("(data:Root OR data.rootId = $agentScopeId) AND " + C);
+      expect(result?.params).toEqual({ agentScopeId: "root-1" });
+    });
+
+    it("a scope that cannot be compiled still returns nothing", () => {
+      context({ userId: "u-1", [AGENT_SCOPE_CLS_KEY]: SCOPE });
+      predicates.build.mockReturnValue(null);
+
+      expect(make().predicate({ alias: "data" })?.cypher).toBe("(false) AND " + C);
+    });
+
+    it("no user in context hides the label", () => {
+      context({});
+
+      expect(make().predicate({ alias: "data" })?.cypher).toBe("NOT data:PrivateNote");
+    });
+
+    it("an automated job is not filtered", () => {
+      context({ userId: "u-1", isAutomatedJob: true });
+
+      expect(make().build({ alias: "data" })).toEqual({ cypher: "", params: {}, applied: false });
+    });
+
+    it("an automated job keeps its scope", () => {
+      context({ isAutomatedJob: true, [AGENT_SCOPE_CLS_KEY]: SCOPE });
+
+      expect(make().predicate({ alias: "data" })).toEqual({
+        cypher: "(data:Root)",
+        params: { agentScopeId: "root-1" },
+      });
+    });
+
+    it("scopePredicate answers the scope only", () => {
+      context({ userId: "u-1", [AGENT_SCOPE_CLS_KEY]: SCOPE });
+
+      expect(make().scopePredicate({ alias: "data" })?.cypher).toBe("(data:Root)");
     });
   });
 });

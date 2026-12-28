@@ -10,6 +10,8 @@ import { buildEmbedderAttribution } from "../../../agents/common/usage-attributi
 import { GraphCreatorService } from "../../../agents/graph.creator/services/graph.creator.service";
 import { AiStatus } from "../../../common/enums/ai.status";
 import { ChunkAnalysisInterface } from "../../../common/interfaces/agents/graph.creator.interface";
+import { contentReadRuleRegistry } from "../../../common/registries/content-read-rule.registry";
+import { modelRegistry } from "../../../common/registries/registry";
 import { QueueId } from "../../../config/enums/queue.id";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
 import { ConfigEmbeddingContextInterface } from "../../../config/interfaces/config.embedding.context.interface";
@@ -432,7 +434,11 @@ export class ChunkService implements OnApplicationBootstrap {
           this.tracer.addSpanEvent("Write Key Concepts in Database");
 
           // Update key concepts with descriptions (if available)
-          if (chunkAnalysis.keyConceptDescriptions && chunkAnalysis.keyConceptDescriptions.length > 0) {
+          if (
+            chunkAnalysis.keyConceptDescriptions &&
+            chunkAnalysis.keyConceptDescriptions.length > 0 &&
+            !this.isExcludedFromCommunities(params.type)
+          ) {
             await this.keyConceptRepository.updateKeyConceptDescriptions({
               descriptions: chunkAnalysis.keyConceptDescriptions,
             });
@@ -515,6 +521,17 @@ export class ChunkService implements OnApplicationBootstrap {
       userId: params.userId,
       language: params.language,
     });
+  }
+
+  /**
+   * True for content whose label is kept out of communities (`contentReadRuleRegistry`). A key
+   * concept is one node shared by every company and every reader, so a description drawn from
+   * protected content must never be stored on it. `type` is the job's content type: a label,
+   * nodeName or JSON:API type.
+   */
+  private isExcludedFromCommunities(type: string): boolean {
+    const label = modelRegistry.resolveModel(type)?.labelName ?? type;
+    return contentReadRuleRegistry.communityExcludedLabels().includes(label);
   }
 
   /**

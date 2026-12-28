@@ -16,6 +16,7 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { randomUUID } from "crypto";
 import { ClsService } from "nestjs-cls";
+import { loggableStorageError, storageRef } from "../../../common/helpers/storage-log";
 import { S3_KEY_ACCESS_POLICY, S3KeyAccessPolicy } from "../../../common/interfaces/s3.key-access.policy.interface";
 import { BaseConfigInterface, ConfigApiInterface, ConfigS3Interface } from "../../../config/interfaces";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
@@ -104,7 +105,7 @@ export class S3Service {
     this._assertCanDecrypt(key);
     const decrypting = this.cipher.decryptStream();
     pipeline(stream, decrypting, (error) => {
-      if (error) this.logger.error(`Failed to decrypt object stream ${key}`, this._withObjectKey(error, key) as Error);
+      if (error) this.logger.error(`Failed to decrypt object stream ${storageRef(key)}`, loggableStorageError(error));
     });
     return decrypting;
   }
@@ -178,7 +179,7 @@ export class S3Service {
       const onIdle = () => {
         cleanup();
         const error = Object.assign(
-          new Error(`S3 object ${key}: no body data for ${S3_BODY_IDLE_TIMEOUT_MS} ms, download aborted`),
+          new Error(`S3 object ${storageRef(key)}: no body data for ${S3_BODY_IDLE_TIMEOUT_MS} ms, download aborted`),
           { name: "TimeoutError" },
         );
         // A late "aborted" error from the torn-down socket must not surface as an unhandled stream error.
@@ -205,7 +206,7 @@ export class S3Service {
       };
       const onClose = () => {
         cleanup();
-        reject(new Error(`S3 object ${key}: body closed before it ended`));
+        reject(new Error(`S3 object ${storageRef(key)}: body closed before it ended`));
       };
       body.on("data", onData);
       body.on("end", onEnd);
@@ -368,7 +369,7 @@ export class S3Service {
         continuationToken = listResponse.NextContinuationToken;
       } while (continuationToken);
     } catch (error) {
-      this.logger.error(`Failed to delete folder with prefix ${prefix}`, error);
+      this.logger.error(`Failed to delete folder with prefix ${storageRef(prefix)}`, loggableStorageError(error));
     }
   }
 
@@ -383,7 +384,7 @@ export class S3Service {
         await blobClient.delete();
       }
     } catch (error) {
-      this.logger.error(`Failed to delete Azure folder with prefix ${prefix}`, error);
+      this.logger.error(`Failed to delete Azure folder with prefix ${storageRef(prefix)}`, loggableStorageError(error));
     }
   }
 
@@ -401,7 +402,7 @@ export class S3Service {
     try {
       await this.s3Client.send(command);
     } catch (error) {
-      this.logger.error(`Failed to delete file with key ${params.key}`, error);
+      this.logger.error(`Failed to delete file with key ${storageRef(params.key)}`, loggableStorageError(error));
     }
   }
 
@@ -410,7 +411,7 @@ export class S3Service {
       const blobClient = this.containerClient.getBlobClient(params.key);
       await blobClient.delete();
     } catch (error) {
-      this.logger.error(`Failed to delete Azure file with key ${params.key}`, error);
+      this.logger.error(`Failed to delete Azure file with key ${storageRef(params.key)}`, loggableStorageError(error));
     }
   }
 
@@ -555,7 +556,7 @@ export class S3Service {
         }),
       );
     } catch (error) {
-      this.logger.error("File upload error", error);
+      this.logger.error(`File upload error ${storageRef(finalKey)}`, loggableStorageError(error));
       throw error;
     }
 
@@ -603,7 +604,7 @@ export class S3Service {
       const fileUrl = await this.generateSignedUrl({ key: finalKey });
       return { filePath: finalKey, fileUrl };
     } catch (error) {
-      this.logger.error("Azure file upload error", error);
+      this.logger.error(`Azure file upload error ${storageRef(finalKey)}`, loggableStorageError(error));
       throw error;
     }
   }
@@ -633,7 +634,7 @@ export class S3Service {
         }),
       );
     } catch (error) {
-      this.logger.error("Image upload error", error);
+      this.logger.error(`Image upload error ${storageRef(finalKey)}`, loggableStorageError(error));
     }
 
     const publicUrl = await this.generateSignedUrl({ key: finalKey });
@@ -664,7 +665,7 @@ export class S3Service {
       const publicUrl = await this.generateSignedUrl({ key: finalKey });
       return { imagePath: finalKey, imageUrl: publicUrl };
     } catch (error) {
-      this.logger.error("Azure image upload error", error);
+      this.logger.error(`Azure image upload error ${storageRef(finalKey)}`, loggableStorageError(error));
       throw error;
     }
   }
@@ -718,7 +719,7 @@ export class S3Service {
       const fileUrl = await this.generateSignedUrl({ key: finalKey });
       return { filePath: finalKey, fileUrl };
     } catch (error) {
-      this.logger.error("Azure direct upload error", error);
+      this.logger.error(`Azure direct upload error ${storageRef(finalKey)}`, loggableStorageError(error));
       throw error;
     }
   }
@@ -769,7 +770,7 @@ export class S3Service {
       const bytes = await this._readS3Body(params.key, response.Body as Readable, controller);
       return (await this._readBody(params.key, response.Metadata, bytes)).toString("utf-8");
     } catch (error) {
-      console.error(`Failed to get object content for key ${params.key}:`, error);
+      this.logger.error(`Failed to get object content for key ${storageRef(params.key)}`, loggableStorageError(error));
       throw error;
     }
   }
@@ -781,7 +782,10 @@ export class S3Service {
       const bytes = await this._streamToBuffer(downloadResponse.readableStreamBody as AsyncIterable<Buffer>);
       return (await this._readBody(params.key, downloadResponse.metadata, bytes)).toString("utf-8");
     } catch (error) {
-      console.error(`Failed to get Azure object content for key ${params.key}:`, error);
+      this.logger.error(
+        `Failed to get Azure object content for key ${storageRef(params.key)}`,
+        loggableStorageError(error),
+      );
       throw error;
     }
   }
@@ -835,7 +839,7 @@ export class S3Service {
       const blobClient = this.containerClient.getBlobClient(params.key);
       const downloadResponse = await blobClient.download();
       if (!downloadResponse.readableStreamBody) {
-        throw new Error(`Azure blob not found: ${params.key}`);
+        throw new Error(`Azure blob not found: ${storageRef(params.key)}`);
       }
       const bytes = await this._streamToBuffer(downloadResponse.readableStreamBody);
       return {
@@ -851,7 +855,7 @@ export class S3Service {
     const controller = new AbortController();
     const response = await this.s3Client.send(command, { abortSignal: controller.signal });
     if (!response.Body) {
-      throw new Error(`S3 object not found: ${params.key}`);
+      throw new Error(`S3 object not found: ${storageRef(params.key)}`);
     }
     const bytes = await this._readS3Body(params.key, response.Body as Readable, controller);
     return {
@@ -873,7 +877,8 @@ export class S3Service {
     if (metadata) {
       const encrypting = this.cipher.encryptStream();
       pipeline(params.stream, encrypting, (error) => {
-        if (error) this.logger.error(`Failed to encrypt object stream ${params.key}`, error);
+        if (error)
+          this.logger.error(`Failed to encrypt object stream ${storageRef(params.key)}`, loggableStorageError(error));
       });
       body = encrypting;
     }
@@ -1002,7 +1007,7 @@ export class S3Service {
       if (!response.Body) return null;
       bytes = await this._readS3Body(params.key, response.Body as Readable, controller);
     } catch (error) {
-      this.logger.error(`Failed to download file ${params.key}`, error);
+      this.logger.error(`Failed to download file ${storageRef(params.key)}`, loggableStorageError(error));
       return null;
     }
     return (await this._readBody(params.key, response.Metadata, bytes)).toString("utf-8");
@@ -1017,7 +1022,7 @@ export class S3Service {
       if (!downloadResponse.readableStreamBody) return null;
       bytes = await this._streamToBuffer(downloadResponse.readableStreamBody);
     } catch (error) {
-      this.logger.error(`Failed to download Azure file ${params.key}`, error);
+      this.logger.error(`Failed to download Azure file ${storageRef(params.key)}`, loggableStorageError(error));
       return null;
     }
     return (await this._readBody(params.key, downloadResponse.metadata, bytes)).toString("utf-8");
@@ -1045,7 +1050,7 @@ export class S3Service {
       if (!response.Body) return null;
       bytes = await this._readS3Body(params.key, response.Body as Readable, controller);
     } catch (error) {
-      this.logger.error(`Failed to download file as buffer ${params.key}`, error);
+      this.logger.error(`Failed to download file as buffer ${storageRef(params.key)}`, loggableStorageError(error));
       return null;
     }
     return await this._readBody(params.key, response.Metadata, bytes);
@@ -1060,7 +1065,10 @@ export class S3Service {
       if (!downloadResponse.readableStreamBody) return null;
       bytes = await this._streamToBuffer(downloadResponse.readableStreamBody);
     } catch (error) {
-      this.logger.error(`Failed to download Azure file as buffer ${params.key}`, error);
+      this.logger.error(
+        `Failed to download Azure file as buffer ${storageRef(params.key)}`,
+        loggableStorageError(error),
+      );
       return null;
     }
     return await this._readBody(params.key, downloadResponse.metadata, bytes);
@@ -1087,7 +1095,7 @@ export class S3Service {
 
       response = await this.s3Client.send(command);
     } catch (error) {
-      this.logger.error(`Failed to download file as stream ${params.key}`, error);
+      this.logger.error(`Failed to download file as stream ${storageRef(params.key)}`, loggableStorageError(error));
       return null;
     }
     if (!response.Body) return null;
@@ -1148,7 +1156,10 @@ export class S3Service {
       const blobClient = this.containerClient.getBlobClient(params.key);
       downloadResponse = await blobClient.download();
     } catch (error) {
-      this.logger.error(`Failed to download Azure file as stream ${params.key}`, error);
+      this.logger.error(
+        `Failed to download Azure file as stream ${storageRef(params.key)}`,
+        loggableStorageError(error),
+      );
       return null;
     }
     if (!downloadResponse.readableStreamBody) return null;

@@ -102,4 +102,21 @@ describe("LoggingInterceptor", () => {
     expect(loggingService.logHttpError).not.toHaveBeenCalled();
     expect(loggingService.errorWithContext).not.toHaveBeenCalled();
   });
+
+  it("logs no storage key and no signed link, and keeps the address for the pagination links", async () => {
+    const url = "/s3/sign?key=companies%2Fc-1%2Fa.pdf";
+    await run(buildContext("GET", url), new HttpException("Forbidden", 403));
+    await run(buildContext("GET", url), new HttpException(`Boom at ${url}`, 500));
+    await run(buildContext("PUT", "/s3/objects/secret-token.sig"), new HttpException("Boom", 500));
+
+    const written = JSON.stringify([
+      loggingService.setRequestContext.mock.calls,
+      loggingService.warn.mock.calls,
+      loggingService.logHttpError.mock.calls.map((call: any[]) => [...call, call[2].message, call[2].stack]),
+      loggingService.errorWithContext.mock.calls.map((call: any[]) => [...call, call[1].message, call[1].stack]),
+    ]);
+    expect(written).toContain("/s3/sign?key=ref:");
+    expect(written).not.toMatch(/companies|secret-token/);
+    expect(clsService.set).toHaveBeenCalledWith("requestUrl", `http://localhost:3300${url}`);
+  });
 });

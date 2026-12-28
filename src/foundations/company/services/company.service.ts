@@ -3,6 +3,7 @@ import { HttpException, HttpStatus, Inject, Injectable, Logger, Optional } from 
 import { ConfigService } from "@nestjs/config";
 import { ModuleRef } from "@nestjs/core";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { TOKEN_USAGE_RECORDED_EVENT, TokenUsageRecordedPayload } from "../../tokenusage/events/tokenusage.events";
 import { Queue } from "bullmq";
 import { ClsService } from "nestjs-cls";
@@ -407,6 +408,8 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
    * already use this shape.
    */
   async delete(params: { id: string }): Promise<void> {
+    // The job gives the notice again; this one lets a refusal reach the request.
+    await deletionNoticeRegistry.notifyCompanyDeletion({ companyId: params.id });
     const queueElement: any = {
       companyId: params.id,
     };
@@ -414,6 +417,7 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
   }
 
   async deleteFullCompany(params: { companyId: string }): Promise<void> {
+    await deletionNoticeRegistry.notifyCompanyDeletion({ companyId: params.companyId });
     await this.companyRepository.delete({ id: params.companyId });
   }
 
@@ -428,6 +432,7 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
    * @param companyName - Company name for audit logging (optional)
    */
   async deleteImmediate(params: { companyId: string; companyName?: string }): Promise<void> {
+    await deletionNoticeRegistry.notifyCompanyDeletion({ companyId: params.companyId });
     if (this.deletionHandler) {
       const name =
         params.companyName ??

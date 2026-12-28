@@ -7,6 +7,7 @@ import { EventEmitter } from "stream";
 
 import { HttpExceptionFilter } from "../common/filters/http-exception.filter";
 import { ThrottlerExceptionFilter } from "../common/filters/throttler-exception.filter";
+import { redactStorageUrl } from "../common/helpers/storage-log";
 import { OpenApiService } from "../openapi/module/openapi.service";
 import { BaseConfigInterface, ConfigApiInterface, ConfigRateLimitInterface } from "../config";
 import { AppMode, AppModeConfig } from "../core/appmode/constants/app.mode.constant";
@@ -218,7 +219,13 @@ function setupFastifyLoggingHook(app: NestFastifyApplication, loggingService: Ap
           resultSize = 0;
         }
 
-        loggingService.logHttpRequest(request.method, request.url, statusCode, responseTime, request.ip);
+        loggingService.logHttpRequest(
+          request.method,
+          redactStorageUrl(request.url),
+          statusCode,
+          responseTime,
+          request.ip,
+        );
 
         loggingService.logWithContext(`Request completed successfully`, "HTTP_SUCCESS", {
           responseTime,

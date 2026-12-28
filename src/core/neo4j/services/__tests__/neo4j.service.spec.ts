@@ -459,6 +459,21 @@ describe("Neo4jService", () => {
       expect(params.query).not.toContain("{CURSOR}");
     });
 
+    it("logs a failed query with its ids and without its texts", async () => {
+      mockTxRun.mockRejectedValue(new Error("Database error"));
+      const id = "5f0c3a52-6f0e-4c0f-8d9a-0f6f6a3f1b11";
+      const params: QueryType<any> = {
+        query: "MATCH (n {id: $id, avatar: $avatar}) RETURN n",
+        queryParams: { id, avatar: "companies/c-1/a.png" },
+      };
+
+      await expect(service.readManyWithoutCount(params)).rejects.toThrow("Database error");
+
+      const written = JSON.stringify((logger.error as any).mock.calls);
+      expect(written).toContain(id);
+      expect(written).not.toContain("companies/c-1");
+    });
+
     it("should log and rethrow error on failure", async () => {
       // Arrange
       const error = new Error("Database error");

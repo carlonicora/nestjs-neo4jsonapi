@@ -1,6 +1,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach, MockedObject, Mocked } from "vitest";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ClsService } from "nestjs-cls";
+import { JsonApiPaginator } from "../../../../core/jsonapi/serialisers/jsonapi.paginator";
 import { AuditService } from "../audit.service";
 import { AuditRepository } from "../../repositories/audit.repository";
 import { JsonApiService } from "../../../../core/jsonapi/services/jsonapi.service";
@@ -64,7 +65,12 @@ describe("AuditService — restricted fields", () => {
         AuditService,
         {
           provide: AuditRepository,
-          useValue: { createEntry: vi.fn(), findByEntity: vi.fn(), findByUser: vi.fn() },
+          useValue: {
+            createEntry: vi.fn(),
+            findByEntity: vi.fn(),
+            findByUser: vi.fn(),
+            isRecordReadable: vi.fn().mockResolvedValue(true),
+          },
         },
         { provide: JsonApiService, useValue: jsonApiService },
         { provide: ClsService, useValue: { get: vi.fn((key: string) => clsValues[key] as any) } },
@@ -150,6 +156,15 @@ describe("AuditService — restricted fields", () => {
     expect(JSON.parse(rows[2].old_value)).toEqual({ name: "B" });
   });
 
+  it("hideRestrictedValues keeps a comment and drops a restricted field's row for a user without read", async () => {
+    const comment = { id: "c1", kind: "comment", content: "Called the customer" };
+    const cost = { id: "a2", action: "update", entity_type: LABEL, field_name: "cost", old_value: "1", new_value: "2" };
+
+    const visible = await service.hideRestrictedValues([comment, cost] as any);
+
+    expect(visible).toEqual([comment]);
+  });
+
   it("a user with read sees them", async () => {
     resolver.allows.mockResolvedValue(true);
     auditRepository.findByEntity.mockResolvedValue(historyRows() as any);
@@ -170,4 +185,56 @@ describe("AuditService — restricted fields", () => {
     const rows = jsonApiService.buildList.mock.calls[0][1] as any[];
     expect(rows).toHaveLength(5);
   });
+
+  describe.each(["findByEntity", "findByUser"] as const)(
+    "%s pages on what was read, not on what is shown",
+    (method) => {
+      const costRow = (id: string) => ({ id, action: "update", entity_type: LABEL, field_name: "cost" });
+      const nameRow = (id: string) => ({ id, action: "update", entity_type: LABEL, field_name: "name" });
+
+      const read = async (rows: unknown[], query: Record<string, string> = { "page[size]": "2" }) => {
+        auditRepository[method].mockResolvedValue(rows as any);
+        if (method === "findByEntity")
+          await service.findByEntity({ entityType: LABEL, entityId: TEST_IDS.entityId, query });
+        else await service.findByUser({ userId: TEST_IDS.userId, query });
+
+        const [, shown, paginator] = jsonApiService.buildList.mock.calls[0] as [unknown, any[], JsonApiPaginator];
+        return { ids: shown.map((row) => row.id), links: paginator.generateLinks(shown, "https://api.test/history") };
+      };
+
+      it("keeps next when an entry of a full page is hidden, and does not show the extra row", async () => {
+        const { ids, links } = await read([nameRow("a1"), costRow("a2"), nameRow("a3")]);
+
+        expect(ids).toEqual(["a1"]);
+        expect(links.next).toContain("page[offset]=2");
+      });
+
+      it("keeps next when every entry of a full page is hidden", async () => {
+        const { ids, links } = await read([costRow("a1"), costRow("a2"), nameRow("a3")]);
+
+        expect(ids).toEqual([]);
+        expect(links.next).toContain("page[offset]=2");
+      });
+
+      it("gives the last page no next", async () => {
+        const { ids, links } = await read([nameRow("a1"), costRow("a2")]);
+
+        expect(ids).toEqual(["a1"]);
+        expect(links.next).toBeUndefined();
+      });
+
+      it("reads and shows every entry with fetchAll", async () => {
+        const { ids, links } = await read([nameRow("a1"), nameRow("a2"), nameRow("a3")], {
+          "page[size]": "2",
+          fetchAll: "true",
+        });
+
+        expect(ids).toEqual(["a1", "a2", "a3"]);
+        expect(links.next).toBeUndefined();
+        expect(auditRepository[method]).toHaveBeenCalledWith(
+          expect.objectContaining({ fetchAll: true, cursor: undefined }),
+        );
+      });
+    },
+  );
 });

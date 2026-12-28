@@ -701,7 +701,7 @@ describe("S3Controller", () => {
       expect(s3Service.uploadStream).not.toHaveBeenCalled();
     });
 
-    it("GET /s3/objects answers 500 naming the key when the object's key is not configured", async () => {
+    it("GET /s3/objects answers 500 naming the encryption key when the object's key is not configured", async () => {
       cipher.verifyObjectToken.mockReturnValue({ o: "get", k: "docs/a.pdf" });
       s3Service.downloadObject.mockRejectedValue(new S3CipherKeyMissingError(["k1"], "docs/a.pdf"));
       const reply = makeReply();
@@ -710,6 +710,7 @@ describe("S3Controller", () => {
 
       expect(error).toBeInstanceOf(InternalServerErrorException);
       expect(error.message).toContain("encrypted with key k1");
+      expect(error.message).not.toContain("docs/a.pdf");
       expect(reply.send).not.toHaveBeenCalled();
     });
 

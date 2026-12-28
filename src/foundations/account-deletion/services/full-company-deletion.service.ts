@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { Queue } from "bullmq";
 import { ClsService } from "nestjs-cls";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { QueueId } from "../../../config/enums/queue.id";
 import { CacheService } from "../../../core/cache/services/cache.service";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
@@ -118,6 +119,7 @@ export class FullCompanyDeletionService
     const actingUserId: string | undefined = this.clsService.get("userId") ?? undefined;
 
     this.logger.log(`Wiping company ${companyId}`, "FullCompanyDeletionService");
+    await deletionNoticeRegistry.notifyCompanyDeletion({ companyId });
 
     // 1. App content
     const handler = this.handler;
@@ -151,6 +153,7 @@ export class FullCompanyDeletionService
 
       const user = await this.accountDeletionRepository.findTargetUser({ userId });
       if (!user) continue;
+      await deletionNoticeRegistry.notifyUserDeletion({ userId });
 
       await this.removeUserLinkedData({ user, wipedCompanyId: companyId });
       await this.wipeRepository.deleteUserNode({ userId });

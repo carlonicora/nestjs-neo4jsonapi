@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import * as fs from "fs";
 import { createRequire } from "module";
 import * as path from "path";
+import { storageRef } from "../../../common/helpers/storage-log";
 import { AppLoggingService } from "../../logging/services/logging.service";
 import { Neo4jService } from "../../neo4j/services/neo4j.service";
 import { RedisLockService } from "../../redis/services/redis.lock.service";
@@ -214,7 +215,7 @@ export class MigratorService implements OnModuleInit {
             key: step.s3Key,
             contentType: step.contentType,
           });
-          this.logger.log(`Uploaded ${step.localPath} to s3://${step.s3Key}`);
+          this.logger.log(`Uploaded ${step.localPath} to storage (${storageRef(step.s3Key)})`);
         } else {
           cypherBatch.push({ query: step.query, params: step.queryParams });
         }

@@ -5,7 +5,7 @@
  * These tests verify that the service works correctly before and after migration.
  */
 
-import { describe, it, expect, vi, beforeEach, type Mocked } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mocked } from "vitest";
 import { ForbiddenException, HttpException, HttpStatus } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -22,6 +22,7 @@ import { VersionService } from "../../../core/version/services/version.service";
 import { WebSocketService } from "../../../core/websocket/services/websocket.service";
 import { QueueId } from "../../../config/enums/queue.id";
 import { Company } from "../entities/company";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   COMPANY_AI_DISABLED_EVENT,
@@ -831,6 +832,79 @@ describe("CompanyService", () => {
       expect(mockRepository.delete).toHaveBeenCalledWith({
         id: MOCK_COMPANY_ID,
       });
+    });
+  });
+
+  describe("deletion notice", () => {
+    afterEach(() => deletionNoticeRegistry.clear());
+
+    const withHandler = (handler: { deleteCompany: ReturnType<typeof vi.fn> }) =>
+      new CompanyService(
+        mockJsonApiService,
+        mockRepository,
+        mockQueue,
+        mockClsService,
+        mockNeo4jService,
+        mockVersionService,
+        mockModuleRef,
+        mockWebSocketService,
+        mockConfigService,
+        handler as any,
+      );
+
+    const deletions: [string, () => Promise<void>][] = [
+      ["delete", () => service.delete({ id: MOCK_COMPANY_ID })],
+      ["deleteFullCompany", () => service.deleteFullCompany({ companyId: MOCK_COMPANY_ID })],
+      ["deleteImmediate", () => service.deleteImmediate({ companyId: MOCK_COMPANY_ID })],
+    ];
+
+    it.each(deletions)("%s gives the notice before it queues or deletes anything", async (_name, run) => {
+      const notice = vi.fn(async () => {
+        expect(mockQueue.add).not.toHaveBeenCalled();
+        expect(mockRepository.delete).not.toHaveBeenCalled();
+      });
+      deletionNoticeRegistry.beforeCompanyDeletion("package", notice);
+
+      await run();
+
+      expect(notice).toHaveBeenCalledExactlyOnceWith({ companyId: MOCK_COMPANY_ID });
+    });
+
+    it.each(deletions)("%s passes a refusal on, and neither queues nor deletes", async (_name, run) => {
+      deletionNoticeRegistry.beforeCompanyDeletion("package", async () => {
+        throw new HttpException("still busy", 409);
+      });
+
+      await expect(run()).rejects.toMatchObject({ status: 409 });
+
+      expect(mockQueue.add).not.toHaveBeenCalled();
+      expect(mockRepository.delete).not.toHaveBeenCalled();
+    });
+
+    it("a refusal stops before the bound deletion handler", async () => {
+      const handler = { deleteCompany: vi.fn() };
+      deletionNoticeRegistry.beforeCompanyDeletion("package", async () => {
+        throw new HttpException("still busy", 409);
+      });
+
+      await expect(withHandler(handler).deleteImmediate({ companyId: MOCK_COMPANY_ID })).rejects.toMatchObject({
+        status: 409,
+      });
+
+      expect(handler.deleteCompany).not.toHaveBeenCalled();
+      expect(mockRepository.findByCompanyId).not.toHaveBeenCalled();
+    });
+
+    it("a bound handler runs after the notice", async () => {
+      const handler = { deleteCompany: vi.fn() };
+      const notice = vi.fn(async () => undefined);
+      deletionNoticeRegistry.beforeCompanyDeletion("package", notice);
+
+      await withHandler(handler).deleteImmediate({ companyId: MOCK_COMPANY_ID });
+
+      expect(handler.deleteCompany).toHaveBeenCalledTimes(1);
+      expect(notice).toHaveBeenCalledTimes(1);
+      expect(notice.mock.invocationCallOrder[0]).toBeLessThan(handler.deleteCompany.mock.invocationCallOrder[0]);
     });
   });
 

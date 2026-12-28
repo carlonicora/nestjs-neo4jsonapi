@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Redis } from "ioredis";
+import { redactStorageUrl } from "../../../common/helpers/storage-log";
 import { BaseConfigInterface, ConfigCacheInterface, ConfigRedisInterface } from "../../../config/interfaces";
 import { JsonApiDocument, JsonApiResourceObject } from "../../jsonapi/interfaces/jsonapi.document.interface";
 import { AppLoggingService } from "../../logging/services/logging.service";
@@ -78,7 +79,7 @@ export class CacheService implements OnModuleDestroy {
       }
       return null;
     } catch (error) {
-      this.logger.error(`Error getting cache for key ${cacheKey}:`, error);
+      this.logger.error(`Error getting cache for key ${redactStorageUrl(cacheKey)}:`, error);
       return null;
     }
   }
@@ -95,7 +96,7 @@ export class CacheService implements OnModuleDestroy {
       await this.trackJsonApiElements(cacheKey, data, ttl);
       await this.trackListType(cacheKey, data, ttl, listType);
     } catch (error) {
-      this.logger.error(`Error setting cache for key ${cacheKey}:`, error);
+      this.logger.error(`Error setting cache for key ${redactStorageUrl(cacheKey)}:`, error);
     }
   }
 
@@ -160,7 +161,7 @@ export class CacheService implements OnModuleDestroy {
 
       await this.removeFromElementTracking(cacheKey);
     } catch (error) {
-      this.logger.error(`Error deleting cache for key ${cacheKey}:`, error);
+      this.logger.error(`Error deleting cache for key ${redactStorageUrl(cacheKey)}:`, error);
     }
   }
 
@@ -261,7 +262,7 @@ export class CacheService implements OnModuleDestroy {
 
       await pipeline.exec();
     } catch (error) {
-      this.logger.error(`Error removing cache key ${cacheKey} from element tracking:`, error);
+      this.logger.error(`Error removing cache key ${redactStorageUrl(cacheKey)} from element tracking:`, error);
     }
   }
 

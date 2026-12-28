@@ -21,6 +21,7 @@ A comprehensive NestJS foundation package providing JSON:API compliant APIs, Neo
 - [OAuth 2.0 Support](#oauth-20-support)
 - [Security & Authentication](#security--authentication)
 - [Company Deletion Handler](#company-deletion-handler)
+- [Deletion Notices](#deletion-notices)
 - [Entity Descriptors (defineEntity)](#entity-descriptors-defineentity)
 - [Customizing Agent Prompts](#customizing-agent-prompts-optional)
 - [License](#license)
@@ -365,7 +366,7 @@ IP_RATE_LIMIT_REQUESTS=20
 # Proxies whose X-Forwarded-For is trusted for the client IP (comma-separated IPs/CIDRs/named ranges, or false)
 # TRUST_PROXY=loopback,linklocal,uniquelocal
 
-# Encryption
+# Encryption of stored secrets (EncryptionService). Changing the key makes stored secrets unreadable.
 ENCRYPTION_KEY=your-32-char-encryption-key
 
 # Discord (optional)
@@ -764,6 +765,7 @@ The library includes 19 core infrastructure modules:
 | `Neo4JModule`     | Neo4j graph database integration                 |
 | `RedisModule`     | Redis client and messaging                       |
 | `CacheModule`     | Distributed caching layer                        |
+| `EncryptionModule` | AES-256-GCM encryption of stored secrets (`EncryptionService`, keyed by `ENCRYPTION_KEY`) |
 | `SecurityModule`  | JWT authentication and role-based access control |
 | `JsonApiModule`   | JSON:API specification compliance                |
 | `LoggingModule`   | Structured logging with Loki                     |
@@ -1053,6 +1055,41 @@ export class MyService {
   }
 }
 ```
+
+### Content read rules
+
+By default the text search returns the content of the whole company. When an entity's content may be read only by some users, register its read rule: the search for chunks, for facts and for key concepts then applies it, and a fact or a key concept is returned only on the strength of content the reader may read. With no rule registered, nothing changes.
+
+```typescript
+import { contentReadRuleRegistry } from "@carlonicora/nestjs-neo4jsonapi";
+import { Module, OnModuleInit } from "@nestjs/common";
+
+@Module({})
+export class PrivateNoteModule implements OnModuleInit {
+  onModuleInit() {
+    contentReadRuleRegistry.register({
+      label: "PrivateNote",
+      predicate: ({ alias }) => `EXISTS { MATCH (${alias})-[:OWNED_BY]->(:User {id: $currentUserId}) }`,
+      excludeFromCommunities: true,
+    });
+  }
+}
+```
+
+- `predicate` returns one boolean Cypher expression on the content bound to `alias`. Keep every node pattern inside `EXISTS { … }`.
+- Only two parameters are bound: `$currentUserId` and `$companyId`. `register` throws on any other.
+- `currentUser` and `company` are not in scope where the rule runs: written as nodes they would match any user or any company. Write `(:User {id: $currentUserId})` instead. `register` throws on them.
+- With no user in the request context, the label's content is never returned.
+- `excludeFromCommunities: true` keeps the label's content out of communities and out of the descriptions stored on key concepts. Both are shared by every reader, so set it whenever some users of the company may not read the content.
+- Registering a label again replaces its rule. The registry is read at query time, so module order does not matter.
+
+Limits:
+
+- Automated jobs (`isAutomatedJob` in the request context) are not filtered: the chunk pipeline has to read its own chunks.
+- Key-concept descriptions and community summaries written before the rule was registered are not cleaned.
+- `AtomicFactRepository.findAtomicFactsByChunkId` / `findAtomicFactById` and `ChunkRepository.findChunkNeighbors` / `findSubsequentChunkId` / `findPreviousChunkId` have no gate. Call them only from a chunk already read through a gated method.
+- The "related content" ranking (`foundations/relevancy`) does not apply the rule: protected text is not returned, but it can influence scores.
+- A protected label's chunks are deleted only through `ChunkService.deleteChunks`, which also removes a relationship whose last chunk goes; `ChunkRepository.deleteChunks` and `deleteDisconnectedChunks` do not, and would leave such a relationship visible.
 
 ### SummariserModule
 
@@ -1504,6 +1541,37 @@ import { COMPANY_DELETION_HANDLER } from "@carlonicora/nestjs-neo4jsonapi";
 })
 export class CompanyDeletionModule {}
 ```
+
+## Deletion Notices
+
+A package can register a function that the library calls, and waits for, before it deletes a user or a company.
+
+```typescript
+import { deletionNoticeRegistry } from "@carlonicora/nestjs-neo4jsonapi";
+import { Module, OnModuleInit } from "@nestjs/common";
+
+@Module({ providers: [PrivateNoteCleanupService] })
+export class PrivateNoteModule implements OnModuleInit {
+  constructor(private readonly cleanup: PrivateNoteCleanupService) {}
+
+  onModuleInit() {
+    deletionNoticeRegistry.beforeUserDeletion("private-notes", ({ userId }) => this.cleanup.userDeleted({ userId }));
+    deletionNoticeRegistry.beforeCompanyDeletion("private-notes", ({ companyId }) =>
+      this.cleanup.companyDeleted({ companyId }),
+    );
+  }
+}
+```
+
+The first argument is a name: registering it again replaces its function. A registered function must keep this contract:
+
+1. It is awaited before anything is deleted. A throw refuses the deletion and reaches the caller: throw an `HttpException` to tell the user why. In a queued job a throw fails the job.
+2. **It must be idempotent.** The request and the job that follows it both call it, and wipe jobs retry.
+3. It runs outside the delete's transaction: if the deletion then fails, what the function did stays done. Functions run in registration order, so one that ran before a later one refused has already acted.
+4. It sets its own request context. The company in the context is the caller's, which for a platform administrator is not the company being deleted, and in a job there may be no user.
+5. Deleting a user is global: the notice names no company, and the function handles every company of the user. The deletion can be a soft delete that is undone later; what the function removed does not come back.
+
+How this differs from the [Company Deletion Handler](#company-deletion-handler): the handler is one, belongs to the app and performs the deletion. Notices are many, belong to packages and run before it.
 
 ## Entity Descriptors (defineEntity)
 

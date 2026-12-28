@@ -385,6 +385,20 @@ describe("AbstractRepository writes — path rule", () => {
     expect(probe.queryParams.companyId).toBeNull();
   });
 
+  it("buildCompanyExistenceProbe returns the company-bound match and its company, or neither", () => {
+    const { repo } = buildSut(examDescriptor);
+    const bound = (repo as any).buildCompanyExistenceProbe({ searchField: "id" });
+    expect(bound.companyId).toBe("c-1");
+    expect(squash(bound.query)).toMatch(
+      /^MATCH \(company:Company \{id: \$companyId\}\) MATCH \(exam:Exam \{id: \$searchValue\}\).*\/\*rbac:Exam existence\*\/ true WITH exam$/,
+    );
+
+    (repo as any).clsService = { get: () => undefined, has: () => false };
+    const unbound = (repo as any).buildCompanyExistenceProbe({ searchField: "id" });
+    expect(unbound.companyId).toBeNull();
+    expect(unbound.query).not.toContain("MATCH (company:Company");
+  });
+
   it("assertRecordAccess returns at once when recordAccessApplies is false", async () => {
     const { repo, neo4j } = buildSut(examDescriptor);
     await repo.assertRecordAccess({ ids: ["a", "b"], action: "update" });

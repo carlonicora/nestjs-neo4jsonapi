@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
 import { SystemRoles } from "../../../common/constants/system.roles";
 import { SYSTEM_ROLES, SystemRolesInterface } from "../../../common/tokens";
@@ -156,7 +156,19 @@ export class AuditService {
     });
   }
 
+  /**
+   * Whether the caller may read the record whose history is asked for. A host route that returns
+   * history read by its own query calls it first.
+   */
+  async isRecordReadable(params: { entityType: string; entityId: string }): Promise<boolean> {
+    return this.auditRepository.isRecordReadable(params);
+  }
+
+  /** The history of a record the caller may read; 404 for any other record, a deleted one included. */
   async findByEntity(params: { entityType: string; entityId: string; query: any }): Promise<JsonApiListDocument> {
+    if (!(await this.isRecordReadable({ entityType: params.entityType, entityId: params.entityId })))
+      throw new NotFoundException("Record not found");
+
     const paginator = new JsonApiPaginator(params.query);
 
     const entries = await this.auditRepository.findByEntity({
@@ -164,9 +176,14 @@ export class AuditService {
       entityId: params.entityId,
       companyId: this.clsService.get("companyId") ?? null,
       cursor: paginator.generateCursor(),
+      fetchAll: paginator.fetchAll,
     });
 
-    return this.builder.buildList(auditLogModel, await this.hideRestrictedValues(entries), paginator);
+    return this.builder.buildList(
+      auditLogModel,
+      await this.hideRestrictedValues(paginator.takePage(entries)),
+      paginator,
+    );
   }
 
   async findByUser(params: { query: any; userId: string }): Promise<JsonApiListDocument> {
@@ -174,10 +191,16 @@ export class AuditService {
 
     const entries = await this.auditRepository.findByUser({
       userId: params.userId,
+      companyId: this.clsService.get("companyId") ?? null,
       cursor: paginator.generateCursor(),
+      fetchAll: paginator.fetchAll,
     });
 
-    return this.builder.buildList(auditLogModel, await this.hideRestrictedValues(entries), paginator);
+    return this.builder.buildList(
+      auditLogModel,
+      await this.hideRestrictedValues(paginator.takePage(entries)),
+      paginator,
+    );
   }
 
   /**
@@ -185,8 +208,11 @@ export class AuditService {
    * same rule as new ones: an entry for a restricted field the user may not Read is dropped, and
    * a delete snapshot loses its restricted keys. The restricted fields of an entity type are the
    * union over every descriptor of its label (projections included).
+   *
+   * Public: a host route that returns audit entries read by its own query calls it too, on
+   * `paginator.takePage(entries)`, so a dropped entry does not end the list early.
    */
-  private async hideRestrictedValues(entries: AuditLog[]): Promise<AuditLog[]> {
+  async hideRestrictedValues(entries: AuditLog[]): Promise<AuditLog[]> {
     const resolver = this.builder.fieldAccessResolver;
     if (!Array.isArray(entries) || entries.length === 0) return entries;
 

@@ -2,6 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Optio
 import { FastifyReply, FastifyRequest } from "fastify";
 import { baseConfig } from "../../config/base.config";
 import { AppLoggingService } from "../../core/logging/services/logging.service";
+import { redactErrorUrl, redactStorageUrl } from "../helpers/storage-log";
 
 /**
  * Determine if we're in production mode.
@@ -91,6 +92,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // Get request context from the logging service (includes userId, companyId, requestId)
     const requestContext = this.logger?.getRequestContext();
 
+    // Storage keys and signed links stay out of the log, in the address and in a message that repeats
+    // it (an unmatched route answers "Cannot GET <address>"). The response keeps the address as asked.
+    const loggedUrl = redactStorageUrl(request.url);
+    const loggedException = redactErrorUrl(exception, request.url);
+
     // Build structured error log entry
     const structuredLogEntry = {
       level: status >= 500 ? "error" : "warn",
@@ -99,12 +105,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       error: {
         status,
         name: exception instanceof Error ? exception.name : "UnknownError",
-        message: exception instanceof Error ? exception.message : String(message),
-        stack: sanitizeStackTrace(exception instanceof Error ? exception.stack : undefined),
+        message: loggedException instanceof Error ? loggedException.message : String(message),
+        stack: sanitizeStackTrace(loggedException instanceof Error ? loggedException.stack : undefined),
       },
       request: {
         method: request.method,
-        url: request.url,
+        url: loggedUrl,
         requestId: requestContext?.requestId || request.id,
         userId: requestContext?.userId,
         companyId: requestContext?.companyId,
@@ -120,7 +126,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         // Include validation errors in structured log
         const validationErrorsFormatted = validationErrors.map((e) => `  - ${e}`).join("\n");
         this.logger.warn(
-          `Validation Error: ${status} - ${request.method} ${request.url}\n\nValidation Errors:\n${validationErrorsFormatted}`,
+          `Validation Error: ${status} - ${request.method} ${loggedUrl}\n\nValidation Errors:\n${validationErrorsFormatted}`,
           "HttpExceptionFilter",
           {
             ...structuredLogEntry,
@@ -130,15 +136,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
       } else if (status >= 500) {
         // Log 5xx errors as error level with full context
         this.logger.error(
-          `Server Error: ${status} - ${request.method} ${request.url}`,
-          exception instanceof Error ? exception : undefined,
+          `Server Error: ${status} - ${request.method} ${loggedUrl}`,
+          loggedException instanceof Error ? loggedException : undefined,
           "HttpExceptionFilter",
           structuredLogEntry,
         );
       } else {
         // Log 4xx errors as warn level
         this.logger.warn(
-          `Client Error: ${status} - ${request.method} ${request.url}`,
+          `Client Error: ${status} - ${request.method} ${loggedUrl}`,
           "HttpExceptionFilter",
           structuredLogEntry,
         );
@@ -146,8 +152,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     } else if (this.logger) {
       // Non-HttpException errors (always 500)
       this.logger.error(
-        `Unhandled Exception: ${status} - ${request.method} ${request.url}`,
-        exception instanceof Error ? exception : undefined,
+        `Unhandled Exception: ${status} - ${request.method} ${loggedUrl}`,
+        loggedException instanceof Error ? loggedException : undefined,
         "HttpExceptionFilter",
         structuredLogEntry,
       );

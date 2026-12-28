@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Job } from "bullmq";
+import { deletionNoticeRegistry } from "../../../../common/registries/deletion-notice.registry";
 import { CompanyProcessor } from "../company.processor";
 
 describe("CompanyProcessor", () => {
+  afterEach(() => deletionNoticeRegistry.clear());
+
   const build = () => {
     const companyRepository = { delete: vi.fn(async () => undefined) };
     const cls = { run: vi.fn(async (fn: () => Promise<void>) => fn()), set: vi.fn() };
@@ -36,6 +39,32 @@ describe("CompanyProcessor", () => {
     expect(cls.set).toHaveBeenCalledTimes(2);
     expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
     expect(companyRepository.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the notice as system, with the job's company in CLS, before the delete", async () => {
+    const { processor, companyRepository, cls, securityService } = build();
+    const notice = vi.fn(async () => {
+      expect(cls.set).toHaveBeenCalledWith("companyId", "c-1");
+      expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
+      expect(companyRepository.delete).not.toHaveBeenCalled();
+    });
+    deletionNoticeRegistry.beforeCompanyDeletion("package", notice);
+
+    await processor.process(job("deleteCompany"));
+
+    expect(notice).toHaveBeenCalledExactlyOnceWith({ companyId: "c-1" });
+    expect(companyRepository.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal fails the job and deletes nothing", async () => {
+    const { processor, companyRepository } = build();
+    deletionNoticeRegistry.beforeCompanyDeletion("package", async () => {
+      throw new Error("still busy");
+    });
+
+    await expect(processor.process(job("deleteCompany"))).rejects.toThrow("still busy");
+
+    expect(companyRepository.delete).not.toHaveBeenCalled();
   });
 
   it("ignores any other job name", async () => {

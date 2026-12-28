@@ -12,6 +12,7 @@ import {
 } from "@aws-crypto/client-node";
 import { createHmac, hkdfSync, timingSafeEqual } from "crypto";
 import { Duplex } from "stream";
+import { storageRef } from "../../../common/helpers/storage-log";
 import {
   ConfigS3EncryptionInterface,
   ConfigS3EncryptionLabelsInterface,
@@ -125,17 +126,21 @@ export class S3ObjectTokenError extends Error {
  * encrypted with, when known; `objectKey` the storage key, when the caller knows it.
  */
 export class S3CipherKeyMissingError extends Error {
+  /** Not enumerable, and only its reference is in the message: the storage key must not reach a log. */
+  declare readonly objectKey?: string;
+
   constructor(
     public readonly keyIds: string[],
-    public readonly objectKey?: string,
+    objectKey?: string,
   ) {
-    const object = objectKey ? `S3 object ${objectKey}` : "S3 object";
+    const object = objectKey ? `S3 object ${storageRef(objectKey)}` : "S3 object";
     super(
       keyIds.length
         ? `${object} is encrypted with key ${keyIds.join(", ")}, which is not configured in S3_ENCRYPTION_KEY or S3_ENCRYPTION_RETIRED_KEYS`
         : `${object} is encrypted but no matching S3_ENCRYPTION_KEY/RETIRED key is configured`,
     );
     this.name = "S3CipherKeyMissingError";
+    Object.defineProperty(this, "objectKey", { value: objectKey, enumerable: false });
   }
 }
 

@@ -63,6 +63,19 @@ describe("HttpExceptionFilter", () => {
   });
 
   describe("catch", () => {
+    it.each([400, 404, 500])("logs no storage key on a %s, and answers with the address as asked", (status) => {
+      mockRequest.url = "/s3/nothing?key=companies%2Fc-1%2Fa.pdf";
+      const text = `Cannot GET ${mockRequest.url}`;
+      const response = status === 400 ? { message: ["key must be shorter"] } : text;
+
+      filter.catch(new HttpException(response, status), mockHost);
+
+      const written = JSON.stringify([mockLogger.warn.mock.calls, mockLogger.error.mock.calls]);
+      expect(written).toContain("/s3/nothing?key=ref:");
+      expect(written).not.toContain("companies");
+      expect(mockResponse.send.mock.calls[0][0].errors[0].meta.path).toBe(mockRequest.url);
+    });
+
     it("should log HttpException with warn level for 4xx errors", () => {
       const exception = new HttpException("Not Found", HttpStatus.NOT_FOUND);
 

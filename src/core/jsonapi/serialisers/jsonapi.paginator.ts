@@ -19,6 +19,8 @@ export class JsonApiPaginator {
   private _includeSpecified: boolean = false;
   private _fetchAll: boolean = false;
   private _total?: number;
+  private _hasNextPage?: boolean;
+  private _omitsTotal: boolean = false;
 
   constructor(query?: any) {
     if (!query) return;
@@ -64,6 +66,26 @@ export class JsonApiPaginator {
     this._pagination.forcedNext = forceNext;
   }
 
+  /**
+   * The rows of the current page, from the rows its query returned. A page is read with one row more
+   * than its size; that row only says a next page exists. This method records that and returns the
+   * page without it, leaving `rows` untouched.
+   *
+   * Call it on the query's rows when the list drops rows after reading them (rows the reader may not
+   * see), before dropping them, then build the list from what is left with this same paginator:
+   * {@link generateLinks} then answers from what was read, not from how many rows remain. The list
+   * also carries no `meta.total`: that number counts the dropped rows, so it would tell the reader
+   * how many there are. A list that drops nothing does not need this method. With `fetchAll` every
+   * row is returned.
+   */
+  takePage<T>(rows: T[]): T[] {
+    this._omitsTotal = true;
+    if (this._fetchAll || !this._pagination.size) return rows;
+
+    this._hasNextPage = rows.length >= this.size;
+    return rows.slice(0, this._pagination.size);
+  }
+
   generateLinks(data: any[], url: string): { self: string; next?: string; previous?: string } {
     if (this._fetchAll) {
       return { self: url };
@@ -82,7 +104,7 @@ export class JsonApiPaginator {
     // If so, don't append _additionalParams as they're already in the URL
     const urlHasQueryParams = url.includes("?");
 
-    if (data.length === this.size) {
+    if (this._hasNextPage ?? data.length === this.size) {
       const urlSelf = new URL(url);
       urlSelf.searchParams.set("page[size]", this._pagination.size.toString());
       urlSelf.searchParams.delete("page[offset]");
@@ -119,7 +141,7 @@ export class JsonApiPaginator {
   }
 
   updatePagination(data: any[]): void {
-    const hasEnoughData = data.length >= this.size;
+    const hasEnoughData = this._hasNextPage ?? data.length >= this.size;
 
     if (!this._pagination.forcedNext) {
       if (hasEnoughData) this._pagination.offsetNext = (this._pagination.offset ?? 0) + this._pagination.size;
@@ -161,6 +183,11 @@ export class JsonApiPaginator {
 
   set total(value: number | undefined) {
     this._total = value;
+  }
+
+  /** True once {@link takePage} was called: the counted total includes rows the reader may not see. */
+  get omitsTotal(): boolean {
+    return this._omitsTotal;
   }
 
   generateCursor(): JsonApiCursorInterface | undefined {

@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../../../config/base.config", () => ({
-  baseConfig: { encryption: { key: "a".repeat(64) } },
-}));
+const config = vi.hoisted(() => ({ encryption: { key: "" } }));
+vi.mock("../../../../config/base.config", () => ({ baseConfig: config }));
 
+import { EncryptionService } from "../../../../core/encryption/services/encryption.service";
 import { AiConnectionEncryptionService } from "../ai-connection-encryption.service";
 
 describe("AiConnectionEncryptionService", () => {
   let service: AiConnectionEncryptionService;
   beforeEach(() => {
+    config.encryption.key = "a".repeat(64);
     service = new AiConnectionEncryptionService();
   });
 
@@ -24,5 +25,17 @@ describe("AiConnectionEncryptionService", () => {
 
   it("reports configured", () => {
     expect(service.isConfigured()).toBe(true);
+  });
+
+  it("is an EncryptionService: each reads what the other wrote", () => {
+    const neutral = new EncryptionService();
+    expect(service).toBeInstanceOf(EncryptionService);
+    expect(neutral.decrypt(service.encrypt("one"))).toBe("one");
+    expect(service.decrypt(neutral.encrypt("two"))).toBe("two");
+  });
+
+  it("keeps its own message when no key is configured", () => {
+    config.encryption.key = "";
+    expect(() => service.encrypt("x")).toThrow("ENCRYPTION_KEY is not configured — cannot store AI connection secrets");
   });
 });

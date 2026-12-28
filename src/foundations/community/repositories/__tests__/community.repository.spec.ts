@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mocked } from "vitest";
 import { ClsService } from "nestjs-cls";
+import { contentReadRuleRegistry } from "../../../../common/registries/content-read-rule.registry";
 import { modelRegistry } from "../../../../common/registries/registry";
 import { AgentScopeFilterService } from "../../../../common/repositories/agent-scope.filter";
 import { EmbedderService } from "../../../../core/llm/services/embedder.service";
@@ -518,5 +519,63 @@ describe("CommunityRepository", () => {
     expect(queries[1]).toContain("CREATE VECTOR INDEX communities IF NOT EXISTS");
     expect(queries[1]).toContain("`vector.dimensions`: 1536");
     expect(queries).toHaveLength(2);
+  });
+
+  // Whole texts, byte for byte: an application that registers no read rule keeps sending exactly these.
+  describe("queries with no label excluded from communities", () => {
+    const fromMembers = (query: string) => query.slice(query.indexOf("      MATCH (community)-[:HAS_MEMBER]"));
+
+    it("findMemberRelationships is unchanged", async () => {
+      await repository.findMemberRelationships("c1");
+      expect(fromMembers(sentQueries()[0])).toBe(`      MATCH (community)-[:HAS_MEMBER]->(kc1:KeyConcept)
+      MATCH (community)-[:HAS_MEMBER]->(kc2:KeyConcept)
+      MATCH (kc1)<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(kc2)
+      WHERE kc1.value < kc2.value
+      RETURN kc1.value AS keyConcept1, kc2.value AS keyConcept2, rel.weight AS weight
+    `);
+    });
+
+    it("findCommunitiesByRelatedKeyConcepts is unchanged", async () => {
+      await repository.findCommunitiesByRelatedKeyConcepts("k1");
+      expect(fromMembers(sentQueries()[0])).toBe(`      MATCH (community)-[:HAS_MEMBER]->(relatedKc:KeyConcept)
+      MATCH (:KeyConcept {id: $keyConceptId})<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(relatedKc)
+      WITH community,
+           count(DISTINCT relatedKc) AS relationshipCount,
+           sum(coalesce(rel.weight, 1.0)) AS totalWeight
+      RETURN community, relationshipCount, totalWeight
+      ORDER BY totalWeight DESC
+    `);
+    });
+  });
+
+  describe("labels excluded from communities", () => {
+    const INCLUDED =
+      "(NOT EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk) } OR EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(content) " +
+      "WHERE EXISTS { MATCH (content)-[:BELONGS_TO]-(company) } AND NOT content:PrivateNote })";
+    const text = () => sentQueries()[0].replace(/\s+/g, " ");
+
+    beforeEach(() =>
+      contentReadRuleRegistry.register({ label: "PrivateNote", predicate: () => "true", excludeFromCommunities: true }),
+    );
+    afterEach(() => contentReadRuleRegistry.clear());
+
+    it("findMemberRelationships leaves out relationships that rest only on excluded content", async () => {
+      await repository.findMemberRelationships("c1");
+      expect(text()).toContain(`WHERE kc1.value < kc2.value AND ${INCLUDED} RETURN`);
+    });
+
+    it("findCommunitiesByRelatedKeyConcepts measures affinity on included content only", async () => {
+      await repository.findCommunitiesByRelatedKeyConcepts("k1");
+      expect(text()).toContain(`->(relatedKc) WHERE ${INCLUDED} WITH community,`);
+    });
+
+    it("a relationship with no chunk is still returned", async () => {
+      await repository.findMemberRelationships("c1");
+      await repository.findCommunitiesByRelatedKeyConcepts("k1");
+      const queries = sentQueries();
+      expect(queries).toHaveLength(2);
+      for (const query of queries)
+        expect(query.replace(/\s+/g, " ")).toContain("(NOT EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk) } OR EXISTS {");
+    });
   });
 });

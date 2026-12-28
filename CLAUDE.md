@@ -103,6 +103,19 @@ Off by default; an app with it off behaves exactly as before. Switch it on in `b
 
 The S3 metadata flag, encryption context, keyring namespace and object-link signing key infos are per-app labels: `createBaseConfig({ s3EncryptionLabels })` → `s3.encryption.labels`, each field optional with the library default (`DEFAULT_S3_ENCRYPTION_LABELS`). Never read the label constants (`S3_ENCRYPTION_METADATA_KEY`, `S3_ENCRYPTION_CONTEXT`, ...) to check or write an object: they are only the defaults. Use `S3CipherService.isEncryptedMetadata` / `encryptedMetadata` (or `S3Cipher`'s, outside Nest). No app-specific label value belongs in the library. Full text in README.md ("S3 Encryption").
 
+### Content read rules
+
+`contentReadRuleRegistry` holds the read rule of a label whose content not everybody in the company may read. Full text in README.md ("Content read rules").
+
+- Every new query that returns chunk text, facts or key concepts to a reader goes through `AgentScopeFilterService` (`build()` or `predicate()`), which applies the scope and the rules.
+- Never add the rule to an `AiSourceQueryProvider`: apps override it, and the override would drop the rule.
+- A new query over community content applies `communityExcludedLabels()`.
+- With no rule registered the generated Cypher stays byte-identical; the whole-text specs pin it.
+
+### Deletion notices
+
+`deletionNoticeRegistry` tells packages that a user or a company is about to be deleted. Every new path that deletes a user or a company calls the notice first (`notifyUserDeletion` / `notifyCompanyDeletion`), awaits it and lets a throw stop the deletion. Full text in README.md ("Deletion Notices").
+
 ### Projections, field restriction, return statement params, schema migrations
 
 Full text in README.md ("Projections", "Field-level restriction", "Return statement parameters", "Migrations").

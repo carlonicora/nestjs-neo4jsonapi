@@ -181,7 +181,7 @@ export class TokenUsageRepository extends AbstractRepository<TokenUsage, typeof 
 
     query.query += `
       ${this.buildDefaultMatch()}
-      ${this.securityService.userHasAccess({ validator: () => this.buildUserHasAccess() })}
+      ${this.buildAccessCheck()}
       ${params.startDate ? `WHERE ${tokenUsageMeta.nodeName}.createdAt >= datetime($startDate)` : ""}
       ${params.endDate ? `${params.startDate ? "AND" : "WHERE"} ${tokenUsageMeta.nodeName}.createdAt <= datetime($endDate)` : ""}
       ${params.tokenUsageType ? `${params.startDate || params.endDate ? "AND" : "WHERE"} ${tokenUsageMeta.nodeName}.tokenUsageType = $tokenUsageType` : ""}

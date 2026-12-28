@@ -13,6 +13,7 @@ import { User, UserDescriptor } from "../../entities/user";
 import { userMeta } from "../../entities/user.meta";
 import { Company } from "../../../company/entities/company";
 import { companyMeta } from "../../../company/entities/company.meta";
+import { deletionNoticeRegistry } from "../../../../common/registries/deletion-notice.registry";
 
 // Mock hashPassword to avoid crypto dependencies
 // `SecurityService` must be re-exported here: UserService imports UserRepository,
@@ -101,6 +102,7 @@ describe("UserService", () => {
     putUser: vi.fn(),
     createUser: vi.fn(),
     deleteUser: vi.fn(),
+    isDeletionReachable: vi.fn(),
     reactivate: vi.fn(),
     patchRate: vi.fn(),
     patchAvatar: vi.fn(),
@@ -1055,6 +1057,8 @@ describe("UserService", () => {
   });
 
   describe("delete", () => {
+    afterEach(() => deletionNoticeRegistry.clear());
+
     it("should delete user", async () => {
       userRepository.deleteUser.mockResolvedValue(undefined);
 
@@ -1069,6 +1073,42 @@ describe("UserService", () => {
       await service.deleteUser({ userId: TEST_IDS.userId, isPlatformAdmin: false });
 
       expect(userRepository.deleteUser).toHaveBeenCalledWith({ userId: TEST_IDS.userId, isPlatformAdmin: false });
+    });
+
+    it("asks nothing more of the database when nobody listens", async () => {
+      await service.deleteUser({ userId: TEST_IDS.userId });
+      expect(userRepository.isDeletionReachable).not.toHaveBeenCalled();
+    });
+
+    it("gives the notice before deleting a user the caller can reach", async () => {
+      const notice = vi.fn(async () => expect(userRepository.deleteUser).not.toHaveBeenCalled());
+      deletionNoticeRegistry.beforeUserDeletion("package", notice);
+      userRepository.isDeletionReachable.mockResolvedValue(true);
+      await service.deleteUser({ userId: TEST_IDS.userId, isPlatformAdmin: false });
+      expect(userRepository.isDeletionReachable).toHaveBeenCalledWith({
+        userId: TEST_IDS.userId,
+        isPlatformAdmin: false,
+      });
+      expect(notice).toHaveBeenCalledExactlyOnceWith({ userId: TEST_IDS.userId });
+      expect(userRepository.deleteUser).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives no notice for a user of another company, and answers as before", async () => {
+      const notice = vi.fn(async () => undefined);
+      deletionNoticeRegistry.beforeUserDeletion("package", notice);
+      userRepository.isDeletionReachable.mockResolvedValue(false);
+      await expect(service.deleteUser({ userId: "foreign" })).resolves.toBeUndefined();
+      expect(notice).not.toHaveBeenCalled();
+      expect(userRepository.deleteUser).toHaveBeenCalledTimes(1);
+    });
+
+    it("deletes nothing when a function refuses, and passes its error on", async () => {
+      deletionNoticeRegistry.beforeUserDeletion("package", async () => {
+        throw new HttpException("still busy", HttpStatus.CONFLICT);
+      });
+      userRepository.isDeletionReachable.mockResolvedValue(true);
+      await expect(service.deleteUser({ userId: TEST_IDS.userId })).rejects.toMatchObject({ status: 409 });
+      expect(userRepository.deleteUser).not.toHaveBeenCalled();
     });
   });
 

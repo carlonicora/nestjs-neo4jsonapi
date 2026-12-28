@@ -105,13 +105,9 @@ export class KeyConceptRepository implements OnModuleInit {
     // bridging relationship is the only thing that says which content the
     // neighbour actually came from. Anchored through `OCCURS_IN` to a chunk
     // owned by in-scope content.
-    const scopePredicate = this.agentScope.predicate({ alias: "scopedData", dataLimits: params.dataLimits });
-    const scopeGate = scopePredicate
-      ? `AND EXISTS {
-        MATCH (keyConceptRelationship)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(scopedData)
-        WHERE ${scopePredicate.cypher}
-      }`
-      : "";
+    const scopePredicate = this.agentScope.scopePredicate({ alias: "scopedData", dataLimits: params.dataLimits });
+    const readRules = this.agentScope.readRuleConjuncts({ alias: "scopedData" });
+    const scopeGate = this.neighbourGate({ scope: scopePredicate?.cypher, readRules });
 
     query.queryParams = {
       ...query.queryParams,
@@ -144,6 +140,44 @@ export class KeyConceptRepository implements OnModuleInit {
     `;
 
     return this.neo4j.readMany(query);
+  }
+
+  /**
+   * The content condition on the relationship that bridges to a neighbour: `""` with no scope and
+   * no read rule. With both, ONE chunk must satisfy both.
+   *
+   * With read rules and no scope the condition is wider in one way and stricter in another:
+   * - a relationship written before `OCCURS_IN` existed has no chunk. It must not vanish for
+   *   everybody once one rule is registered, so it stays;
+   * - `KeyConceptRelationship` is merged by its two values across companies
+   *   (`createOrUpdateKeyConceptRelationships`). Without the company test another company's
+   *   unprotected content would vouch for a relationship this reader only has through content they
+   *   may not read.
+   */
+  private neighbourGate(params: { scope?: string; readRules: string[] }): string {
+    const rules = params.readRules.join(" AND ");
+
+    if (params.scope) {
+      return `AND EXISTS {
+        MATCH (keyConceptRelationship)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(scopedData)
+        WHERE ${rules ? `(${params.scope}) AND ${rules}` : params.scope}
+      }`;
+    }
+
+    if (!rules) return "";
+
+    return `AND (
+        NOT EXISTS { MATCH (keyConceptRelationship)-[:OCCURS_IN]->(:Chunk) }
+        OR EXISTS {
+          MATCH (keyConceptRelationship)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(scopedData)
+          WHERE (
+            $isCompanyIndependent = true
+            OR (scopedData)-[:BELONGS_TO]->(:Company {id: $companyId})
+            OR NOT EXISTS { (scopedData)-[:BELONGS_TO]->(:Company) }
+          )
+          AND ${rules}
+        }
+      )`;
   }
 
   /**

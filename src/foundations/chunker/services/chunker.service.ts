@@ -9,6 +9,7 @@ import { randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import { storageRef } from "../../../common/helpers/storage-log";
 import { TOKEN_USAGE_RECORDER, TokenUsageRecorderInterface } from "../../../common/tokens";
 import { isWellFormedS3Key } from "../../../common/interfaces/s3.key-access.policy.interface";
 import { BaseConfigInterface } from "../../../config/interfaces/base.config.interface";
@@ -410,7 +411,8 @@ export class ChunkerService {
         fileType,
         path: notePath,
         depth: 0,
-        label: params.filePath,
+        // Named in the zip-limit errors, which end up in logs: never the storage key.
+        label: params.title?.trim() || storageRef(params.filePath),
         zipLimits: params.zipLimits,
         zipBudget: { usedBytes: 0 },
         attribution: params.attribution,
@@ -1032,7 +1034,7 @@ export class ChunkerService {
       const totalPages = this._resolvePdfPageCount({
         reported: reportedPages,
         estimated: this._estimatePageCountFromText(markdownContent),
-        source: params.filePath,
+        source: storageRef(params.filePath),
       });
 
       // Only the OCR route reports `pagesProcessed`; reading fewer pages than the
@@ -1041,7 +1043,7 @@ export class ChunkerService {
       const ocrTruncated = typeof pagesProcessed === "number" && pagesProcessed < totalPages;
       if (ocrTruncated) {
         this.logger.warn(
-          `OCR read ${pagesProcessed} of ${totalPages} pages for ${params.filePath} — ` +
+          `OCR read ${pagesProcessed} of ${totalPages} pages for ${storageRef(params.filePath)} — ` +
             `chunks are flagged ocrTruncated`,
         );
       }

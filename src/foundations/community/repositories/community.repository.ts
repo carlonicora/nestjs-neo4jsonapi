@@ -1,6 +1,7 @@
 import { Injectable, Optional } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { ClsService } from "nestjs-cls";
+import { contentReadRuleRegistry } from "../../../common/registries/content-read-rule.registry";
 import { modelRegistry } from "../../../common/registries/registry";
 import { AgentScopeFilterService } from "../../../common/repositories/agent-scope.filter";
 import { AgentScope } from "../../../common/types/agent.scope";
@@ -477,10 +478,23 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
     }));
   }
 
+  /**
+   * Condition on `rel` that leaves out a relationship resting only on content kept out of
+   * communities (`excludeFromCommunities`); `""` when no label is. The content must be this
+   * company's, because the relationship node is shared across companies. A relationship written
+   * before `OCCURS_IN` existed has no chunk and stays.
+   */
+  private includedContentCondition(): string {
+    const excluded = contentReadRuleRegistry.communityExcludedLabels().map((label) => `NOT content:${label}`);
+    if (excluded.length === 0) return "";
+    return `(NOT EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk) } OR EXISTS { MATCH (rel)-[:OCCURS_IN]->(:Chunk)<-[:HAS_CHUNK]-(content) WHERE EXISTS { MATCH (content)-[:BELONGS_TO]-(company) } AND ${excluded.join(" AND ")} })`;
+  }
+
   /** KeyConceptRelationships between a group's members. */
   async findMemberRelationships(
     communityId: string,
   ): Promise<{ keyConcept1: string; keyConcept2: string; weight: number }[]> {
+    const condition = this.includedContentCondition();
     const query = this.readQuery();
     query.queryParams = { ...query.queryParams, searchValue: communityId };
     query.query += `
@@ -488,7 +502,7 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
       MATCH (community)-[:HAS_MEMBER]->(kc1:KeyConcept)
       MATCH (community)-[:HAS_MEMBER]->(kc2:KeyConcept)
       MATCH (kc1)<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(kc2)
-      WHERE kc1.value < kc2.value
+      WHERE kc1.value < kc2.value${condition ? ` AND ${condition}` : ""}
       RETURN kc1.value AS keyConcept1, kc2.value AS keyConcept2, rel.weight AS weight
     `;
     const result = await this.neo4j.read(query.query, query.queryParams); // nja-lint-ignore: scalar read, no node to map (Carlo, 2026-10-28, WYR-10 spec D4)
@@ -640,6 +654,7 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
   ): Promise<{ communityId: string; memberCount: number; relationshipCount: number; totalWeight: number }[]> {
     const layer = await this.layer.ready();
     const scopeLabel = scopeRoot && layer ? layer.labelName : undefined;
+    const condition = this.includedContentCondition();
 
     const query = this.readQuery();
     query.queryParams = { ...query.queryParams, keyConceptId, scopeRootId: scopeRoot?.id ?? null };
@@ -647,7 +662,7 @@ export class CommunityRepository extends AbstractRepository<Community, typeof Co
       ${this.buildDefaultMatch()}
       ${scopeLabel ? `WHERE EXISTS { MATCH (community)-[:SCOPED_TO]->(:${scopeLabel} { id: $scopeRootId }) }` : ""}
       MATCH (community)-[:HAS_MEMBER]->(relatedKc:KeyConcept)
-      MATCH (:KeyConcept {id: $keyConceptId})<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(relatedKc)
+      MATCH (:KeyConcept {id: $keyConceptId})<-[:RELATES_TO]-(rel:KeyConceptRelationship)-[:RELATES_TO]->(relatedKc)${condition ? ` WHERE ${condition}` : ""}
       WITH community,
            count(DISTINCT relatedKc) AS relationshipCount,
            sum(coalesce(rel.weight, 1.0)) AS totalWeight

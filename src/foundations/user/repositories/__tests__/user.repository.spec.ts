@@ -47,6 +47,7 @@ describe("UserRepository", () => {
       readMany: vi.fn(),
       writeOne: vi.fn(),
       read: vi.fn(),
+      readScalars: vi.fn(),
     } as any;
 
     mockSecurityService = {
@@ -420,6 +421,72 @@ describe("UserRepository", () => {
       const { query, queryParams } = written();
       expect(query).toContain("MATCH (company:Company {id: $companyId})");
       expect(queryParams.companyId).toBeNull();
+    });
+
+    describe("isDeletionReachable", () => {
+      const rows = (ids: string[]) =>
+        mockNeo4jService.readScalars.mockImplementation(async ({ map }) => ids.map((id) => map({ id })));
+      const asked = () => mockNeo4jService.readScalars.mock.calls[0][0];
+      const inCompany = (companyId: string | undefined) =>
+        mockClsService.get.mockImplementation((key?: string | symbol) =>
+          key === "companyId" ? companyId : key === "userId" ? TEST_IDS.adminUserId : undefined,
+        );
+
+      it("looks for the user in the request company only, through the company existence probe", async () => {
+        inCompany(TEST_IDS.companyId);
+        rows([TEST_IDS.userId]);
+        await expect(repository.isDeletionReachable({ userId: TEST_IDS.userId })).resolves.toBe(true);
+        const query = asked().query.replace(/\s+/g, " ");
+        expect(query).toContain(
+          "MATCH (company:Company {id: $companyId}) MATCH (user:User {id: $searchValue}) WHERE ($companyId IS NULL OR EXISTS { MATCH (user)-[:BELONGS_TO]-(company) }) AND /*rbac:User existence*/ true WITH user RETURN user.id AS id",
+        );
+        // Not initQuery's text: it would also ask that the caller still belongs to the company.
+        expect(query).not.toContain("PREAMBLE");
+        expect(query).not.toContain("SET ");
+        expect(asked().queryParams).toEqual({
+          companyId: TEST_IDS.companyId,
+          currentUserId: null,
+          searchValue: TEST_IDS.userId,
+        });
+      });
+
+      it("is false for a user of another company", async () => {
+        inCompany(TEST_IDS.companyId);
+        rows([]);
+        await expect(repository.isDeletionReachable({ userId: "foreign" })).resolves.toBe(false);
+      });
+
+      it.each([TEST_IDS.companyId, undefined])(
+        "reaches any user for a platform administrator, whatever company the request names (%s)",
+        async (companyId) => {
+          inCompany(companyId);
+          rows([TEST_IDS.userId]);
+          await expect(
+            repository.isDeletionReachable({ userId: TEST_IDS.userId, isPlatformAdmin: true }),
+          ).resolves.toBe(true);
+          expect(asked().query).not.toContain("PREAMBLE");
+          expect(asked().query).not.toContain("(company:Company");
+          expect(asked().queryParams).toMatchObject({ searchValue: TEST_IDS.userId, companyId: null });
+          expect(mockSecurityService.recordAccess).toHaveBeenCalledWith({
+            label: "User",
+            alias: "user",
+            action: "delete",
+          });
+        },
+      );
+
+      it("reaches nobody for another caller with no company, and does not read", async () => {
+        inCompany(undefined);
+        await expect(repository.isDeletionReachable({ userId: TEST_IDS.userId })).resolves.toBe(false);
+        expect(mockNeo4jService.readScalars).not.toHaveBeenCalled();
+      });
+
+      it("applies the delete path of the caller first: a refusal stops before the read", async () => {
+        const check = vi.spyOn(repository, "assertRecordAccess").mockRejectedValue(new Error("Forbidden"));
+        await expect(repository.isDeletionReachable({ userId: TEST_IDS.userId })).rejects.toThrow("Forbidden");
+        expect(check).toHaveBeenCalledWith({ ids: [TEST_IDS.userId], action: "delete" });
+        expect(mockNeo4jService.readScalars).not.toHaveBeenCalled();
+      });
     });
   });
 

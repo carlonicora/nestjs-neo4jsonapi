@@ -3,6 +3,7 @@ import { FastifyRequest } from "fastify";
 import { ClsService } from "nestjs-cls";
 import { catchError, Observable, tap, throwError } from "rxjs";
 import { baseConfig } from "../../../config/base.config";
+import { redactErrorUrl, redactStorageUrl } from "../../../common/helpers/storage-log";
 import { AuthenticatedUser } from "../../../common/interfaces/authenticated.request.interface";
 import { LogContext } from "../interfaces/logging.interface";
 import { AppLoggingService } from "../services/logging.service";
@@ -31,6 +32,8 @@ export class LoggingInterceptor implements NestInterceptor {
     // Extract request details
     const requestId = (request.headers["x-request-id"] as string) || request.id;
     const requestPath = request.url;
+    // The address as logs may carry it: no storage key, no signed link.
+    const loggedPath = redactStorageUrl(requestPath);
     const requestMethod = request.method;
     const userIp = request.ip;
     const userAgent = request.headers["user-agent"];
@@ -45,7 +48,7 @@ export class LoggingInterceptor implements NestInterceptor {
       ip: userIp,
       userAgent,
       method: requestMethod,
-      url: requestPath,
+      url: loggedPath,
       ...(userId && { userId }),
       ...(companyId && { companyId }),
     };
@@ -82,11 +85,12 @@ export class LoggingInterceptor implements NestInterceptor {
         // Only log non-validation errors here, as HttpExceptionFilter handles validation error logging with details
         if (!validationErrors) {
           if (statusCode >= 500) {
+            const loggedError = redactErrorUrl(error, requestPath);
             // Log error with structured logging (errors don't go through onSend hook)
-            this.loggingService.logHttpError(requestMethod, requestPath, error, responseTime, userIp);
+            this.loggingService.logHttpError(requestMethod, loggedPath, loggedError, responseTime, userIp);
 
             // Enhanced error logging
-            this.loggingService.errorWithContext(`Request failed`, error, "HTTP_ERROR", {
+            this.loggingService.errorWithContext(`Request failed`, loggedError, "HTTP_ERROR", {
               responseTime,
               statusCode,
               errorCode: error.code,
@@ -98,9 +102,9 @@ export class LoggingInterceptor implements NestInterceptor {
             // error detail itself is logged (also at warn) by HttpExceptionFilter.
             // Stacks here are pure noise — e.g. a spec-compliant `405` on
             // `GET /mcp`, which stateless MCP servers are required to return.
-            this.loggingService.warn(`${requestMethod} ${requestPath} - ${statusCode} (${responseTime}ms)`, "HTTP", {
+            this.loggingService.warn(`${requestMethod} ${loggedPath} - ${statusCode} (${responseTime}ms)`, "HTTP", {
               httpMethod: requestMethod,
-              httpUrl: requestPath,
+              httpUrl: loggedPath,
               httpStatusCode: statusCode,
               responseTimeMs: responseTime,
               clientIp: userIp,

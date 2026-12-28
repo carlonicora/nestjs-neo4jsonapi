@@ -80,6 +80,7 @@ vi.mock("crypto", async () => {
 import { Test, TestingModule } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { ClsService } from "nestjs-cls";
+import { storageRef } from "../../../../common/helpers/storage-log";
 import { S3Service } from "../s3.service";
 import { JsonApiService } from "../../../../core/jsonapi/services/jsonapi.service";
 import { AppLoggingService } from "../../../../core/logging/services/logging.service";
@@ -338,7 +339,7 @@ describe("S3Service", () => {
         expect(sentSignal().aborted).toBe(true);
         expect(body.destroyed).toBe(true);
         expect(logger.error).toHaveBeenCalledWith(
-          expect.stringContaining("judgements/a.txt"),
+          expect.stringContaining(storageRef("judgements/a.txt")),
           expect.objectContaining({ name: "TimeoutError" }),
         );
       },
@@ -352,7 +353,7 @@ describe("S3Service", () => {
         expect(result).toBeInstanceOf(Error);
         expect((result as Error).name).toBe("TimeoutError");
         expect((result as Error).message).toBe(
-          "S3 object judgements/a.txt: no body data for 30000 ms, download aborted",
+          `S3 object ${storageRef("judgements/a.txt")}: no body data for 30000 ms, download aborted`,
         );
         expect(sentSignal().aborted).toBe(true);
         expect(sentSignal().reason).toBe(result);
@@ -865,7 +866,7 @@ describe("S3Service", () => {
 
         expect(error).toBeInstanceOf(S3CipherKeyMissingError);
         expect(error.message).toBe(
-          "S3 object docs/a.pdf is encrypted with key k1, which is not configured in S3_ENCRYPTION_KEY or S3_ENCRYPTION_RETIRED_KEYS",
+          `S3 object ${storageRef("docs/a.pdf")} is encrypted with key k1, which is not configured in S3_ENCRYPTION_KEY or S3_ENCRYPTION_RETIRED_KEYS`,
         );
       });
 
@@ -909,7 +910,7 @@ describe("S3Service", () => {
           mockS3Send.mockResolvedValue({ Body: s3Body(CIPHERTEXT), Metadata: FLAG, ContentType: "text/plain" });
 
           await expect((service as any)[method]({ key: "docs/a.txt" })).rejects.toThrow(
-            "S3 object docs/a.txt is encrypted but no matching S3_ENCRYPTION_KEY/RETIRED key is configured",
+            `S3 object ${storageRef("docs/a.txt")} is encrypted but no matching S3_ENCRYPTION_KEY/RETIRED key is configured`,
           );
         },
       );
@@ -1156,5 +1157,59 @@ describe("S3Service", () => {
         expect(signInput().expiresAt).toBeUndefined();
       });
     });
+  });
+
+  describe("log lines", () => {
+    const KEY = "companies/c-1/invoices/rossi.pdf";
+    const providerError = () =>
+      Object.assign(new Error(`cannot reach https://bucket.test/${KEY}?sig=secret`), {
+        name: "ProviderError",
+        code: "SlowDown",
+        Key: KEY,
+        request: { url: `https://bucket.test/${KEY}?sig=secret` },
+      });
+    const calls: [string, Record<string, unknown>][] = [
+      ["deleteFileFromS3", {}],
+      ["deleteFolderFromS3", {}],
+      ["uploadFile", { buffer: Buffer.from("%PDF-1.4"), fileType: "pdf" }],
+      ["getObjectContent", {}],
+      ["downloadFileAsString", {}],
+      ["downloadFileAsBuffer", {}],
+      ["downloadFileAsStream", {}],
+    ];
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each(["s3", "azure"].flatMap((type) => calls.map(([method, extra]) => ({ type, method, extra }))))(
+      "$method on $type names the file by its reference only",
+      async ({ type, method, extra }) => {
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const target: any = service;
+        await target._loadConfiguration();
+        target._endpoint = "https://bucket.test";
+        mockS3Send.mockRejectedValue(providerError());
+        if (type === "azure") {
+          target._storageType = "azure";
+          target._loadConfiguration = async () => undefined;
+          const fail = () => Promise.reject(providerError());
+          target.containerClient = {
+            getBlobClient: () => ({ delete: fail, download: fail }),
+            getBlockBlobClient: () => ({ upload: fail }),
+            listBlobsFlat: () => {
+              throw providerError();
+            },
+          };
+        }
+
+        await target[method]({ key: KEY, ...extra }).catch(() => undefined);
+
+        expect(consoleError).not.toHaveBeenCalled();
+        expect(logger.error).toHaveBeenCalledTimes(1);
+        const [message, error] = logger.error.mock.calls[0];
+        expect(message).toMatch(/ref:[0-9a-f]{12}$/);
+        expect(error.message).toBe("ProviderError (code SlowDown)");
+        expect(`${message} ${error.stack} ${JSON.stringify(error)}`).not.toMatch(/companies|rossi|sig=|bucket\.test/);
+      },
+    );
   });
 });

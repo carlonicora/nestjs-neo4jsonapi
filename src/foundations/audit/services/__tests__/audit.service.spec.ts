@@ -1,4 +1,5 @@
 import { vi, describe, it, expect, beforeEach, afterEach, MockedObject } from "vitest";
+import { NotFoundException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ClsService } from "nestjs-cls";
 import { AuditService } from "../audit.service";
@@ -31,6 +32,7 @@ describe("AuditService", () => {
     createEntry: vi.fn(),
     findByEntity: vi.fn(),
     findByUser: vi.fn(),
+    isRecordReadable: vi.fn().mockResolvedValue(true),
   });
 
   const createMockJsonApiService = () => ({
@@ -311,8 +313,23 @@ describe("AuditService", () => {
         entityId: TEST_IDS.entityId,
         companyId: TEST_IDS.companyId,
         cursor: expect.anything(),
+        fetchAll: false,
       });
       expect(jsonApiService.buildList).toHaveBeenCalled();
+      expect(auditRepository.isRecordReadable).toHaveBeenCalledWith({
+        entityType: "Quote",
+        entityId: TEST_IDS.entityId,
+      });
+    });
+
+    it("answers 404 and reads no entry when the caller may not read the record", async () => {
+      auditRepository.isRecordReadable.mockResolvedValue(false);
+
+      await expect(
+        service.findByEntity({ entityType: "Quote", entityId: TEST_IDS.entityId, query: {} }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(auditRepository.findByEntity).not.toHaveBeenCalled();
     });
   });
 
@@ -325,7 +342,9 @@ describe("AuditService", () => {
 
       expect(auditRepository.findByUser).toHaveBeenCalledWith({
         userId: TEST_IDS.userId,
+        companyId: TEST_IDS.companyId,
         cursor: expect.anything(),
+        fetchAll: false,
       });
       expect(result).toEqual({ data: [] });
     });

@@ -237,6 +237,21 @@ describe("JsonApiService", () => {
       expect(result.data.length).toBe(2);
     });
 
+    it("sends no meta.total for a list that drops rows after reading them", async () => {
+      mockClsService.get.mockImplementation((key: string) => (key === "queryTotal" ? 42 : undefined));
+      const builder = { type: "items", id: "id", attributes: { name: "name" } };
+      const paginator = new JsonApiPaginator({});
+      paginator.total = 42;
+      const shown = paginator.takePage([{ id: "1" }, { id: "2" }]).slice(0, 1);
+
+      const result = asDocument(
+        await service.serialise(shown, builder as any, "https://api.example.com/items", paginator),
+      );
+
+      expect(result.meta).toBeUndefined();
+      expect(result.data).toHaveLength(1);
+    });
+
     it("should include meta.total from CLS queryTotal", async () => {
       const data = { id: "123", name: "Test", description: "Test Desc" };
       const builder = {

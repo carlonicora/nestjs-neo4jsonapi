@@ -1,13 +1,16 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 const AdmZip = require("adm-zip");
 import axios from "axios";
 import { Buffer } from "buffer";
 import * as PDFJS from "pdfjs-dist/legacy/build/pdf.mjs";
+import { loggableStorageError, storageRef } from "../../../../common/helpers/storage-log";
 // import * as PDFJS from "pdfjs-dist";
 const sharp = require("sharp");
 
 @Injectable()
 export class ImageExtractorService {
+  private readonly logger = new Logger(ImageExtractorService.name);
+
   async extractImagesFromDocument(params: { fileType: string; filePath: string }): Promise<Buffer[]> {
     if (params.fileType !== "pdf" && params.fileType !== "docx") return [];
 
@@ -31,7 +34,8 @@ export class ImageExtractorService {
 
       return images;
     } catch (error) {
-      console.error(`Error downloading file from ${params.filePath}:`, error);
+      const failure = loggableStorageError(error);
+      this.logger.error(`Error downloading file ${storageRef(params.filePath)}: ${failure.message}`, failure.stack);
       return [];
     }
   }

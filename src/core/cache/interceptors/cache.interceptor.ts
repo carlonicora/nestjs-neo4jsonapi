@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { FastifyReply, FastifyRequest } from "fastify";
 import { Observable, of } from "rxjs";
 import { tap } from "rxjs/operators";
+import { redactStorageUrl } from "../../../common/helpers/storage-log";
 import { AppLoggingService } from "../../logging/services/logging.service";
 import { CacheService } from "../services/cache.service";
 import { normaliseRequestLanguage } from "../utils/request-language";
@@ -80,7 +81,7 @@ export class CacheInterceptor implements NestInterceptor {
       );
     } catch (error) {
       this.logger?.error(
-        `Cache interceptor error for ${method} ${url}:`,
+        `Cache interceptor error for ${method} ${redactStorageUrl(url)}:`,
         error instanceof Error ? error : new Error(String(error)),
       );
       return next.handle();

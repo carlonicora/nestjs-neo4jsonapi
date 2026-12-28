@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import { ModuleRef } from "@nestjs/core";
 import { Job } from "bullmq";
 import { ClsService } from "nestjs-cls";
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { QueueId } from "../../../config";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
@@ -50,6 +51,7 @@ export class CompanyProcessor extends WorkerHost {
   }
 
   async deleteFullCompany(params: { companyId: string }): Promise<void> {
+    await deletionNoticeRegistry.notifyCompanyDeletion({ companyId: params.companyId });
     await this.companyRepository.delete({ id: params.companyId });
   }
 }

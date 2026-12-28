@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 // Owned by Task 1 (request side); mocked so this spec does not depend on it.
 vi.mock("../repositories/account-deletion.repository", () => ({ AccountDeletionRepository: class {} }));
@@ -11,6 +11,7 @@ vi.mock("../../stripe-customer/repositories/stripe-customer.repository", () => (
 vi.mock("../../../core/cache/services/cache.service", () => ({ CacheService: class {} }));
 vi.mock("../../user/services/response-language.service", () => ({ ResponseLanguageService: class {} }));
 
+import { deletionNoticeRegistry } from "../../../common/registries/deletion-notice.registry";
 import { AccountWipeService } from "./account-wipe.service";
 import { FullCompanyDeletionService } from "./full-company-deletion.service";
 
@@ -439,6 +440,96 @@ describe("AccountWipeService", () => {
       await expect(fullCompany.wipeCompany({ companyId: "c1" })).rejects.toThrow("api down");
       expect(securityService.runAsSystem).toHaveBeenCalledTimes(1);
       expect(wipeRepository.deleteCompanyShell).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("deletion notices", () => {
+    let userNotice: Mock<() => Promise<undefined>>;
+    let companyNotice: Mock<() => Promise<undefined>>;
+
+    beforeEach(() => {
+      userNotice = vi.fn(async () => undefined);
+      companyNotice = vi.fn(async () => undefined);
+      deletionNoticeRegistry.beforeUserDeletion("package", userNotice);
+      deletionNoticeRegistry.beforeCompanyDeletion("package", companyNotice);
+    });
+
+    afterEach(() => deletionNoticeRegistry.clear());
+
+    it("an account wipe gives the user's notice before any trace is removed, then the company's before its content", async () => {
+      await service.deleteAccount({ userId: "u1" });
+
+      expect(userNotice).toHaveBeenCalledExactlyOnceWith({ userId: "u1" });
+      expect(companyNotice).toHaveBeenCalledExactlyOnceWith({ companyId: "c1" });
+      const order = [
+        userNotice.mock.invocationCallOrder[0],
+        handler.removeUserTraces.mock.invocationCallOrder[0],
+        companyNotice.mock.invocationCallOrder[0],
+        handler.deleteCompanyContent.mock.invocationCallOrder[0],
+      ];
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+    });
+
+    it.each([
+      ["cancelled", makeUser({ deletionScheduledAt: undefined })],
+      ["not due yet", makeUser({ deletionScheduledAt: FUTURE })],
+      ["missing", null],
+    ])("a cancelled or missing account gives no notice (%s)", async (_label, user) => {
+      accountDeletionRepository.findTargetUser.mockResolvedValue(user);
+
+      await service.deleteAccount({ userId: "u1" });
+
+      expect(userNotice).not.toHaveBeenCalled();
+    });
+
+    it("a refusal leaves the account whole", async () => {
+      userNotice.mockRejectedValue(new Error("still busy"));
+
+      await expect(service.deleteAccount({ userId: "u1" })).rejects.toThrow("still busy");
+
+      expect(handler.removeUserTraces).not.toHaveBeenCalled();
+      expect(wipeRepository.deleteUserLinkedNodes).not.toHaveBeenCalled();
+      expect(wipeRepository.deleteUserNode).not.toHaveBeenCalled();
+    });
+
+    it("a company refusal leaves the company whole", async () => {
+      companyNotice.mockRejectedValue(new Error("still busy"));
+
+      await expect(fullCompany.wipeCompany({ companyId: "c1" })).rejects.toThrow("still busy");
+
+      expect(handler.deleteCompanyContent).not.toHaveBeenCalled();
+      expect(stripeCustomerApiService.deleteCustomer).not.toHaveBeenCalled();
+      expect(s3Service.deleteFolderFromS3).not.toHaveBeenCalled();
+      expect(wipeRepository.deleteCompanyNodes).not.toHaveBeenCalled();
+    });
+
+    it("each placeholder user deleted with the company gets a notice first", async () => {
+      cls.set("userId", "u1");
+      wipeRepository.findCompanyUserIds.mockResolvedValue(["u1", "p1"]);
+      accountDeletionRepository.findMembershipSummary.mockImplementation(async ({ userId }: { userId: string }) =>
+        userId === "p1" ? { companyId: null, memberCount: 0 } : { companyId: "c1", memberCount: 1 },
+      );
+      accountDeletionRepository.findTargetUser.mockImplementation(async ({ userId }: { userId: string }) =>
+        makeUser({ id: userId, email: `member-${userId}@my-app.local`, avatar: undefined }),
+      );
+
+      await fullCompany.wipeCompany({ companyId: "c1" });
+
+      expect(userNotice).toHaveBeenCalledExactlyOnceWith({ userId: "p1" });
+      expect(userNotice.mock.invocationCallOrder[0]).toBeLessThan(
+        wipeRepository.deleteUserLinkedNodes.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("a retried wipe gives the notices again", async () => {
+      wipeRepository.deleteUserNode.mockRejectedValueOnce(new Error("Neo4j connection lost"));
+      await expect(service.deleteAccount({ userId: "u1" })).rejects.toThrow("Neo4j connection lost");
+
+      cls.clear();
+      await service.deleteAccount({ userId: "u1" });
+
+      expect(userNotice).toHaveBeenCalledTimes(2);
+      expect(companyNotice).toHaveBeenCalledTimes(2);
     });
   });
 

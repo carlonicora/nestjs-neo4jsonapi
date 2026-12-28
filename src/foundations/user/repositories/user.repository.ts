@@ -964,6 +964,43 @@ export class UserRepository extends AbstractRepository<User, typeof UserDescript
   }
 
   /**
+   * Whether `deleteUser` with the same parameters would delete somebody. The caller's delete rule is
+   * enforced by the first line (403 / 404 as `deleteUser`); what follows only asks whether the user is
+   * there. A caller confined to a company gets `false` for another company's user.
+   */
+  async isDeletionReachable(params: { userId: string; isPlatformAdmin?: boolean }): Promise<boolean> {
+    await this.assertRecordAccess({ ids: [params.userId], action: "delete" });
+
+    if (params.isPlatformAdmin === true) {
+      // Any user, also while the request names a company (x-companyid): the match takes its
+      // `$companyId IS NULL` branch. Only the seed's parameters are used, not its text, which asks
+      // that the caller belongs to the company.
+      const seed = this.neo4j.initQuery({ serialiser: this.descriptor.model });
+      return this.findsUser({
+        query: this.buildDefaultMatch({ searchField: "id", action: "delete", blockCompanyAndUser: true }),
+        queryParams: { ...seed.queryParams, companyId: null, searchValue: params.userId },
+      });
+    }
+
+    const probe = this.buildCompanyExistenceProbe({ searchField: "id" });
+    // With no company the probe looks in every company: nobody but a platform administrator may.
+    if (!probe.companyId) return false;
+    return this.findsUser({
+      query: probe.query,
+      queryParams: { companyId: probe.companyId, currentUserId: null, searchValue: params.userId },
+    });
+  }
+
+  private async findsUser(params: { query: string; queryParams: Record<string, unknown> }): Promise<boolean> {
+    const ids = await this.neo4j.readScalars({
+      query: `${params.query} RETURN user.id AS id`,
+      queryParams: params.queryParams,
+      map: (row) => String(row.id),
+    });
+    return ids.length > 0;
+  }
+
+  /**
    * Soft-deletes a user. `isPlatformAdmin` reaches any user by id; otherwise
    * only a user belonging to the request company (`$companyId`) is deleted.
    * The previous unbound `MATCH (company:Company)` matched every company, so

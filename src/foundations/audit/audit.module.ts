@@ -1,4 +1,5 @@
 import { Module, OnModuleInit } from "@nestjs/common";
+import { DiscoveryModule } from "@nestjs/core";
 import { modelRegistry } from "../../common/registries/registry";
 import { JsonApiModule } from "../../core/jsonapi/jsonapi.module";
 import { AuditController } from "./controllers/audit.controller";
@@ -13,7 +14,8 @@ import { AuditService } from "./services/audit.service";
   // Importing it re-registers UserController, which collides with a host app that
   // ships its own user foundation (duplicate GET /users at boot). Full adopters
   // still load UserModule via FoundationsModule.
-  imports: [JsonApiModule],
+  // DiscoveryModule: the history route asks the audited type's own repository who may read a record.
+  imports: [DiscoveryModule, JsonApiModule],
   controllers: [AuditController],
   providers: [AuditSerialiser, AuditService, AuditRepository],
   exports: [AuditService],
