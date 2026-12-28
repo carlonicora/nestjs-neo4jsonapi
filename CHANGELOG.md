@@ -1,3 +1,9 @@
+## [8.63.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.62.1...v8.63.0) (2026-12-28)
+
+### 🚀 Features
+
+* **access:** an app or package can register who may read a type's content (contentReadRuleRegistry), and the assistant's search for chunks, facts and key concepts applies the rule, with an option that keeps that content out of communities; a package can act before a user or company is deleted, or refuse the deletion (deletionNoticeRegistry); a record's history opens only for a user who can read the record and answers 404 otherwise, also for a deleted record or a type with no repository, a user's history shows only the current company, and both are read a page at a time; JsonApiPaginator.takePage keeps paging right when a list drops rows after reading them; a new EncryptionService encrypts stored secrets with ENCRYPTION_KEY; logs and traces no longer contain storage keys, signed links or the text values of a failed query; a filtered list read by an automated job no longer fails with two WHERE clauses ([125b1b1](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/125b1b15b962ed9413fb6368f1fd3ff9a2aa6251))
+
 ## [8.62.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.62.0...v8.62.1) (2026-12-23)
 
 ### 🐛 Bug Fixes
