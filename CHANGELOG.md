@@ -1,3 +1,9 @@
+## [8.63.3](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.2...v8.63.3) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* **stripe-invoice:** an invoice Stripe no longer has is marked as checked with a warning, so the service lines backfill stops asking for it at every start; the test suite runs on at most 3 processes ([b3b5471](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/b3b547143dbbf31691a4aeafa92d1860b1e81810))
+
 ## [8.63.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.1...v8.63.2) (2026-12-29)
 
 ### 🚨 Tests
