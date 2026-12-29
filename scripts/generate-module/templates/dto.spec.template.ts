@@ -81,7 +81,7 @@ ${validAttributesCode.replace(`      ${field.name}: ${getMockValue(field.type as
       (rel) => `
     it("should fail validation when required relationship ${rel.key} is missing", () => {
       const dto = createValidPostDTO();
-      delete (dto.data.relationships as any).${rel.dtoPropertyKey || rel.key};
+      delete (dto.data.relationships as any)["${rel.dtoKey || rel.key}"];
 
       const _errors = validateSync(dto);
       // Note: Relationship validation depends on class-validator nested validation
@@ -201,12 +201,12 @@ ${relationshipTests}
 
     it("should have required fields", () => {
       const dto = plainToInstance(${names.pascalCase}DataDTO, {
-        id: TEST_IDS.${names.camelCase}Id,
-        type: "${endpoint}",
+        data: { id: TEST_IDS.${names.camelCase}Id, type: "${endpoint}" },
       });
 
-      expect(dto.id).toBe(TEST_IDS.${names.camelCase}Id);
-      expect(dto.type).toBe("${endpoint}");
+      expect(dto.data).toBeInstanceOf(${names.pascalCase}DTO);
+      expect(dto.data.id).toBe(TEST_IDS.${names.camelCase}Id);
+      expect(dto.data.type).toBe("${endpoint}");
     });
   });
 

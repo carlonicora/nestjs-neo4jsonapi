@@ -164,6 +164,13 @@ export class ${itemDtoName} {
   @IsOptional()
   @Type(() => ${metaDtoName})
   meta?: ${metaDtoName};
+}
+
+export class ${names.pascalCase}${toPascalCase(dtoKey)}ListDTO {
+  @ValidateNested({ each: true })
+  @IsArray()
+  @Type(() => ${itemDtoName})
+  data: ${itemDtoName}[];
 }`);
       }
     }
@@ -174,8 +181,9 @@ export class ${itemDtoName} {
     .filter((rel) => !rel.contextKey && !rel.immutable) // Exclude contextKey and immutable relationships
     .map((rel) => {
       const decorators = [];
-      const dtoKey = rel.dtoKey || rel.key; // For meta DTO naming (JSON:API format)
-      const propertyKey = rel.dtoPropertyKey || rel.key; // For TS property name (camelCase)
+      const dtoKey = rel.dtoKey || rel.key;
+      // The service reads the request by dtoKey, so the property is the wire name itself ("reviewed-by").
+      const propertyKey = /^[A-Za-z_$][\w$]*$/.test(dtoKey) ? dtoKey : `"${dtoKey}"`;
       const hasFields = rel.fields && rel.fields.length > 0;
 
       if (hasFields && rel.cardinality === "one") {
@@ -194,21 +202,14 @@ export class ${itemDtoName} {
         const optional = !rel.required ? "?" : "";
         return `  ${decorators.join("\n  ")}\n  ${propertyKey}${optional}: ${wrapperDtoName};`;
       } else if (hasFields && rel.cardinality === "many") {
-        // MANY relationship with fields: use ItemDTO array with per-item meta
-        const itemDtoName = `${names.pascalCase}${toPascalCase(dtoKey)}ItemDTO`;
-        decorators.push("@ValidateNested({ each: true })");
-        decorators.push("@IsArray()");
-
-        if (!rel.required) {
-          decorators.push("@IsOptional()");
-        } else {
-          decorators.push("@IsDefined()");
-        }
-
-        decorators.push(`@Type(() => ${itemDtoName})`);
+        // MANY relationship with fields: `{ data: [item] }`, each item with its own meta
+        const listDtoName = `${names.pascalCase}${toPascalCase(dtoKey)}ListDTO`;
+        decorators.push("@ValidateNested()");
+        decorators.push(rel.required ? "@IsDefined()" : "@IsOptional()");
+        decorators.push(`@Type(() => ${listDtoName})`);
 
         const optional = !rel.required ? "?" : "";
-        return `  ${decorators.join("\n  ")}\n  ${propertyKey}${optional}: ${itemDtoName}[];`;
+        return `  ${decorators.join("\n  ")}\n  ${propertyKey}${optional}: ${listDtoName};`;
       } else {
         // Regular relationship without fields
         const dtoClass =

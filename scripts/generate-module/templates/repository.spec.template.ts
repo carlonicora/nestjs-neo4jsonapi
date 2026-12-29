@@ -20,7 +20,6 @@ import {
 export function generateRepositorySpecFile(data: TemplateData): string {
   const { names, targetDir, fields, relationships, endpoint } = data;
   const manyRelationships = getMANYRelationships(relationships);
-  const needsDescriptor = relationships.length > 0;
 
   // Generate test data
   const testIdsCode = generateTestIdsCode(names.pascalCase, relationships);
@@ -131,6 +130,11 @@ export function generateRepositorySpecFile(data: TemplateData): string {
     )
     .join("\n");
 
+  // An immutable relationship has no add/remove tests, so having relationships is not enough.
+  const needsDescriptor = [findByRelatedTests, addToRelationshipTests, removeFromRelationshipTests].some((tests) =>
+    tests.includes(`${names.pascalCase}Descriptor`),
+  );
+
   return `import { vi, describe, it, expect, beforeEach, afterEach, Mocked } from "vitest";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ClsService } from "nestjs-cls";
@@ -159,10 +163,14 @@ describe("${names.pascalCase}Repository", () => {
       readMany: vi.fn(),
       writeOne: vi.fn(),
       validateExistingNodes: vi.fn(),
+      validateRelatedNodes: vi.fn(),
     };
 
     const mockSecurityService = {
       userHasAccess: vi.fn().mockImplementation(({ validator }) => validator?.() ?? ""),
+      // No record path rule for this user: every record of the company is reachable.
+      recordAccess: vi.fn().mockReturnValue("true"),
+      recordAccessApplies: vi.fn().mockReturnValue(false),
     };
 
     const mockClsService = {

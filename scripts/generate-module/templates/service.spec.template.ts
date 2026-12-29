@@ -21,13 +21,12 @@ import {
  * @returns Generated TypeScript test code
  */
 export function generateServiceSpecFile(data: TemplateData): string {
-  const { names, targetDir, fields, relationships, endpoint } = data;
+  const { names, fields, relationships, endpoint, isCompanyScoped } = data;
   const manyRelationships = getMANYRelationships(relationships);
-  const needsDescriptor = relationships.length > 0;
 
   // Generate test data
   const testIdsCode = generateTestIdsCode(names.pascalCase, relationships);
-  const mockEntityCode = generateMockEntityCode(names.pascalCase, fields);
+  const mockEntityCode = generateMockEntityCode(names.pascalCase, fields, names.pascalCase);
   const mockJsonApiResponseCode = generateMockJsonApiResponse(names.pascalCase, endpoint);
   const mockJsonApiListResponseCode = generateMockJsonApiListResponse(names.pascalCase, endpoint);
 
@@ -38,11 +37,8 @@ export function generateServiceSpecFile(data: TemplateData): string {
       (rel) => `
   describe("findByRelated - ${rel.key}", () => {
     it("should find ${names.camelCase} entities by ${rel.key} ID", async () => {
-      repository.findByRelated.mockResolvedValue({
-        data: [MOCK_${names.pascalCase.toUpperCase()}],
-        meta: { total: 1 },
-      });
-      jsonApiService.buildList.mockReturnValue(MOCK_JSONAPI_LIST_RESPONSE);
+      repository.findByRelated.mockResolvedValue([MOCK_${names.pascalCase.toUpperCase()}]);
+      jsonApiService.buildList.mockResolvedValue(MOCK_JSONAPI_LIST_RESPONSE);
 
       const result = await service.findByRelated({
         relationship: ${names.pascalCase}Descriptor.relationshipKeys.${rel.key},
@@ -60,11 +56,8 @@ export function generateServiceSpecFile(data: TemplateData): string {
     });
 
     it("should return empty list when no ${names.camelCase} entities found", async () => {
-      repository.findByRelated.mockResolvedValue({
-        data: [],
-        meta: { total: 0 },
-      });
-      jsonApiService.buildList.mockReturnValue({ data: [], meta: { total: 0 } });
+      repository.findByRelated.mockResolvedValue([]);
+      jsonApiService.buildList.mockResolvedValue({ data: [], meta: { total: 0 } });
 
       const result = await service.findByRelated({
         relationship: ${names.pascalCase}Descriptor.relationshipKeys.${rel.key},
@@ -86,7 +79,7 @@ export function generateServiceSpecFile(data: TemplateData): string {
     it("should add ${rel.key} items to ${names.camelCase}", async () => {
       repository.addToRelationship.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.addToRelationshipFromDTO({
         id: TEST_IDS.${names.camelCase}Id,
@@ -114,7 +107,7 @@ export function generateServiceSpecFile(data: TemplateData): string {
     it("should remove ${rel.key} items from ${names.camelCase}", async () => {
       repository.removeFromRelationship.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.removeFromRelationshipFromDTO({
         id: TEST_IDS.${names.camelCase}Id,
@@ -135,12 +128,37 @@ export function generateServiceSpecFile(data: TemplateData): string {
     )
     .join("\n");
 
+  // Only a company-scoped entity has an owning company to compare; a global one only needs a user.
+  const forbiddenDeleteTest = isCompanyScoped
+    ? `    it("should throw ForbiddenException when user does not have access", async () => {
+      repository.findById.mockResolvedValue({
+        ...MOCK_${names.pascalCase.toUpperCase()},
+        company: { id: "different-company-id" },
+      } as unknown as ${names.pascalCase});
+
+      await expect(service.delete({ id: TEST_IDS.${names.camelCase}Id })).rejects.toThrow(ForbiddenException);
+      expect(repository.delete).not.toHaveBeenCalled();
+    });`
+    : `    it("should throw ForbiddenException when there is no user", async () => {
+      clsService.get.mockReturnValue(undefined);
+      repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
+
+      await expect(service.delete({ id: TEST_IDS.${names.camelCase}Id })).rejects.toThrow(ForbiddenException);
+      expect(repository.delete).not.toHaveBeenCalled();
+    });`;
+
+  // An immutable relationship has no add/remove tests, so having relationships is not enough.
+  const needsDescriptor = [findByRelatedTests, addToRelationshipTests, removeFromRelationshipTests].some((tests) =>
+    tests.includes(`${names.pascalCase}Descriptor`),
+  );
+
   return `import { vi, describe, it, expect, beforeEach, afterEach, Mocked } from "vitest";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ClsService } from "nestjs-cls";
 import { NotFoundException, ForbiddenException } from "@nestjs/common";
 import { ${names.pascalCase}Service } from "./${names.kebabCase}.service";
-import { ${names.pascalCase}Repository } from "../repositories/${names.kebabCase}.repository";${needsDescriptor ? `\nimport { ${names.pascalCase}Descriptor } from "../entities/${names.kebabCase}";` : ``}
+import { ${names.pascalCase}Repository } from "../repositories/${names.kebabCase}.repository";
+import { type ${names.pascalCase}${needsDescriptor ? `, ${names.pascalCase}Descriptor` : ``} } from "../entities/${names.kebabCase}";
 import { AuditService, JsonApiService } from "@carlonicora/nestjs-neo4jsonapi";
 
 describe("${names.pascalCase}Service", () => {
@@ -232,11 +250,8 @@ describe("${names.pascalCase}Service", () => {
 
   describe("find", () => {
     it("should return a list of ${names.camelCase} entities", async () => {
-      repository.find.mockResolvedValue({
-        data: [MOCK_${names.pascalCase.toUpperCase()}],
-        meta: { total: 1 },
-      });
-      jsonApiService.buildList.mockReturnValue(MOCK_JSONAPI_LIST_RESPONSE);
+      repository.find.mockResolvedValue([MOCK_${names.pascalCase.toUpperCase()}]);
+      jsonApiService.buildList.mockResolvedValue(MOCK_JSONAPI_LIST_RESPONSE);
 
       const result = await service.find({ query: {} });
 
@@ -246,8 +261,8 @@ describe("${names.pascalCase}Service", () => {
     });
 
     it("should pass search term to repository", async () => {
-      repository.find.mockResolvedValue({ data: [], meta: { total: 0 } });
-      jsonApiService.buildList.mockReturnValue({ data: [], meta: { total: 0 } });
+      repository.find.mockResolvedValue([]);
+      jsonApiService.buildList.mockResolvedValue({ data: [], meta: { total: 0 } });
 
       await service.find({ query: {}, term: "search-term" });
 
@@ -257,8 +272,8 @@ describe("${names.pascalCase}Service", () => {
     });
 
     it("should pass orderBy to repository", async () => {
-      repository.find.mockResolvedValue({ data: [], meta: { total: 0 } });
-      jsonApiService.buildList.mockReturnValue({ data: [], meta: { total: 0 } });
+      repository.find.mockResolvedValue([]);
+      jsonApiService.buildList.mockResolvedValue({ data: [], meta: { total: 0 } });
 
       await service.find({ query: {}, orderBy: "createdAt" });
 
@@ -271,7 +286,7 @@ describe("${names.pascalCase}Service", () => {
   describe("findById", () => {
     it("should return a single ${names.camelCase} entity", async () => {
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.findById({ id: TEST_IDS.${names.camelCase}Id });
 
@@ -294,7 +309,7 @@ describe("${names.pascalCase}Service", () => {
     it("should create a new ${names.camelCase} entity", async () => {
       repository.create.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.create({
         id: TEST_IDS.${names.camelCase}Id,
@@ -311,7 +326,7 @@ describe("${names.pascalCase}Service", () => {
     it("should create entity from JSON:API DTO", async () => {
       repository.create.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.createFromDTO({
         data: {
@@ -330,7 +345,7 @@ describe("${names.pascalCase}Service", () => {
     it("should update an existing ${names.camelCase} entity", async () => {
       repository.put.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.put({
         id: TEST_IDS.${names.camelCase}Id,
@@ -347,7 +362,7 @@ describe("${names.pascalCase}Service", () => {
     it("should update entity from JSON:API DTO", async () => {
       repository.put.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.putFromDTO({
         data: {
@@ -366,7 +381,7 @@ describe("${names.pascalCase}Service", () => {
     it("should partially update an existing ${names.camelCase} entity", async () => {
       repository.patch.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.patch({
         id: TEST_IDS.${names.camelCase}Id,
@@ -383,7 +398,7 @@ describe("${names.pascalCase}Service", () => {
     it("should partially update entity from JSON:API DTO", async () => {
       repository.patch.mockResolvedValue(undefined);
       repository.findById.mockResolvedValue(MOCK_${names.pascalCase.toUpperCase()});
-      jsonApiService.buildSingle.mockReturnValue(MOCK_JSONAPI_RESPONSE);
+      jsonApiService.buildSingle.mockResolvedValue(MOCK_JSONAPI_RESPONSE);
 
       const result = await service.patchFromDTO({
         data: {
@@ -403,7 +418,7 @@ describe("${names.pascalCase}Service", () => {
       repository.findById.mockResolvedValue({
         ...MOCK_${names.pascalCase.toUpperCase()},
         company: { id: TEST_IDS.companyId },
-      });
+      } as unknown as ${names.pascalCase});
       repository.delete.mockResolvedValue(undefined);
 
       await service.delete({ id: TEST_IDS.${names.camelCase}Id });
@@ -419,15 +434,7 @@ describe("${names.pascalCase}Service", () => {
       expect(repository.delete).not.toHaveBeenCalled();
     });
 
-    it("should throw ForbiddenException when user does not have access", async () => {
-      repository.findById.mockResolvedValue({
-        ...MOCK_${names.pascalCase.toUpperCase()},
-        company: { id: "different-company-id" },
-      });
-
-      await expect(service.delete({ id: TEST_IDS.${names.camelCase}Id })).rejects.toThrow(ForbiddenException);
-      expect(repository.delete).not.toHaveBeenCalled();
-    });
+${forbiddenDeleteTest}
   });
 ${findByRelatedTests}
 ${addToRelationshipTests}

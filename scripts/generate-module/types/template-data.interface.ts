@@ -47,7 +47,6 @@ export interface DescriptorRelationship {
   cardinality: "one" | "many";
   contextKey?: string; // e.g., "userId" for Author
   dtoKey?: string; // JSON:API wire format (e.g., "managed-by", "topics")
-  dtoPropertyKey?: string; // TypeScript property name (e.g., "managedBy", "topics")
   required: boolean;
   relatedEntity: {
     name: string; // e.g., "User"

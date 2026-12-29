@@ -85,9 +85,10 @@ export function getMockValue(type: CypherType, fieldName: string): string {
 }
 
 /**
- * Generate MOCK_ENTITY constant code for a given entity
+ * Generate MOCK_ENTITY constant code for a given entity.
+ * With `typeName`, the constant is cast to that type (the spec must import it).
  */
-export function generateMockEntityCode(entityName: string, fields: TemplateField[]): string {
+export function generateMockEntityCode(entityName: string, fields: TemplateField[], typeName?: string): string {
   const camelCase = entityName.charAt(0).toLowerCase() + entityName.slice(1);
 
   const fieldValues: string[] = [`id: TEST_IDS.${camelCase}Id`];
@@ -103,7 +104,7 @@ export function generateMockEntityCode(entityName: string, fields: TemplateField
 
   return `const MOCK_${entityName.toUpperCase()} = {
     ${fieldValues.join(",\n    ")},
-  };`;
+  }${typeName ? ` as unknown as ${typeName}` : ""};`;
 }
 
 /**

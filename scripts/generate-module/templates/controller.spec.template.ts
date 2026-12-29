@@ -177,7 +177,7 @@ describe("${names.pascalCase}Controller", () => {
 
   const mockRequest = {
     user: { id: TEST_IDS.userId, companyId: TEST_IDS.companyId },
-  } as AuthenticatedRequest;
+  } as unknown as AuthenticatedRequest;
 
   const mockReply = {
     send: vi.fn(),
@@ -197,6 +197,8 @@ describe("${names.pascalCase}Controller", () => {
       findByRelated: vi.fn(),
       addToRelationshipFromDTO: vi.fn(),
       removeFromRelationshipFromDTO: vi.fn(),
+      // The write handlers pass every body through this before the service sees it.
+      restrictWrites: vi.fn().mockImplementation(async (data: unknown) => data),
     };
 
     const mockCacheService = {

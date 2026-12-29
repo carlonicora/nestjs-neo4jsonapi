@@ -11,7 +11,7 @@ import { getManyRelationships } from "./dto.relationship.template";
  * @returns Generated TypeScript code
  */
 export function generateControllerFile(data: TemplateData): string {
-  const { names, targetDir, nestedRoutes, aliasMetas } = data;
+  const { names, targetDir, nestedRoutes, sharedScope } = data;
 
   // Separate OLD and NEW structure routes, excluding alias routes from external imports
   const oldStructureRoutes = nestedRoutes.filter((route) => !route.isNewStructure && !route.aliasMetaName);
@@ -263,24 +263,27 @@ ${manyRelationships
   Res,
   UseGuards,
 } from "@nestjs/common";
-import { FastifyReply } from "fastify";
+import type { FastifyReply } from "fastify";
 import {
   Audit,
   AuditService,
-  AuthenticatedRequest,
+  type AuthenticatedRequest,
   CacheInvalidate,
   CacheService,
   createCrudHandlers,
   createRelationshipHandlers,
   JwtAuthGuard,
+  ModuleACL,
   ValidateId,
-} from "@carlonicora/nestjs-neo4jsonapi";${combinedMetaImportsCode}
+} from "@carlonicora/nestjs-neo4jsonapi";
+import { ModuleId } from "${sharedScope}";${combinedMetaImportsCode}
 import { ${names.pascalCase}PostDTO } from "src/${targetDir}/${names.kebabCase}/dtos/${names.kebabCase}.post.dto";
 import { ${names.pascalCase}PutDTO } from "src/${targetDir}/${names.kebabCase}/dtos/${names.kebabCase}.put.dto";
 ${relationshipDTOImport}${needsDescriptor ? `import { ${names.pascalCase}Descriptor } from "src/${targetDir}/${names.kebabCase}/entities/${names.kebabCase}";\n` : ``}${selfMetaImportLine}
 import { ${names.pascalCase}Service } from "src/${targetDir}/${names.kebabCase}/services/${names.kebabCase}.service";
 
 @UseGuards(JwtAuthGuard)
+@ModuleACL({ module: ModuleId.${names.pascalCase} })
 @Controller()
 export class ${names.pascalCase}Controller {
   private readonly crud = createCrudHandlers(() => this.${names.camelCase}Service);

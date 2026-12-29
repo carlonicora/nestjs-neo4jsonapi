@@ -28,10 +28,9 @@ export function mapRelationship(rel: JsonRelationshipDefinition): DescriptorRela
   const direction = rel.toNode ? "out" : "in";
   const cardinality = rel.single ? "one" : "many";
 
-  // Determine contextKey, dtoKey (JSON:API wire format), and dtoPropertyKey (TS property name)
+  // Determine contextKey and dtoKey (JSON:API wire format)
   let contextKey: string | undefined;
   let dtoKey: string | undefined;
-  let dtoPropertyKey: string | undefined;
 
   if (rel.variant === "Author") {
     // Special case: Author variant uses contextKey
@@ -40,17 +39,13 @@ export function mapRelationship(rel: JsonRelationshipDefinition): DescriptorRela
     // Other variants: use variant name as dtoKey
     // Pluralize only for "many" cardinality
     dtoKey = rel.single ? rel.variant.toLowerCase() : pluralize(rel.variant.toLowerCase());
-    dtoPropertyKey = dtoKey; // Same as dtoKey for variants (already camelCase-compatible)
   } else if (rel.alias) {
     // Alias: use kebab-case of alias for JSON:API wire format
     dtoKey = rel.single ? toKebabCase(rel.alias) : pluralize(toKebabCase(rel.alias));
-    // TS property name: camelCase of alias
-    dtoPropertyKey = rel.single ? toCamelCase(rel.alias) : pluralize(toCamelCase(rel.alias));
   } else {
     // No variant or alias: use entity name as dtoKey
     // Pluralize only for "many" cardinality
     dtoKey = rel.single ? rel.name.toLowerCase() : pluralize(rel.name.toLowerCase());
-    dtoPropertyKey = dtoKey; // Same as dtoKey (already camelCase-compatible)
   }
 
   // Explicit dtoKey from schema wins over derivation (e.g. "estimateitems").
@@ -117,7 +112,6 @@ export function mapRelationship(rel: JsonRelationshipDefinition): DescriptorRela
     cardinality,
     contextKey,
     dtoKey,
-    dtoPropertyKey,
     description: rel.description,
     required: !rel.nullable,
     relatedEntity: {
