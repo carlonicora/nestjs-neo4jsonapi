@@ -1,3 +1,9 @@
+## [8.63.2](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.1...v8.63.2) (2026-12-29)
+
+### 🚨 Tests
+
+* **entities:** the define-entity include spec removes the entities it registers, so the offline change-set spec no longer fails when both run in the same worker in that order ([f43286e](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/f43286e91e2b2b8fffb762d789eb989b8aa1e34f))
+
 ## [8.63.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.0...v8.63.1) (2026-12-29)
 
 ### 🐛 Bug Fixes
