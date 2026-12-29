@@ -1,3 +1,9 @@
+## [8.63.1](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.0...v8.63.1) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* **generator:** a module from generate-module builds, starts and passes its own tests: the controller declares its permission section, so an app that enforces permissions no longer stops at startup; relationships with a two-word name are read under the name the web app sends, and to-many relationships with edge fields accept the JSON:API data wrapper instead of answering 400 ([ff4d2af](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/ff4d2af94836a3d9bad35404246f3a645c51a287))
+
 ## [8.63.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.62.1...v8.63.0) (2026-12-28)
 
 ### 🚀 Features
