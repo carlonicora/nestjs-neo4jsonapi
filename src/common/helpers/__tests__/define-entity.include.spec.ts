@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { afterAll, describe, it, expect } from "vitest";
+import { entityDescriptorRegistry } from "../../registries/entity-descriptor.registry";
+import { entityTenancyRegistry } from "../../registries/entity-tenancy.registry";
 import { defineEntity, MAX_INCLUDE_DEPTH } from "../define-entity";
 
 const authorMeta = { type: "authors", endpoint: "authors", nodeName: "author", labelName: "Author" };
@@ -22,6 +24,14 @@ const buildRemark = (relOverrides: Record<string, any> = {}) =>
       },
     },
   });
+
+// The registries are shared by every spec of the worker: leave no "articles" endpoint behind.
+afterAll(() => {
+  entityDescriptorRegistry.unregister("remarks");
+  entityDescriptorRegistry.unregister("articles");
+  entityTenancyRegistry.unregister("Remark");
+  entityTenancyRegistry.unregister("Article");
+});
 
 describe("defineEntity — enriched RelationshipInfo", () => {
   it("populates direction/relationship/cardinality/required on singleChildrenRelationships", () => {
