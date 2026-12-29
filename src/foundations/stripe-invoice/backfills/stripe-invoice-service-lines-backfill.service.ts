@@ -1,7 +1,9 @@
 import { Injectable, OnApplicationBootstrap, Optional } from "@nestjs/common";
 import { ClsService } from "nestjs-cls";
+import Stripe from "stripe";
 import { AppLoggingService } from "../../../core/logging/services/logging.service";
 import { RedisLockService } from "../../../core/redis/services/redis.lock.service";
+import { StripeError } from "../../stripe/errors/stripe.errors";
 import { StripeService } from "../../stripe/services/stripe.service";
 import { StripeInvoiceRepository } from "../repositories/stripe-invoice.repository";
 import { StripeInvoiceAdminService } from "../services/stripe-invoice-admin.service";
@@ -15,7 +17,9 @@ export type StripeInvoiceServiceLinesBackfillResult = {
   recorded: number;
   /** Period written, but the line's price is not stored locally: left unchecked, retried on next boot. */
   priceUnknown: number;
-  /** Stripe could not return the invoice (or a write failed): left unchecked, retried on next boot. */
+  /** Stripe no longer has the invoice: marked checked with nothing recorded, never asked again. */
+  missing: number;
+  /** Any other error (network, rate limit, Neo4j): left unchecked, retried on next boot. */
   failed: number;
 };
 
@@ -27,7 +31,8 @@ export type StripeInvoiceServiceLinesBackfillResult = {
  * `serviceLinesCheckedAt` from Stripe (lines and payments expanded) and records them through
  * {@link StripeInvoiceAdminService.recordServiceLinesFromStripe}. There is no marker node: the
  * per-invoice `serviceLinesCheckedAt` is the marker, so later boots only see the invoices still
- * unchecked (an invoice Stripe could not return, or whose price is not stored locally yet).
+ * unchecked (a failed read or write, or a price not stored locally yet). An invoice Stripe no
+ * longer has is marked checked too, since asking again can never succeed.
  *
  * Runs in worker mode at application bootstrap, in the background so a long list never delays the
  * worker. Re-running is harmless: each write is what Stripe holds now.
@@ -63,7 +68,7 @@ export class StripeInvoiceServiceLinesBackfillService implements OnApplicationBo
       () => this.cls.run(() => this.backfill()),
       { retryOnRedisError: true },
     );
-    return result ?? { skipped: "locked", total: 0, recorded: 0, priceUnknown: 0, failed: 0 };
+    return result ?? { skipped: "locked", total: 0, recorded: 0, priceUnknown: 0, missing: 0, failed: 0 };
   }
 
   private async backfill(): Promise<StripeInvoiceServiceLinesBackfillResult> {
@@ -72,6 +77,7 @@ export class StripeInvoiceServiceLinesBackfillService implements OnApplicationBo
       total: 0,
       recorded: 0,
       priceUnknown: 0,
+      missing: 0,
       failed: 0,
     };
 
@@ -88,7 +94,16 @@ export class StripeInvoiceServiceLinesBackfillService implements OnApplicationBo
     // Sequential on purpose: one Stripe read at a time.
     for (const stripeInvoiceId of stripeInvoiceIds) {
       try {
-        const stripeInvoice = await this.stripeInvoiceApiService.getInvoice(stripeInvoiceId);
+        const stripeInvoice = await this.getInvoiceOrNull(stripeInvoiceId);
+        if (!stripeInvoice) {
+          await this.stripeInvoiceRepository.markServiceLinesChecked({ stripeInvoiceId });
+          result.missing++;
+          this.logger.warn(
+            `Stripe invoice service lines backfill: ${stripeInvoiceId} not found in Stripe, marked checked`,
+          );
+          continue;
+        }
+
         const outcome = await this.stripeInvoiceAdminService.recordServiceLinesFromStripe(stripeInvoice);
 
         if (outcome === "price-unknown") result.priceUnknown++;
@@ -103,9 +118,19 @@ export class StripeInvoiceServiceLinesBackfillService implements OnApplicationBo
     }
 
     this.logger.log(
-      `Stripe invoice service lines backfill: total=${result.total} recorded=${result.recorded} priceUnknown=${result.priceUnknown} failed=${result.failed}`,
+      `Stripe invoice service lines backfill: total=${result.total} recorded=${result.recorded} priceUnknown=${result.priceUnknown} missing=${result.missing} failed=${result.failed}`,
     );
 
     return result;
+  }
+
+  /** The invoice, or null when Stripe answers `resource_missing`. Any other error is rethrown. */
+  private async getInvoiceOrNull(stripeInvoiceId: string): Promise<Stripe.Invoice | null> {
+    try {
+      return await this.stripeInvoiceApiService.getInvoice(stripeInvoiceId);
+    } catch (error) {
+      if (error instanceof StripeError && error.stripeCode === "resource_missing") return null;
+      throw error;
+    }
   }
 }

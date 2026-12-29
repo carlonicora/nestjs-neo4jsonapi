@@ -63,6 +63,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // At most 3 processes, so a run leaves the machine usable for other work.
+    maxWorkers: 3,
     silent: true,
     // default output unchanged; the slow-test list is appended (report only).
     reporters: ["default", "./vitest.slow-tests.reporter.ts"],

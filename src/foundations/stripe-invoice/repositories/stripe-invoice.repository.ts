@@ -465,6 +465,24 @@ export class StripeInvoiceRepository extends AbstractRepository<
     return invoices.map((invoice) => invoice.stripeInvoiceId);
   }
 
+  /**
+   * Marks an invoice checked without touching its period or links: the backfill's answer for an
+   * invoice Stripe no longer has.
+   */
+  async markServiceLinesChecked(params: { stripeInvoiceId: string }): Promise<void> {
+    const query = this.neo4j.initQuery({ serialiser: StripeInvoiceDescriptor.model });
+
+    query.queryParams = { ...query.queryParams, searchValue: params.stripeInvoiceId };
+
+    query.query += `
+      ${this.buildDefaultMatch({ searchField: "stripeInvoiceId" })}
+      SET ${I}.serviceLinesCheckedAt = datetime()
+      RETURN ${I}
+    `;
+
+    await this.neo4j.writeOne(query);
+  }
+
   /** Whether a StripePrice with this Stripe price id is stored locally. */
   async priceExists(params: { stripePriceId: string }): Promise<boolean> {
     const total = await this.neo4j.readCount(

@@ -1,6 +1,8 @@
+import { HttpStatus } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi, type Mocked } from "vitest";
 import type { RedisLockService } from "../../../../core/redis/services/redis.lock.service";
 import Stripe from "stripe";
+import { StripeError } from "../../../stripe/errors/stripe.errors";
 import { StripeInvoiceServiceLinesBackfillService } from "../stripe-invoice-service-lines-backfill.service";
 
 const stripeInvoice = (id: string) => ({ id, object: "invoice" }) as unknown as Stripe.Invoice;
@@ -8,7 +10,10 @@ const stripeInvoice = (id: string) => ({ id, object: "invoice" }) as unknown as 
 describe("StripeInvoiceServiceLinesBackfillService", () => {
   let stripeService: { isConfigured: ReturnType<typeof vi.fn> };
   let api: { getInvoice: ReturnType<typeof vi.fn> };
-  let invoiceRepository: { findWithoutServiceLines: ReturnType<typeof vi.fn> };
+  let invoiceRepository: {
+    findWithoutServiceLines: ReturnType<typeof vi.fn>;
+    markServiceLinesChecked: ReturnType<typeof vi.fn>;
+  };
   let adminService: { recordServiceLinesFromStripe: ReturnType<typeof vi.fn> };
   let cls: { run: ReturnType<typeof vi.fn> };
   let logger: { log: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
@@ -17,7 +22,10 @@ describe("StripeInvoiceServiceLinesBackfillService", () => {
   beforeEach(() => {
     stripeService = { isConfigured: vi.fn().mockReturnValue(true) };
     api = { getInvoice: vi.fn(async (id: string) => stripeInvoice(id)) };
-    invoiceRepository = { findWithoutServiceLines: vi.fn().mockResolvedValue(["in_a", "in_b", "in_c"]) };
+    invoiceRepository = {
+      findWithoutServiceLines: vi.fn().mockResolvedValue(["in_a", "in_b", "in_c"]),
+      markServiceLinesChecked: vi.fn().mockResolvedValue(undefined),
+    };
     adminService = { recordServiceLinesFromStripe: vi.fn().mockResolvedValue("recorded") };
     cls = { run: vi.fn((fn: () => unknown) => fn()) };
     logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -49,7 +57,7 @@ describe("StripeInvoiceServiceLinesBackfillService", () => {
     expect(api.getInvoice.mock.calls.map((call) => call[0])).toEqual(["in_a", "in_b", "in_c"]);
     expect(adminService.recordServiceLinesFromStripe).toHaveBeenCalledTimes(3);
     expect(adminService.recordServiceLinesFromStripe).toHaveBeenCalledWith(stripeInvoice("in_a"));
-    expect(result).toEqual({ skipped: null, total: 3, recorded: 3, priceUnknown: 0, failed: 0 });
+    expect(result).toEqual({ skipped: null, total: 3, recorded: 3, priceUnknown: 0, missing: 0, failed: 0 });
   });
 
   it("counts an invoice whose price is not stored locally, which stays unmarked for the next boot", async () => {
@@ -74,6 +82,43 @@ describe("StripeInvoiceServiceLinesBackfillService", () => {
     expect(adminService.recordServiceLinesFromStripe).toHaveBeenCalledTimes(2);
     expect(adminService.recordServiceLinesFromStripe).not.toHaveBeenCalledWith(stripeInvoice("in_b"));
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("in_b"), expect.any(Error));
+    expect(invoiceRepository.markServiceLinesChecked).not.toHaveBeenCalled();
+  });
+
+  it("marks an invoice Stripe no longer has as checked, with a warning, so it is never asked again", async () => {
+    api.getInvoice.mockImplementation(async (id: string) => {
+      // What getInvoice's HandleStripeErrors makes of Stripe's 404
+      if (id === "in_b") throw new StripeError("No such invoice: 'in_b'", HttpStatus.BAD_REQUEST, "resource_missing");
+      return stripeInvoice(id);
+    });
+
+    const result = await service.run();
+
+    expect(result).toEqual({ skipped: null, total: 3, recorded: 2, priceUnknown: 0, missing: 1, failed: 0 });
+    expect(invoiceRepository.markServiceLinesChecked).toHaveBeenCalledTimes(1);
+    expect(invoiceRepository.markServiceLinesChecked).toHaveBeenCalledWith({ stripeInvoiceId: "in_b" });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("in_b"));
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("leaves an invoice unchecked on any other Stripe error", async () => {
+    api.getInvoice.mockRejectedValue(new StripeError("Too many requests", HttpStatus.TOO_MANY_REQUESTS, "rate_limit"));
+
+    const result = await service.run();
+
+    expect(result.failed).toBe(3);
+    expect(result.missing).toBe(0);
+    expect(invoiceRepository.markServiceLinesChecked).not.toHaveBeenCalled();
+  });
+
+  it("counts a missing invoice as failed when marking it checked fails, and carries on", async () => {
+    api.getInvoice.mockRejectedValue(new StripeError("No such invoice", HttpStatus.BAD_REQUEST, "resource_missing"));
+    invoiceRepository.markServiceLinesChecked.mockRejectedValueOnce(new Error("neo4j down"));
+
+    const result = await service.run();
+
+    expect(result.failed).toBe(1);
+    expect(result.missing).toBe(2);
   });
 
   it("asks Stripe one invoice at a time", async () => {
@@ -143,7 +188,7 @@ describe("StripeInvoiceServiceLinesBackfillService", () => {
 
       const result = await make(lock).run();
 
-      expect(result).toEqual({ skipped: "locked", total: 0, recorded: 0, priceUnknown: 0, failed: 0 });
+      expect(result).toEqual({ skipped: "locked", total: 0, recorded: 0, priceUnknown: 0, missing: 0, failed: 0 });
       expect(cls.run).not.toHaveBeenCalled();
       expect(invoiceRepository.findWithoutServiceLines).not.toHaveBeenCalled();
     });

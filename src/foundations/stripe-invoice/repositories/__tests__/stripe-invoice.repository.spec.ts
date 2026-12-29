@@ -1405,6 +1405,22 @@ describe("StripeInvoiceRepository", () => {
     });
   });
 
+  describe("markServiceLinesChecked", () => {
+    it("sets only the checked marker, leaving the period and links as they are", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await repository.markServiceLinesChecked({ stripeInvoiceId: TEST_IDS.stripeInvoiceId });
+
+      expect(mockQuery.queryParams).toMatchObject({ searchValue: TEST_IDS.stripeInvoiceId });
+      expect(mockQuery.query).toContain("{stripeInvoiceId: $searchValue}");
+      expect(mockQuery.query).toContain(`SET ${stripeInvoiceMeta.nodeName}.serviceLinesCheckedAt = datetime()`);
+      expect(mockQuery.query).not.toContain("servicePeriod");
+      expect(neo4jService.writeOne).toHaveBeenCalledWith(mockQuery);
+    });
+  });
+
   describe("findWithoutServiceLines", () => {
     it("returns the Stripe ids of the invoices never checked", async () => {
       const mockQuery = createMockQuery();
