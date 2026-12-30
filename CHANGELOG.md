@@ -1,3 +1,9 @@
+## [8.65.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.64.0...v8.65.0) (2026-12-30)
+
+### 🚀 Features
+
+* **lists:** a list can sort by the first linked record that has a value (firstRelated), by a value of the link itself such as a supplier's price (edge) and by several values of linked records in turn (relatedKeys); a yes or no filter can say what a missing value counts as (empty); sorting by a restricted field answers 400 to a user who may not read it, with sort and with the older orderBy; a list keeps the order of its query when a record is the parent of an earlier one; a full update keeps the stored value of a field whose key the code leaves out, while a field missing from a request is still emptied ([175f0c5](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/175f0c5f7497a9e199f9f260cfe69c4a8f4b812b))
+
 ## [8.64.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.3...v8.64.0) (2026-12-30)
 
 ### 🚀 Features
