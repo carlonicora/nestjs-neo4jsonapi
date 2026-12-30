@@ -12,7 +12,7 @@ import { buildListSortExpressions } from "../helpers/build-list-sort";
 import type { CodeOrderBy } from "../helpers/build-order-by";
 import { parseJsonApiSort } from "../helpers/parse-jsonapi-sort";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
-import type { ListFilterDefinitions, ListSortRules } from "../types/list.query";
+import type { ListFilterDefinitions, ListSortRule, ListSortRules } from "../types/list.query";
 import { AbstractRepository, AggregateParams, AggregateRow } from "./abstract.repository";
 import { TransactionStatement } from "../services/neo4j.service";
 import { JsonApiListDocument, JsonApiSingleDocument } from "../../jsonapi/interfaces/jsonapi.document.interface";
@@ -98,8 +98,9 @@ export abstract class AbstractService<
    * Find entities with optional search term, ordering, and pagination
    * Total count is automatically computed by Neo4jService when {CURSOR} is detected
    *
-   * @param params.orderBy - Legacy single-field order; ignored when `sort` is present.
-   * @param params.sort - JSON:API `sort` (`-name,createdAt`), validated by {@link parseSort}; 400 when a
+   * @param params.orderBy - Legacy single-field order; ignored when `sort` is present, 400 when it names a
+   *   restricted field the reader may not read.
+   * @param params.sort - JSON:API `sort` (`-name,createdAt`), validated by {@link parseListSort}; 400 when a
    *   field is not sortable. It becomes the repository's `orderByFields`.
    * @param params.listFilters - Apply the query's `filter[...]` keys through the declared {@link listFilters};
    *   400 for anything they do not accept. Without it, or with nothing declared, `filter` is ignored.
@@ -112,7 +113,8 @@ export abstract class AbstractService<
     sort?: string;
     listFilters?: boolean;
   }): Promise<JsonApiListDocument> {
-    const orderByFields = this.parseSort(params.sort, Object.keys(this.listSorts ?? {}));
+    const orderByFields = await this.parseListSort(params.sort);
+    if (!orderByFields) await this.assertOrderByReadable(params.orderBy);
     const extraWhere = params.listFilters ? this.declaredFilterCondition(params.query) : undefined;
     const paginator = new JsonApiPaginator(params.query);
 
@@ -675,9 +677,9 @@ export abstract class AbstractService<
     query: any;
     term?: string;
     fetchAll?: boolean;
-    /** Legacy single-field order; ignored when `sort` is present. */
+    /** Legacy single-field order; ignored when `sort` is present, 400 for a restricted field the reader may not read. */
     orderBy?: string;
-    /** JSON:API `sort`, validated by {@link parseSort} (400 when a field is not sortable); wins over `orderBy`. */
+    /** JSON:API `sort`, validated by {@link parseListSort} (400 when a field is not sortable); wins over `orderBy`. */
     sort?: string;
     filters?: FilterCriterion[];
     /** Caller-written, parameterised WHERE condition, passed unchanged to the repository; `clause` must never contain request input. */
@@ -685,7 +687,8 @@ export abstract class AbstractService<
     /** Apply the query's `filter[...]` keys through the declared {@link listFilters}, AND-ed with `extraWhere`; see {@link find}. */
     listFilters?: boolean;
   }): Promise<JsonApiListDocument> {
-    const orderByFields = this.parseSort(params.sort, Object.keys(this.listSorts ?? {}));
+    const orderByFields = await this.parseListSort(params.sort, { relationship: params.relationship });
+    if (!orderByFields) await this.assertOrderByReadable(params.orderBy);
     const filterWhere = params.listFilters ? this.declaredFilterCondition(params.query) : undefined;
     const paginator = new JsonApiPaginator(params.query);
 
@@ -708,7 +711,7 @@ export abstract class AbstractService<
   }
 
   /** The condition for the query's `filter[...]` keys; `undefined` when none is set or none is declared. */
-  private declaredFilterCondition(query: unknown): ExtraWhereCondition | undefined {
+  protected declaredFilterCondition(query: unknown): ExtraWhereCondition | undefined {
     if (!this.listFilters) return undefined;
     return buildListFilterCondition({
       definitions: this.listFilters,
@@ -719,7 +722,7 @@ export abstract class AbstractService<
   }
 
   /** The repository's `sortExpressions` for a requested sort; nothing without a sort or declared {@link listSorts}. */
-  private declaredSortExpressions(orderByFields: SortCriterion[] | undefined): {
+  protected declaredSortExpressions(orderByFields: SortCriterion[] | undefined): {
     sortExpressions?: Record<string, CodeOrderBy>;
   } {
     if (!orderByFields || !this.listSorts) return {};
@@ -739,7 +742,7 @@ export abstract class AbstractService<
   }
 
   /** Both conditions, each in parentheses; the only one given, unchanged, when the other is missing. */
-  private joinConditions(first?: ExtraWhereCondition, second?: ExtraWhereCondition): ExtraWhereCondition | undefined {
+  protected joinConditions(first?: ExtraWhereCondition, second?: ExtraWhereCondition): ExtraWhereCondition | undefined {
     if (!first || !second) return first ?? second;
     return { clause: `(${first.clause}) AND (${second.clause})`, params: { ...first.params, ...second.params } };
   }
@@ -749,13 +752,78 @@ export abstract class AbstractService<
    * Accepts descriptor fields marked `sortable: true`, `createdAt` / `updatedAt`, and the names in
    * `allow`; anything else throws `BadRequestException("Invalid sort")`.
    *
+   * It cannot ask who is reading, so a `restrictedTo` field is refused to everybody unless `allow`
+   * names it, and so is a {@link listSorts} rule that reads one or that has a `relatedBy`, even when
+   * `allow` names it. {@link parseListSort} accepts them for the right reader and list.
+   *
    * @param sort - The raw JSON:API `sort` request value.
    * @param allow - Extra code-held field names this list accepts (e.g. a rank computed in the query).
    */
   protected parseSort(sort?: string, allow?: readonly string[]): SortCriterion[] | undefined {
     // Field names are the string keys of T, as in mapDTOToParams below.
     const fields = this.descriptor.fields as Record<string, FieldDef | undefined>;
-    return parseJsonApiSort({ sort, descriptor: { fields }, allow });
+    const open = Object.fromEntries(Object.entries(fields).filter(([, field]) => !field?.restrictedTo));
+    const criteria = parseJsonApiSort({ sort, descriptor: { fields: open }, allow });
+    for (const { field } of criteria ?? []) {
+      const rule = this.listSorts?.[field];
+      if (rule && (this.ruleRelationship(rule) || this.sortModuleId(field))) throw this.invalidSort();
+    }
+    return criteria;
+  }
+
+  /**
+   * The `sort` of a list that applies the declarations; `undefined` when absent. Accepts the
+   * descriptor's `sortable` fields, `createdAt` / `updatedAt` and the names of {@link listSorts}; a
+   * `restrictedTo` field, or a rule that reads one, only when the reader may read its module.
+   * Anything else throws `BadRequestException("Invalid sort")`.
+   *
+   * @param sort - The raw JSON:API `sort` request value.
+   * @param options.relationship - The relationship `findByRelated` reads by; a rule whose
+   *   `relatedBy` is another one, or any such rule without it, is refused.
+   */
+  protected async parseListSort(
+    sort?: string,
+    options?: { relationship?: string },
+  ): Promise<SortCriterion[] | undefined> {
+    const fields = this.descriptor.fields as Record<string, FieldDef | undefined>;
+    const criteria = parseJsonApiSort({ sort, descriptor: { fields }, allow: Object.keys(this.listSorts ?? {}) });
+    for (const { field } of criteria ?? []) {
+      const rule = this.listSorts?.[field];
+      const relatedBy = rule && this.ruleRelationship(rule);
+      if (relatedBy && relatedBy !== options?.relationship) throw this.invalidSort();
+      await this.assertSortReadable(this.sortModuleId(field));
+    }
+    return criteria;
+  }
+
+  /** 400 when the legacy `orderBy` names a `restrictedTo` field the reader may not read. */
+  private async assertOrderByReadable(orderBy?: string): Promise<void> {
+    // The name as `buildLegacyOrderByClause` reads it, which refuses every other shape.
+    const name = orderBy?.trim().split(/\s+/)[0];
+    if (!name) return;
+    await this.assertSortReadable((this.descriptor.fields as Record<string, FieldDef | undefined>)[name]?.restrictedTo);
+  }
+
+  private async assertSortReadable(moduleId: string | undefined): Promise<void> {
+    if (!moduleId) return;
+    if (!(await this.jsonApiService.fieldAccessResolver.allows({ moduleId, action: "read" }))) throw this.invalidSort();
+  }
+
+  /** The module that guards the field a sort name reads: the rule's own field, else the field of that name. */
+  private sortModuleId(name: string): string | undefined {
+    const rule = this.listSorts?.[name];
+    const field = !rule ? name : "field" in rule ? rule.field : undefined;
+    if (field === undefined) return undefined;
+    return (this.descriptor.fields as Record<string, FieldDef | undefined>)[field]?.restrictedTo;
+  }
+
+  /** The relationship a rule is bound to (`relatedBy`), if any. */
+  private ruleRelationship(rule: ListSortRule): string | undefined {
+    return rule.kind === "edge" ? rule.relatedBy : undefined;
+  }
+
+  private invalidSort(): BadRequestException {
+    return new BadRequestException("Invalid sort");
   }
 
   /**

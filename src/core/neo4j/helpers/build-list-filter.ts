@@ -58,18 +58,28 @@ export function buildListFilterCondition(input: {
 /**
  * The pattern from `nodeAlias` along `path`, naming only the last node `target`:
  * `(gr)-[:RECEIVES]->(:PurchaseOrder)-[:ORDERED_FROM]->(target:Account)`.
+ *
+ * @param input.target - The name of the last node, or one name per step. "" leaves a node unnamed.
+ * @param input.edge - The name of the relationship, for a path of one step.
  */
 export function buildListPathPattern(input: {
   nodeAlias: string;
   path: readonly ListPathStep[];
-  target: string;
+  target: string | readonly string[];
+  edge?: string;
 }): string {
   if (!input.path.length) throw new Error("A list path needs at least one step");
+  const { target, edge = "" } = input;
+  const nodeName = (index: number): string => {
+    if (typeof target !== "string") return target[index];
+    return index === input.path.length - 1 ? target : "";
+  };
   const steps = input.path.map((step, index) => {
     assertIdentifier(step.relationship);
     assertIdentifier(step.label);
-    const node = `(${index === input.path.length - 1 ? input.target : ""}:${step.label})`;
-    return step.direction === "in" ? `<-[:${step.relationship}]-${node}` : `-[:${step.relationship}]->${node}`;
+    const node = `(${nodeName(index)}:${step.label})`;
+    const relationship = `[${edge}:${step.relationship}]`;
+    return step.direction === "in" ? `<-${relationship}-${node}` : `-${relationship}->${node}`;
   });
   return `(${input.nodeAlias})${steps.join("")}`;
 }
@@ -133,7 +143,9 @@ function buildCondition(input: {
       assertIdentifier(definition.field);
       if (values.some((value) => value !== "true" && value !== "false")) throw invalidFilter();
       if (new Set(values).size > 1) return undefined;
-      return { clause: `${alias}.${definition.field} = $${param}`, params: { [param]: values[0] === "true" } };
+      const property = `${alias}.${definition.field}`;
+      const value = definition.empty === undefined ? property : `coalesce(${property}, ${definition.empty})`;
+      return { clause: `${value} = $${param}`, params: { [param]: values[0] === "true" } };
     }
     case "record": {
       const pattern = buildListPathPattern({ nodeAlias: alias, path: definition.path, target: "listFilterNode" });
@@ -150,6 +162,10 @@ function buildCondition(input: {
         throw invalidFilter();
       }
       return { clause: `(${definition.conditions[values[0]](alias)})`, params: {} };
+    }
+    default: {
+      const unhandled: never = definition;
+      throw new Error(`Unknown kind of list filter: ${JSON.stringify(unhandled)}`);
     }
   }
 }

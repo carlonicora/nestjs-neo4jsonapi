@@ -34,6 +34,35 @@ class DeclaringService extends PlainService {
   };
 }
 
+const restrictedDescriptor = {
+  ...testDescriptor,
+  relationships: {
+    ...testDescriptor.relationships,
+    suppliedBy: { model: { labelName: "Account" }, direction: "in", relationship: "SUPPLIES" },
+  },
+  fields: { ...testDescriptor.fields, cost: { type: "number", sortable: true, restrictedTo: "m1" } },
+} as unknown as EntityDescriptor<TestEntity, Record<string, RelationshipDef>>;
+
+class RestrictedService extends AbstractService<TestEntity> {
+  protected readonly descriptor = restrictedDescriptor;
+  protected readonly listSorts: ListSortRules = {
+    costRank: { kind: "rank", field: "cost", values: ["1", "2"] },
+    costFlag: { kind: "boolean", field: "cost", first: true, empty: false },
+    price: {
+      kind: "edge",
+      path: [{ relationship: "SUPPLIES", label: "Account", direction: "in" }],
+      property: "price",
+      type: "number",
+      relatedBy: "suppliedBy",
+    },
+  };
+
+  /** Exposes the protected helper to the spec. */
+  public parseSortForSpec(sort?: string, allow?: readonly string[]) {
+    return this.parseSort(sort, allow);
+  }
+}
+
 const query = { "filter[status]": "draft" };
 const statusWhere = { clause: "test.status IN $listFilter_status", params: { listFilter_status: ["draft"] } };
 const related = { relationship: "owner", id: "u-1" };
@@ -158,6 +187,100 @@ describe("AbstractService declared list filters and sorts", () => {
       extraWhere: undefined,
       cursor: expect.anything(),
       updatedSince: undefined,
+    });
+  });
+
+  describe("restricted and relationship-bound sorts", () => {
+    const allows = vi.fn();
+    let service: RestrictedService;
+
+    beforeEach(() => {
+      allows.mockReset();
+      service = new RestrictedService(
+        { buildList: vi.fn().mockResolvedValue({ data: [] }), fieldAccessResolver: { allows } } as any,
+        repository as any,
+        { get: vi.fn() } as any,
+        { type: "tests" } as DataModelInterface<TestEntity>,
+      );
+    });
+
+    const invalidSort = new BadRequestException("Invalid sort");
+
+    describe.each(["find", "findByRelated"] as const)("%s", (method) => {
+      const run = (params: Record<string, unknown>) =>
+        method === "find"
+          ? service.find({ query: {}, ...params })
+          : service.findByRelated({ ...related, query: {}, ...params });
+      const received = () => repository[method].mock.calls[0][0];
+
+      it("sorts by a restricted field for someone who may read it", async () => {
+        allows.mockResolvedValue(true);
+        await run({ sort: "-cost" });
+
+        expect(received().orderByFields).toEqual([{ field: "cost", direction: "desc" }]);
+        expect(allows).toHaveBeenCalledWith({ moduleId: "m1", action: "read" });
+      });
+
+      it.each(["-cost", "name,cost", "costRank", "costFlag"])("refuses sort=%s to anyone else", async (sort) => {
+        allows.mockResolvedValue(false);
+
+        await expect(run({ sort })).rejects.toThrow(invalidSort);
+        expect(repository[method]).not.toHaveBeenCalled();
+        expect(allows).toHaveBeenCalledWith({ moduleId: "m1", action: "read" });
+      });
+
+      it.each(["costRank", "costFlag"])("accepts the rule %s for someone who may read its field", async (sort) => {
+        allows.mockResolvedValue(true);
+        await run({ sort });
+
+        expect(received().orderByFields).toEqual([{ field: sort, direction: "asc" }]);
+      });
+
+      it.each(["cost DESC", "cost", "  cost   desc "])("applies the same rule to orderBy=%j", async (orderBy) => {
+        allows.mockResolvedValue(false);
+        await expect(run({ orderBy })).rejects.toThrow(invalidSort);
+        expect(repository[method]).not.toHaveBeenCalled();
+        expect(allows).toHaveBeenCalledWith({ moduleId: "m1", action: "read" });
+
+        allows.mockResolvedValue(true);
+        await run({ orderBy });
+        expect(received().orderBy).toBe(orderBy);
+      });
+
+      it.each([{ sort: "name" }, { orderBy: "name" }])("never asks for %j", async (params) => {
+        await run(params);
+
+        expect(allows).not.toHaveBeenCalled();
+        expect(repository[method]).toHaveBeenCalledTimes(1);
+      });
+
+      it("refuses a rule bound to another relationship", async () => {
+        await expect(run({ sort: "price" })).rejects.toThrow(invalidSort);
+        expect(repository[method]).not.toHaveBeenCalled();
+      });
+    });
+
+    it("accepts a bound rule when the list is read by that relationship", async () => {
+      await service.findByRelated({ relationship: "suppliedBy", id: "a-1", query: {}, sort: "-price" });
+
+      const args = repository.findByRelated.mock.calls[0][0];
+      expect(args.orderByFields).toEqual([{ field: "price", direction: "desc" }]);
+      expect(args.sortExpressions.price).toContain("listSortNode.id IN $relatedIds");
+    });
+
+    it("parseSort refuses restricted fields and bound rules, whoever asks", () => {
+      allows.mockResolvedValue(true);
+
+      expect(() => service.parseSortForSpec("cost")).toThrow(invalidSort);
+      for (const name of ["costRank", "costFlag", "price"]) {
+        expect(() => service.parseSortForSpec(name)).toThrow(invalidSort);
+        expect(() => service.parseSortForSpec(name, [name])).toThrow(invalidSort);
+      }
+      expect(allows).not.toHaveBeenCalled();
+    });
+
+    it("parseSort accepts a restricted field its caller opens by name", () => {
+      expect(service.parseSortForSpec("cost", ["cost"])).toEqual([{ field: "cost", direction: "asc" }]);
     });
   });
 

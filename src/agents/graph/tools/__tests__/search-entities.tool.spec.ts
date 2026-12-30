@@ -1,6 +1,7 @@
 import { vi, beforeEach, describe, it, expect } from "vitest";
 import { SearchEntitiesTool } from "../search-entities.tool";
 import { ToolFieldFormatterService } from "../../services/field-formatting";
+import { GraphCatalogService } from "../../services/graph.catalog.service";
 import { BlockNoteService } from "../../../../core/blocknote/services/blocknote.service";
 
 describe("SearchEntitiesTool", () => {
@@ -532,5 +533,45 @@ describe("SearchEntitiesTool", () => {
     ]);
     expect(out.items[0].generated).toEqual(["status"]);
     expect(out.items[1]).not.toHaveProperty("generated");
+  });
+
+  it("refuses to sort by a restricted number to a user without its module", async () => {
+    const [moduleId] = ctx.userModuleIds;
+    const costModuleId = "99999999-9999-9999-9999-999999999999";
+    const realCatalog = new GraphCatalogService({
+      loadAll: () => [
+        {
+          model: { type: "entries", nodeName: "entry", labelName: "Entry" },
+          description: "A logged entry.",
+          moduleId,
+          isCompanyScoped: true,
+          fields: {
+            name: { type: "string", description: "Display name." },
+            rate: { type: "number", description: "Hourly rate.", restrictedTo: costModuleId },
+          },
+          relationships: {},
+        },
+      ],
+    } as any);
+    realCatalog.buildCatalog();
+    const svc = { findRecords: vi.fn(async () => []) };
+    registryGet.mockReturnValue(svc);
+    const restrictedFactory: any = {
+      ...factory,
+      resolveEntity: (type: string, user: typeof ctx) => realCatalog.getEntityDetail(type, user.userModuleIds),
+    };
+    const tool = new SearchEntitiesTool(restrictedFactory, unusedSearch, {} as any, {} as any, {} as any, formatter);
+    const search = (user: typeof ctx): Promise<any> =>
+      tool.invoke({ type: "entries", sort: [{ field: "rate", direction: "desc" }] }, user, [
+        { tool: "describe_entity", input: { type: "entries" }, durationMs: 0 },
+      ]);
+
+    expect((await search(ctx)).error).toBe(
+      'Field "rate" is not available for sort on entries. Sortable fields on entries: [name].',
+    );
+    expect(svc.findRecords).not.toHaveBeenCalled();
+
+    expect((await search({ ...ctx, userModuleIds: [moduleId, costModuleId] })).error).toBeUndefined();
+    expect(svc.findRecords).toHaveBeenCalledTimes(1);
   });
 });

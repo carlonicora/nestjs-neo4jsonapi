@@ -25,7 +25,9 @@ export class EntityFactory {
 
   createGraphList<T extends DataModelInterface<any>>(params: { model: T; records: any[] }): ReturnType<T["mapper"]>[] {
     const nodeMap = new Map<string, any>();
-    const rootEntityIds = new Set<string>();
+    // In the order of the rows. `nodeMap` has another one: a record that is the parent of an earlier
+    // record of the same type enters it with that record.
+    const rootEntities = new Set<any>();
 
     for (const record of params.records) {
       const rootEntity = this.createOrMerge({
@@ -36,7 +38,7 @@ export class EntityFactory {
       });
 
       if (rootEntity?.id) {
-        rootEntityIds.add(rootEntity.id);
+        rootEntities.add(rootEntity);
       }
 
       this.processRelationships({
@@ -45,15 +47,7 @@ export class EntityFactory {
       });
     }
 
-    const prefix = `${params.model.nodeName}#`;
-    const finalResults: any[] = [];
-    nodeMap.forEach((obj: any, key: string) => {
-      if (key.startsWith(prefix) && rootEntityIds.has(obj.id)) {
-        finalResults.push(obj);
-      }
-    });
-
-    return finalResults;
+    return [...rootEntities];
   }
 
   private processRelationships(params: { record: any; nodeMap: Map<string, any> }): void {

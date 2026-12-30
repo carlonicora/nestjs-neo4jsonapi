@@ -65,6 +65,13 @@ describe.each(shapes)("buildListFilterCondition with %s", (_label, shape) => {
     expect(build(shape({ active: "true,false" }))).toBeUndefined();
   });
 
+  it.each([true, false])("counts a missing boolean as the declared %s", (empty) => {
+    expect(build(shape({ active: "false" }), { active: { kind: "boolean", field: "active", empty } }, "o")).toEqual({
+      clause: `coalesce(o.active, ${empty}) = $listFilter_active`,
+      params: { listFilter_active: false },
+    });
+  });
+
   it("matches a record one step away", () => {
     expect(build(shape({ account: `${ID_A},${ID_B}` }))).toEqual({
       clause:

@@ -665,6 +665,27 @@ describe("AbstractRepository", () => {
       expect(mockQuery.query).not.toContain("BELONGS_TO");
     });
 
+    it("should leave a field absent from the params out of the SET", async () => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await repository.put({ id: TEST_IDS.entityId, name: "Updated" });
+
+      expect(mockQuery.query).toContain("testEntity.name = $name");
+      expect(mockQuery.query).not.toContain("testEntity.description");
+    });
+
+    it.each([null, undefined])("should SET a field whose param is present and %s", async (description) => {
+      const mockQuery = createMockQuery();
+      neo4jService.initQuery.mockReturnValue(mockQuery);
+      neo4jService.writeOne.mockResolvedValue(undefined);
+
+      await repository.put({ id: TEST_IDS.entityId, name: "Updated", description });
+
+      expect(mockQuery.query).toContain("testEntity.description = $description");
+    });
+
     it("should never SET an immutable field on full update (preserves server-managed value)", async () => {
       // A PUT must not overwrite immutable fields (e.g. article.intro / article.originSummary),
       // even when they are part of the descriptor's fieldNames.

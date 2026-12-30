@@ -11,8 +11,11 @@ export type ListPathStep = { relationship: string; direction?: "out" | "in"; lab
 export type ListFilterDefinition =
   /** A status-like field; the record matches any of the values sent. */
   | { kind: "values"; field: string; values: readonly string[] }
-  /** A yes/no field: `true` or `false`; both together filter nothing. */
-  | { kind: "boolean"; field: string }
+  /**
+   * A yes/no field: `true` or `false`; both together filter nothing. `empty` is what a missing
+   * value counts as; without it a missing value never matches.
+   */
+  | { kind: "boolean"; field: string; empty?: boolean }
   /** A related record, by 1 to 50 ids. An id is checked for its form only, not for its existence. */
   | { kind: "record"; path: readonly ListPathStep[] }
   /** Two calendar days, `<from>,<to>`, both included. The days of a datetime field are UTC days. */
@@ -35,7 +38,31 @@ export type ListSortRule =
   /** The position of the field's value in `values`; any other value counts as empty. */
   | { kind: "rank"; field: string; values: readonly string[] }
   /** A yes/no field: `first` comes first when ascending, `empty` is what a missing value counts as. */
-  | { kind: "boolean"; field: string; first: boolean; empty: boolean };
+  | { kind: "boolean"; field: string; first: boolean; empty: boolean }
+  /** As `related`, over several paths: the first one that leads to a record with a value wins. */
+  | { kind: "firstRelated"; paths: readonly (readonly ListPathStep[])[]; property: string }
+  /**
+   * A property of the relationship itself; `type` is "string" when absent. With `relatedBy`, only
+   * the link to the record the list is shown for counts, and the name is accepted only by
+   * `findByRelated` on that relationship.
+   */
+  | {
+      kind: "edge";
+      path: readonly [ListPathStep];
+      property: string;
+      type?: "string" | "number";
+      relatedBy?: string;
+    }
+  /**
+   * Several values of the records along `path`, compared one after the other. `step` is the index
+   * in `path`. The first key is a text; a record without it counts as empty. A missing boolean
+   * counts as false. Every text key is compared in lower case.
+   */
+  | {
+      kind: "relatedKeys";
+      path: readonly ListPathStep[];
+      keys: readonly { step: number; property: string; type: "string" | "number" | "boolean" }[];
+    };
 
 /** Sort name → rule. */
 export type ListSortRules = Readonly<Record<string, ListSortRule>>;

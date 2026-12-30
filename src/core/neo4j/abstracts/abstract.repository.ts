@@ -2084,8 +2084,9 @@ export abstract class AbstractRepository<
     // Immutable fields are server-managed (worker / dedicated Cypher / clone) and
     // must never be overwritten by a full update — exclude them from the SET clause.
     // A restricted field (`restrictedTo`) the params do not carry keeps its stored value:
-    // the write was stripped for a user who may not update it.
+    // the write was stripped for a user who may not update it. So does any field whose key is absent.
     const setAssignments = fieldNames
+      .filter((fieldName) => fieldName in params)
       .filter((fieldName) => !fields[fieldName as keyof typeof fields]?.immutable)
       .filter(
         (fieldName) => !(fields[fieldName as keyof typeof fields]?.restrictedTo && params[fieldName] === undefined),

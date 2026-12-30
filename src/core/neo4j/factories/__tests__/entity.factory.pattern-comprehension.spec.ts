@@ -306,4 +306,21 @@ describe("EntityFactory.createGraphList — pattern-comprehension rows", () => {
     expect(ids(entities[0].memo)).toEqual(["m1"]);
     expect(ids(entities[1].memo)).toEqual(["m1", "m2"]);
   });
+
+  it("keeps the order of the rows when a record is the parent of an earlier one", () => {
+    const task = model("task", "Task", { single: [{ nodeName: "task", relationshipName: "parentTask" }] });
+    modelRegistry.register(task);
+
+    const entities = factory.createGraphList({
+      model: task,
+      records: [
+        makeRecord({ task: node("Task", "t2"), task_parentTask: node("Task", "t3") }),
+        makeRecord({ task: node("Task", "t1"), task_parentTask: node("Task", "t2") }),
+        makeRecord({ task: node("Task", "t3"), task_parentTask: null }),
+      ],
+    });
+
+    expect(ids(entities)).toEqual(["t2", "t1", "t3"]);
+    expect(entities[0].parentTask.id).toBe("t3");
+  });
 });
