@@ -1,3 +1,9 @@
+## [8.64.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.3...v8.64.0) (2026-12-30)
+
+### 🚀 Features
+
+* **lists:** a service can declare the filters its list accepts in listFilters (a linked record, a set of values, a period, a condition) and extra sort rules in listSorts (a linked record's field, the order of a status, yes or no); both are checked against the declaration and applied in the query before paging, so they cover the whole list; a list that declares sort rules keeps records without a value last in both directions; a controller turns the filters on with listFilters: true, and nothing changes for a service that declares none ([8f760ad](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/8f760ad8541536673c60c964050eed4b10417e75))
+
 ## [8.63.3](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.63.2...v8.63.3) (2026-12-29)
 
 ### 🐛 Bug Fixes
