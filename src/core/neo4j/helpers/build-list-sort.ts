@@ -1,0 +1,69 @@
+import type { ListSortRule, ListSortRules } from "../types/list.query";
+import { assertIdentifier, buildListPathPattern } from "./build-list-filter";
+import { codeOrderBy, type CodeOrderBy } from "./build-order-by";
+
+/** A rank value stands in the Cypher text between quotes, so it may hold nothing that ends them. */
+const RANK_VALUE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * The ORDER BY keys of a list that declares sort rules, for `buildListOrderByClause`'s
+ * `expressions`: one per sortable field and one per rule, a rule winning over a field of the same
+ * name.
+ *
+ * Each key is `<x> IS NULL, <x>`. The direction is appended after it and so reaches only the last
+ * part: records without a value stay last in both directions. No key holds a `{`, because the
+ * count query strips the ORDER BY only up to one.
+ *
+ * @param input.sortableFields - The descriptor's `sortable` fields, name → descriptor type.
+ */
+export function buildListSortExpressions(input: {
+  nodeAlias: string;
+  rules: ListSortRules;
+  sortableFields: Readonly<Record<string, string>>;
+}): Record<string, CodeOrderBy> {
+  assertIdentifier(input.nodeAlias);
+
+  const expressions: Record<string, CodeOrderBy> = {};
+  for (const [field, type] of Object.entries(input.sortableFields)) {
+    expressions[field] = emptyLast(ownFieldKey(input.nodeAlias, field, type));
+  }
+  for (const [name, rule] of Object.entries(input.rules)) {
+    expressions[name] = emptyLast(ruleKey(input.nodeAlias, rule));
+  }
+  return expressions;
+}
+
+function emptyLast(key: string): CodeOrderBy {
+  return codeOrderBy(`${key} IS NULL, ${key}`);
+}
+
+function ownFieldKey(alias: string, field: string, type: string): string {
+  assertIdentifier(field);
+  const property = `${alias}.${field}`;
+  if (type !== "string") return property;
+  return `CASE WHEN ${property} IS NULL OR ${property} = '' THEN null ELSE toLower(${property}) END`;
+}
+
+function ruleKey(alias: string, rule: ListSortRule): string {
+  switch (rule.kind) {
+    case "related": {
+      assertIdentifier(rule.property);
+      const pattern = buildListPathPattern({ nodeAlias: alias, path: rule.path, target: "listSortNode" });
+      const property = `listSortNode.${rule.property}`;
+      return `head([${pattern} WHERE ${property} <> '' | toLower(${property})])`;
+    }
+    case "rank": {
+      assertIdentifier(rule.field);
+      if (!rule.values.length) throw new Error(`A rank sort rule needs values: ${rule.field}`);
+      const ranks = rule.values.map((value, index) => {
+        if (!RANK_VALUE.test(value)) throw new Error(`Invalid value in a rank sort rule: ${value}`);
+        return `WHEN '${value}' THEN ${index}`;
+      });
+      return `CASE ${alias}.${rule.field} ${ranks.join(" ")} ELSE null END`;
+    }
+    case "boolean": {
+      assertIdentifier(rule.field);
+      return `CASE WHEN coalesce(${alias}.${rule.field}, ${rule.empty}) = ${rule.first} THEN 0 ELSE 1 END`;
+    }
+  }
+}

@@ -16,6 +16,8 @@ export interface RelatedQueryParams {
   /** JSON:API `sort` (`-publicationDate,name`), validated by the service against its descriptor. Wins over `orderBy`. */
   sort?: string;
   filters?: FilterCriterion[];
+  /** Apply the request's `filter[...]` keys through the filters the service declares (`listFilters`); ignored when it declares none. */
+  listFilters?: boolean;
 }
 
 /**
@@ -66,6 +68,7 @@ export function createRelationshipHandlers<TService extends AbstractService<any,
         orderBy: params.orderBy,
         sort: params.sort,
         filters: params.filters,
+        listFilters: params.listFilters,
       });
       reply.send(response);
     },

@@ -12,6 +12,8 @@ export interface ListQueryParams {
   orderBy?: string;
   /** JSON:API `sort` (`-publicationDate,name`), validated by the service against its descriptor. Wins over `orderBy`. */
   sort?: string;
+  /** Apply the request's `filter[...]` keys through the filters the service declares (`listFilters`); ignored when it declares none. */
+  listFilters?: boolean;
 }
 
 /**
@@ -56,6 +58,7 @@ export function createCrudHandlers<TService extends AbstractService<any, any>>(g
         fetchAll: params.fetchAll,
         orderBy: params.orderBy,
         sort: params.sort,
+        listFilters: params.listFilters,
       });
       reply.send(response);
     },

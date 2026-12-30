@@ -7,8 +7,12 @@ import { EntityDescriptor, FieldDef, RelationshipDef } from "../../../common/int
 import { AuditService } from "../../../foundations/audit/services/audit.service";
 import { JsonApiPaginator } from "../../jsonapi/serialisers/jsonapi.paginator";
 import { JsonApiService } from "../../jsonapi/services/jsonapi.service";
+import { buildListFilterCondition } from "../helpers/build-list-filter";
+import { buildListSortExpressions } from "../helpers/build-list-sort";
+import type { CodeOrderBy } from "../helpers/build-order-by";
 import { parseJsonApiSort } from "../helpers/parse-jsonapi-sort";
 import { ExtraWhereCondition, FilterCriterion, SortCriterion } from "../types/filter.criterion";
+import type { ListFilterDefinitions, ListSortRules } from "../types/list.query";
 import { AbstractRepository, AggregateParams, AggregateRow } from "./abstract.repository";
 import { TransactionStatement } from "../services/neo4j.service";
 import { JsonApiListDocument, JsonApiSingleDocument } from "../../jsonapi/interfaces/jsonapi.document.interface";
@@ -73,6 +77,15 @@ export abstract class AbstractService<
   /** Entity descriptor with field and relationship definitions */
   protected abstract readonly descriptor: EntityDescriptor<T, R>;
 
+  /** The filters `find` and `findByRelated` accept in `filter[<name>]` when called with `listFilters: true`. */
+  protected readonly listFilters?: ListFilterDefinitions;
+
+  /**
+   * Sort names `find` and `findByRelated` accept besides the descriptor's `sortable` fields. Once
+   * declared, records without a value come last in both directions, for the own fields too.
+   */
+  protected readonly listSorts?: ListSortRules;
+
   constructor(
     protected readonly jsonApiService: JsonApiService,
     protected readonly repository: AbstractRepository<T, R>,
@@ -88,6 +101,8 @@ export abstract class AbstractService<
    * @param params.orderBy - Legacy single-field order; ignored when `sort` is present.
    * @param params.sort - JSON:API `sort` (`-name,createdAt`), validated by {@link parseSort}; 400 when a
    *   field is not sortable. It becomes the repository's `orderByFields`.
+   * @param params.listFilters - Apply the query's `filter[...]` keys through the declared {@link listFilters};
+   *   400 for anything they do not accept. Without it, or with nothing declared, `filter` is ignored.
    */
   async find(params: {
     query: any;
@@ -95,8 +110,10 @@ export abstract class AbstractService<
     fetchAll?: boolean;
     orderBy?: string;
     sort?: string;
+    listFilters?: boolean;
   }): Promise<JsonApiListDocument> {
-    const orderByFields = this.parseSort(params.sort);
+    const orderByFields = this.parseSort(params.sort, Object.keys(this.listSorts ?? {}));
+    const extraWhere = params.listFilters ? this.declaredFilterCondition(params.query) : undefined;
     const paginator = new JsonApiPaginator(params.query);
 
     const data = await this.repository.find({
@@ -104,6 +121,8 @@ export abstract class AbstractService<
       term: params.term,
       orderBy: orderByFields ? undefined : params.orderBy,
       orderByFields,
+      ...this.declaredSortExpressions(orderByFields),
+      ...(extraWhere ? { extraWhere } : {}),
       cursor: paginator.generateCursor(),
     });
 
@@ -663,8 +682,11 @@ export abstract class AbstractService<
     filters?: FilterCriterion[];
     /** Caller-written, parameterised WHERE condition, passed unchanged to the repository; `clause` must never contain request input. */
     extraWhere?: ExtraWhereCondition;
+    /** Apply the query's `filter[...]` keys through the declared {@link listFilters}, AND-ed with `extraWhere`; see {@link find}. */
+    listFilters?: boolean;
   }): Promise<JsonApiListDocument> {
-    const orderByFields = this.parseSort(params.sort);
+    const orderByFields = this.parseSort(params.sort, Object.keys(this.listSorts ?? {}));
+    const filterWhere = params.listFilters ? this.declaredFilterCondition(params.query) : undefined;
     const paginator = new JsonApiPaginator(params.query);
 
     const data = await this.repository.findByRelated({
@@ -674,14 +696,52 @@ export abstract class AbstractService<
       term: params.term,
       orderBy: orderByFields ? undefined : params.orderBy,
       orderByFields,
+      ...this.declaredSortExpressions(orderByFields),
       filters: params.filters,
-      extraWhere: params.extraWhere,
+      extraWhere: this.joinConditions(params.extraWhere, filterWhere),
       cursor: paginator.generateCursor(),
       // Offline sync: `?updatedSince=<ISO>` returns only records changed after it.
       updatedSince: this.readUpdatedSince(params.query),
     });
 
     return this.jsonApiService.buildList(this.model, data, paginator);
+  }
+
+  /** The condition for the query's `filter[...]` keys; `undefined` when none is set or none is declared. */
+  private declaredFilterCondition(query: unknown): ExtraWhereCondition | undefined {
+    if (!this.listFilters) return undefined;
+    return buildListFilterCondition({
+      definitions: this.listFilters,
+      query,
+      nodeAlias: this.descriptor.model.nodeName,
+      fieldTypes: this.descriptorFieldTypes(() => true),
+    });
+  }
+
+  /** The repository's `sortExpressions` for a requested sort; nothing without a sort or declared {@link listSorts}. */
+  private declaredSortExpressions(orderByFields: SortCriterion[] | undefined): {
+    sortExpressions?: Record<string, CodeOrderBy>;
+  } {
+    if (!orderByFields || !this.listSorts) return {};
+    return {
+      sortExpressions: buildListSortExpressions({
+        nodeAlias: this.descriptor.model.nodeName,
+        rules: this.listSorts,
+        sortableFields: this.descriptorFieldTypes((field) => field.sortable === true),
+      }),
+    };
+  }
+
+  /** Field name → descriptor type, for the fields `include` accepts. */
+  private descriptorFieldTypes(include: (field: FieldDef) => boolean): Record<string, string> {
+    const fields = Object.entries(this.descriptor.fields as Record<string, FieldDef>);
+    return Object.fromEntries(fields.filter(([, field]) => include(field)).map(([name, field]) => [name, field.type]));
+  }
+
+  /** Both conditions, each in parentheses; the only one given, unchanged, when the other is missing. */
+  private joinConditions(first?: ExtraWhereCondition, second?: ExtraWhereCondition): ExtraWhereCondition | undefined {
+    if (!first || !second) return first ?? second;
+    return { clause: `(${first.clause}) AND (${second.clause})`, params: { ...first.params, ...second.params } };
   }
 
   /**
