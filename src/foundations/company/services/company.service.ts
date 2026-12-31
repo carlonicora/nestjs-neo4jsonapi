@@ -36,6 +36,12 @@ import {
 } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 
 /**
+ * Which entitlements a company update may change: `"all"` (features, modules and
+ * credits), `"features"` only, or `"none"`. The others keep their stored values.
+ */
+export type CompanyEntitlements = "all" | "features" | "none";
+
+/**
  * Company service.
  *
  * Extends `AbstractService` so a consuming application can subclass it (see
@@ -331,7 +337,16 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
     );
   }
 
-  async update(params: { data: CompanyPutDataDTO }): Promise<JsonApiSingleDocument> {
+  /**
+   * @param params.entitlements - What the caller may change, default `"all"`. Values it may not
+   *   change are ignored, never refused, so the rest of the form is still saved.
+   */
+  async update(params: {
+    data: CompanyPutDataDTO;
+    entitlements?: CompanyEntitlements;
+  }): Promise<JsonApiSingleDocument> {
+    const entitlements = params.entitlements ?? "all";
+
     // The stored logo key is signed for every reader of the company: refuse a key the caller may not read.
     await this.s3ClientKeys?.assertClientKey({ key: params.data.attributes.logo, folder: "companies" });
 
@@ -340,9 +355,17 @@ export class CompanyService extends AbstractService<Company, typeof CompanyDescr
       name: params.data.attributes.name,
       configurations: params.data.attributes.configurations,
       logo: params.data.attributes.logo,
-      monthlyCredits: params.data.attributes.monthlyCredits,
-      availableMonthlyCredits: params.data.attributes.availableMonthlyCredits,
-      availableExtraCredits: params.data.attributes.availableExtraCredits,
+      ...(entitlements === "all"
+        ? {
+            monthlyCredits: params.data.attributes.monthlyCredits,
+            availableMonthlyCredits: params.data.attributes.availableMonthlyCredits,
+            availableExtraCredits: params.data.attributes.availableExtraCredits,
+          }
+        : {
+            // An absent features relationship would otherwise remove every feature.
+            keepFeatures: entitlements === "none" || !params.data.relationships?.features,
+            keepModules: true,
+          }),
       featureIds: params.data.relationships?.features?.data.map((feature) => feature.id),
       moduleIds: params.data.relationships?.modules?.data.map((module) => module.id),
       legal_address: params.data.attributes.legal_address,

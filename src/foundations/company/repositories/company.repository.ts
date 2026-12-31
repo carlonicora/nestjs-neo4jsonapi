@@ -222,6 +222,10 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     return this.neo4j.writeOne(query);
   }
 
+  /**
+   * @param params.keepFeatures - Leave the stored features untouched, whatever `featureIds` holds.
+   * @param params.keepModules - Leave the stored modules untouched, whatever `moduleIds` holds.
+   */
   async update(params: {
     companyId: string;
     name: string;
@@ -232,6 +236,8 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     availableExtraCredits?: number;
     featureIds?: string[];
     moduleIds?: string[];
+    keepFeatures?: boolean;
+    keepModules?: boolean;
     legal_address?: string;
     street_number?: string;
     street?: string;
@@ -246,10 +252,10 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
 
     await this.neo4j.validateExistingNodes({
       nodes: [
-        ...(params.featureIds && params.featureIds.length > 0
+        ...(!params.keepFeatures && params.featureIds && params.featureIds.length > 0
           ? params.featureIds.map((id) => ({ id: id, label: featureMeta.labelName }))
           : []),
-        ...(params.moduleIds && params.moduleIds.length > 0
+        ...(!params.keepModules && params.moduleIds && params.moduleIds.length > 0
           ? params.moduleIds.map((id) => ({ id: id, label: moduleMeta.labelName }))
           : []),
       ].filter(Boolean),
@@ -300,25 +306,28 @@ export class CompanyRepository extends AbstractRepository<Company, typeof Compan
     query.query = `
       MATCH (company:Company {id: $companyId})
       SET ${update}
-      WITH company
     `;
 
     const relationships = [
       {
         relationshipName: "HAS_FEATURE",
         param: "featureIds",
+        keep: params.keepFeatures,
         label: featureMeta.labelName,
         relationshipToNode: true,
       },
       {
         relationshipName: "HAS_MODULE",
         param: "moduleIds",
+        keep: params.keepModules,
         label: moduleMeta.labelName,
         relationshipToNode: true,
       },
     ];
 
-    relationships.forEach(({ relationshipName, param, label, relationshipToNode }) => {
+    // Each block opens with its own `WITH company`, so the query stays valid when both are left out.
+    relationships.forEach(({ relationshipName, param, label, relationshipToNode, keep }) => {
+      if (keep) return;
       query.query += updateRelationshipQuery({
         node: companyMeta.nodeName,
         relationshipName: relationshipName,

@@ -14,6 +14,7 @@ import { ModuleRef } from "@nestjs/core";
 import { ClsService } from "nestjs-cls";
 import { Queue } from "bullmq";
 import { CompanyService } from "./company.service";
+import { CompanyPutDataDTO } from "../dtos/company.put.dto";
 import { CompanyRepository } from "../repositories/company.repository";
 import { S3ClientKeyService } from "../../s3/services/s3-client-key.service";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
@@ -703,6 +704,84 @@ describe("CompanyService", () => {
         moduleIds: ["module-1"],
       });
       expect(result).toEqual(mockJsonApiResponse);
+    });
+
+    describe("entitlements", () => {
+      const attributes = {
+        name: "Updated Company",
+        city: "London",
+        monthlyCredits: 20000,
+        availableMonthlyCredits: 15000,
+        availableExtraCredits: 3000,
+      };
+      const features = { data: [{ id: "feature-2", type: "features" }] };
+      const modules = { data: [{ id: "module-1", type: "modules" }] };
+      const putData = (relationships?: object) =>
+        ({ type: "companies", id: MOCK_COMPANY_ID, attributes, relationships }) as unknown as CompanyPutDataDTO;
+      const written = () => mockRepository.update.mock.calls[0][0];
+
+      beforeEach(() => {
+        mockRepository.update.mockResolvedValue();
+        mockRepository.findByCompanyId.mockResolvedValue(MOCK_COMPANY);
+      });
+
+      const expectCreditsKept = () => {
+        expect(written().monthlyCredits).toBeUndefined();
+        expect(written().availableMonthlyCredits).toBeUndefined();
+        expect(written().availableExtraCredits).toBeUndefined();
+      };
+
+      it("none keeps features, modules and credits, and still saves the rest", async () => {
+        await service.update({ data: putData({ features, modules }), entitlements: "none" });
+
+        expect(written()).toMatchObject({
+          name: "Updated Company",
+          city: "London",
+          keepFeatures: true,
+          keepModules: true,
+        });
+        expectCreditsKept();
+      });
+
+      it("features changes the features only", async () => {
+        await service.update({ data: putData({ features, modules }), entitlements: "features" });
+
+        expect(written()).toMatchObject({ featureIds: ["feature-2"], keepFeatures: false, keepModules: true });
+        expectCreditsKept();
+      });
+
+      it.each([
+        { body: "no features relationship", relationships: { modules } },
+        { body: "no relationships", relationships: undefined },
+      ])("features with $body keeps the stored features", async ({ relationships }) => {
+        await service.update({ data: putData(relationships), entitlements: "features" });
+
+        expect(written()).toMatchObject({ keepFeatures: true, keepModules: true });
+        expectCreditsKept();
+      });
+
+      it("features with an empty list removes every feature", async () => {
+        await service.update({ data: putData({ features: { data: [] } }), entitlements: "features" });
+
+        expect(written()).toMatchObject({ featureIds: [], keepFeatures: false });
+      });
+
+      it("all passes the same as no entitlements", async () => {
+        await service.update({ data: putData({ features, modules }) });
+        await service.update({ data: putData({ features, modules }), entitlements: "all" });
+
+        const [[byDefault], [all]] = mockRepository.update.mock.calls;
+        expect(all).toEqual(byDefault);
+        expect(all).toMatchObject({
+          monthlyCredits: 20000,
+          availableMonthlyCredits: 15000,
+          availableExtraCredits: 3000,
+          featureIds: ["feature-2"],
+          moduleIds: ["module-1"],
+        });
+        expect(all.keepFeatures).toBeUndefined();
+        expect(all.keepModules).toBeUndefined();
+      });
     });
   });
 

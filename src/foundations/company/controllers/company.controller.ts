@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpException,
   HttpStatus,
+  Optional,
   Param,
   Post,
   Put,
@@ -14,12 +15,14 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { FastifyReply } from "fastify";
 import { RoleId } from "../../../common/constants/system.roles";
 import { Roles } from "../../../common/decorators/roles.decorator";
 import { AdminJwtAuthGuard } from "../../../common/guards/jwt.auth.admin.guard";
 import { JwtAuthGuard } from "../../../common/guards/jwt.auth.guard";
 
+import { BaseConfigInterface, ConfigAppInterface } from "../../../config/interfaces";
 import { CacheInvalidate } from "../../../common/decorators/cache-invalidate.decorator";
 import { AuthenticatedRequest } from "../../../common/interfaces/authenticated.request.interface";
 import { NoCache } from "../../../core/cache/interceptors/cache.interceptor";
@@ -27,7 +30,7 @@ import { CacheService } from "../../../core/cache/services/cache.service";
 import { CompanyPostDTO } from "../../company/dtos/company.post.dto";
 import { CompanyPutDTO } from "../../company/dtos/company.put.dto";
 import { companyMeta } from "../../company/entities/company.meta";
-import { CompanyService } from "../../company/services/company.service";
+import { CompanyEntitlements, CompanyService } from "../../company/services/company.service";
 import { CompanyConfigurationsPutDTO } from "../dtos/company.configurations.put.dto";
 import { ModuleACL } from "../../../common/decorators/module.decorator";
 import { CoreModuleId } from "../../../common/constants/core-module.ids";
@@ -38,7 +41,17 @@ export class CompanyController {
   constructor(
     private readonly companyService: CompanyService,
     private readonly cacheService: CacheService,
+    // APPENDED and optional so a subclass's `super()` call keeps working. Absent, the
+    // installation counts as not private.
+    @Optional()
+    private readonly configService?: ConfigService<BaseConfigInterface>,
   ) {}
+
+  /** Only a platform administrator changes credits and modules. Nothing is refused: the company form sends them. */
+  private entitlementsFor(request: AuthenticatedRequest): CompanyEntitlements {
+    if (request.user.roles.includes(RoleId.Administrator)) return "all";
+    return this.configService?.get<ConfigAppInterface>("app")?.privateInstallation ? "features" : "none";
+  }
 
   @UseGuards(AdminJwtAuthGuard)
   @Roles(RoleId.Administrator)
@@ -94,7 +107,10 @@ export class CompanyController {
     if (companyId !== body.data.id)
       throw new HttpException("Company Id does not match the {json:api} id", HttpStatus.PRECONDITION_FAILED);
 
-    const response = await this.companyService.update({ data: body.data });
+    const response = await this.companyService.update({
+      data: body.data,
+      entitlements: this.entitlementsFor(request),
+    });
     reply.send(response);
   }
 

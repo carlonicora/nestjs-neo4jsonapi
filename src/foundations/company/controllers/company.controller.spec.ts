@@ -21,6 +21,7 @@ vi.mock("@carlonicora/nestjs-neo4jsonapi", async () => {
 });
 
 import { HttpException, HttpStatus } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { RoleId } from "../../../common/constants/system.roles";
 // TODO: App must define its own RoleId extending SystemRoles
@@ -44,6 +45,7 @@ describe("CompanyController", () => {
   let companyService: Mocked<CompanyService>;
   let cacheService: Mocked<CacheService>;
   let mockReply: Mocked<FastifyReply>;
+  let mockConfigService: { get: ReturnType<typeof vi.fn> };
 
   // Test data constants
   const MOCK_COMPANY_ID = "550e8400-e29b-41d4-a716-446655440000";
@@ -101,6 +103,10 @@ describe("CompanyController", () => {
       invalidateByElement: vi.fn(),
     };
 
+    mockConfigService = {
+      get: vi.fn().mockReturnValue({ url: "http://localhost:3000/", privateInstallation: false }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CompanyController],
       providers: [
@@ -111,6 +117,10 @@ describe("CompanyController", () => {
         {
           provide: CacheService,
           useValue: mockCacheService,
+        },
+        {
+          provide: ConfigService,
+          useValue: mockConfigService,
         },
       ],
     })
@@ -360,6 +370,7 @@ describe("CompanyController", () => {
 
       expect(companyService.update).toHaveBeenCalledWith({
         data: mockPutDTO.data,
+        entitlements: "all",
       });
       expect(mockReply.send).toHaveBeenCalledWith(mockServiceResponse);
       expect(cacheService.invalidateByElement).toHaveBeenCalledWith(companyMeta.endpoint, MOCK_COMPANY_ID);
@@ -377,6 +388,7 @@ describe("CompanyController", () => {
 
       expect(companyService.update).toHaveBeenCalledWith({
         data: mockPutDTO.data,
+        entitlements: "none",
       });
       expect(mockReply.send).toHaveBeenCalledWith(mockServiceResponse);
       expect(cacheService.invalidateByElement).toHaveBeenCalledWith(companyMeta.endpoint, MOCK_COMPANY_ID);
@@ -429,6 +441,7 @@ describe("CompanyController", () => {
 
       expect(companyService.update).toHaveBeenCalledWith({
         data: differentCompanyPutDTO.data,
+        entitlements: "all",
       });
       expect(mockReply.send).toHaveBeenCalledWith(mockServiceResponse);
       expect(cacheService.invalidateByElement).toHaveBeenCalledWith(companyMeta.endpoint, DIFFERENT_COMPANY_ID);
@@ -445,6 +458,7 @@ describe("CompanyController", () => {
 
       expect(companyService.update).toHaveBeenCalledWith({
         data: mockPutDTO.data,
+        entitlements: "all",
       });
       expect(mockReply.send).not.toHaveBeenCalled();
       expect(cacheService.invalidateByElement).not.toHaveBeenCalled();
@@ -462,9 +476,51 @@ describe("CompanyController", () => {
 
       expect(companyService.update).toHaveBeenCalledWith({
         data: mockPutDTO.data,
+        entitlements: "all",
       });
       expect(mockReply.send).toHaveBeenCalledWith(mockServiceResponse);
       expect(cacheService.invalidateByElement).toHaveBeenCalledWith(companyMeta.endpoint, MOCK_COMPANY_ID);
+    });
+
+    it.each([
+      { who: "a company administrator", roles: [RoleId.CompanyAdministrator], priv: false, expected: "none" },
+      {
+        who: "a company administrator of a private installation",
+        roles: [RoleId.CompanyAdministrator],
+        priv: true,
+        expected: "features",
+      },
+      { who: "an administrator", roles: [RoleId.Administrator], priv: false, expected: "all" },
+      {
+        who: "an administrator of a private installation",
+        roles: [RoleId.Administrator],
+        priv: true,
+        expected: "all",
+      },
+      {
+        who: "a user with both roles",
+        roles: [RoleId.CompanyAdministrator, RoleId.Administrator],
+        priv: false,
+        expected: "all",
+      },
+      {
+        who: "a user with both roles in a private installation",
+        roles: [RoleId.CompanyAdministrator, RoleId.Administrator],
+        priv: true,
+        expected: "all",
+      },
+    ])("lets $who change entitlements: $expected", async ({ roles, priv, expected }) => {
+      mockConfigService.get.mockReturnValue({ url: "http://localhost:3000/", privateInstallation: priv });
+      const mockRequest = {
+        user: { ...mockCompanyAdminUser, roles },
+        params: { companyId: MOCK_COMPANY_ID },
+      } as AuthenticatedRequest;
+      companyService.update.mockResolvedValue(mockServiceResponse);
+
+      await controller.update(mockRequest, mockReply, mockPutDTO, MOCK_COMPANY_ID);
+
+      expect(companyService.update).toHaveBeenCalledWith({ data: mockPutDTO.data, entitlements: expected });
+      expect(mockReply.send).toHaveBeenCalledWith(mockServiceResponse);
     });
   });
 

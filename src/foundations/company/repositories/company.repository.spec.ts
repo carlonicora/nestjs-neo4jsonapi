@@ -262,6 +262,54 @@ describe("CompanyRepository", () => {
 
       expect(mockNeo4jService.writeOne).toHaveBeenCalled();
     });
+
+    describe("kept relationships", () => {
+      const values = {
+        companyId: MOCK_COMPANY_ID,
+        name: "Updated Company",
+        featureIds: ["feature-new"],
+        moduleIds: ["module-new"],
+      };
+      const writtenQuery = (): string => mockNeo4jService.writeOne.mock.calls[0][0].query;
+      const validatedNodes = () => mockNeo4jService.validateExistingNodes.mock.calls[0][0].nodes;
+
+      it("with both flags touches no feature, module or credit and ends at SET", async () => {
+        await repository.update({ ...values, keepFeatures: true, keepModules: true });
+
+        expect(writtenQuery()).not.toContain("HAS_FEATURE");
+        expect(writtenQuery()).not.toContain("HAS_MODULE");
+        expect(writtenQuery()).not.toContain("monthlyCredits");
+        expect(writtenQuery().trim()).not.toMatch(/WITH company$/);
+        expect(writtenQuery().trim()).toMatch(/company\.updatedAt = datetime\(\)$/);
+        expect(validatedNodes()).toEqual([]);
+      });
+
+      it("with keepModules only still writes the features", async () => {
+        await repository.update({ ...values, keepModules: true });
+
+        expect(writtenQuery()).toContain("HAS_FEATURE");
+        expect(writtenQuery()).not.toContain("HAS_MODULE");
+        expect(validatedNodes()).toEqual([{ id: "feature-new", label: "Feature" }]);
+      });
+
+      it("with keepFeatures only still writes the modules", async () => {
+        await repository.update({ ...values, keepFeatures: true });
+
+        expect(writtenQuery()).not.toContain("HAS_FEATURE");
+        expect(writtenQuery()).toContain("HAS_MODULE");
+        expect(validatedNodes()).toEqual([{ id: "module-new", label: "Module" }]);
+      });
+
+      it("with neither flag writes both", async () => {
+        await repository.update(values);
+
+        expect(writtenQuery()).toContain("HAS_FEATURE");
+        expect(writtenQuery()).toContain("HAS_MODULE");
+        // One WITH before each block: the base query brings none of its own.
+        expect(writtenQuery()).not.toMatch(/WITH company\s+WITH company/);
+        expect(validatedNodes()).toHaveLength(2);
+      });
+    });
   });
 
   describe("updateConfigurations", () => {

@@ -345,6 +345,10 @@ export function createBaseConfig(options?: BaseConfigOptions): BaseConfigInterfa
           ? process.env.APP_URL
           : `${process.env.APP_URL}/`
         : "http://localhost:3000",
+      // The web app reads the NEXT_PUBLIC_ name; either one marks the installation as private.
+      privateInstallation: [process.env.PRIVATE_INSTALLATION, process.env.NEXT_PUBLIC_PRIVATE_INSTALLATION].some(
+        (value) => value?.toLowerCase() === "true",
+      ),
     },
     neo4j: {
       uri: process.env.NEO4J_URI || "",
