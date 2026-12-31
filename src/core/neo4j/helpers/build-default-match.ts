@@ -28,6 +28,8 @@ export function buildDescriptorMatch(params: {
   related?: boolean;
   existenceCheck?: boolean;
   aliases: string[];
+  /** The name the query has bound the Company node to, when it is not `company` (a subquery inside a RETURN). */
+  companyAlias?: string;
   securityService: SecurityService;
   skipRule?: { reason: string };
 }): string {
@@ -35,6 +37,7 @@ export function buildDescriptorMatch(params: {
   const { labelName } = descriptor.model;
   const alias = params.alias ?? descriptor.model.nodeName;
   const { isCompanyScoped, tenancy } = descriptor;
+  const company = params.companyAlias ?? "company";
   const search = params.searchField ? ` {${params.searchField}: $searchValue}` : ``;
 
   const rule = params.skipRule
@@ -63,12 +66,12 @@ export function buildDescriptorMatch(params: {
         );
       }
       // A hop that ends at the Company node itself (the `tenancy: "self"` type) is matched
-      // directly against the `company` alias bound by initQuery: a Company has no BELONGS_TO.
+      // directly against the company alias bound by initQuery: a Company has no BELONGS_TO.
       const targetsCompany = rel.model.labelName === "Company";
-      const target = targetsCompany ? "(company)" : `(:${rel.model.labelName})`;
+      const target = targetsCompany ? `(${company})` : `(:${rel.model.labelName})`;
       const hop = rel.direction === "out" ? `-[:${rel.relationship}]->${target}` : `<-[:${rel.relationship}]-${target}`;
       predicate = `EXISTS {
-          MATCH (${alias})${hop}${targetsCompany ? "" : "-[:BELONGS_TO]->(company)"}
+          MATCH (${alias})${hop}${targetsCompany ? "" : `-[:BELONGS_TO]->(${company})`}
         }`;
     }
     const carried = [alias, ...params.aliases];
@@ -95,7 +98,7 @@ export function buildDescriptorMatch(params: {
       MATCH (${alias}:${labelName}${search})
       WHERE ($companyId IS NULL
       OR EXISTS {
-        MATCH (${alias})-[:BELONGS_TO]-(company)
+        MATCH (${alias})-[:BELONGS_TO]-(${company})
       })
       AND ${rule}
       WITH ${[alias, ...params.aliases].join(", ")}

@@ -7,6 +7,7 @@ import { EntityDescriptor } from "../../../common/interfaces/entity.schema.inter
 import { JsonApiPaginator } from "../../../core/jsonapi/serialisers/jsonapi.paginator";
 import { JsonApiService } from "../../../core/jsonapi/services/jsonapi.service";
 import { auditLogModel } from "../entities/audit.model";
+import type { Neo4jWriteTransaction } from "../../../core/neo4j/services/neo4j.service";
 import { AuditRepository } from "../repositories/audit.repository";
 import { JsonApiListDocument } from "../../../core/jsonapi/interfaces/jsonapi.document.interface";
 import { restrictedFieldsOf } from "../../../common/helpers/restricted-fields";
@@ -154,6 +155,11 @@ export class AuditService {
       oldValue: snapshotStr,
       newValue: null,
     });
+  }
+
+  /** Deletes the current company's entries about these records, inside `tx` when it is given. */
+  async deleteByEntityIds(params: { entityIds: string[]; tx?: Neo4jWriteTransaction }): Promise<void> {
+    await this.auditRepository.deleteByEntityIds(params);
   }
 
   /**

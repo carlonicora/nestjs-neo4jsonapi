@@ -62,6 +62,37 @@ describe("AuditRepository", () => {
     vi.clearAllMocks();
   });
 
+  describe("deleteByEntityIds", () => {
+    const seed = () => ({ query: "MATCH (company)", queryParams: { companyId: TEST_IDS.companyId } });
+
+    it("deletes only the current company's entries about the records", async () => {
+      neo4jService.initQuery.mockReturnValue(seed());
+
+      await repository.deleteByEntityIds({ entityIds: [TEST_IDS.entityId] });
+
+      const [{ query, queryParams }] = neo4jService.writeOne.mock.calls[0];
+      expect(query).toContain(`${auditLogMeta.nodeName}.company_id = $companyId`);
+      expect(query).toContain(`DETACH DELETE ${auditLogMeta.nodeName}`);
+      expect(queryParams).toEqual({ companyId: TEST_IDS.companyId, entityIds: [TEST_IDS.entityId] });
+    });
+
+    it("runs inside the caller's transaction when it is given one", async () => {
+      neo4jService.initQuery.mockReturnValue(seed());
+      const tx = { run: vi.fn().mockResolvedValue([]) };
+
+      await repository.deleteByEntityIds({ entityIds: [TEST_IDS.entityId], tx });
+
+      expect(tx.run).toHaveBeenCalledTimes(1);
+      expect(neo4jService.writeOne).not.toHaveBeenCalled();
+    });
+
+    it("does nothing without records", async () => {
+      await repository.deleteByEntityIds({ entityIds: [] });
+
+      expect(neo4jService.writeOne).not.toHaveBeenCalled();
+    });
+  });
+
   describe("onModuleInit", () => {
     it("should create unique constraint on id field", async () => {
       neo4jService.writeOne.mockResolvedValue(undefined);

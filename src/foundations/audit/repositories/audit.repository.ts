@@ -3,7 +3,7 @@ import { DiscoveryService } from "@nestjs/core";
 import { randomUUID } from "crypto";
 import { JsonApiCursorInterface } from "../../../core/jsonapi/interfaces/jsonapi.cursor.interface";
 import { AbstractRepository } from "../../../core/neo4j/abstracts/abstract.repository";
-import { Neo4jService } from "../../../core/neo4j/services/neo4j.service";
+import { Neo4jService, Neo4jWriteTransaction } from "../../../core/neo4j/services/neo4j.service";
 import { AuditLog } from "../entities/audit.entity";
 import { auditLogMeta } from "../entities/audit.meta";
 import { auditLogModel } from "../entities/audit.model";
@@ -81,6 +81,24 @@ export class AuditRepository implements OnModuleInit {
     `;
 
     await this.neo4jService.writeOne(query);
+  }
+
+  /**
+   * Deletes the current company's entries about these records, inside `tx` when it is given. An entry holds its
+   * company as an id, not as a link. Without a company in the context nothing is deleted.
+   */
+  async deleteByEntityIds(params: { entityIds: string[]; tx?: Neo4jWriteTransaction }): Promise<void> {
+    if (params.entityIds.length === 0) return;
+    const query = this.neo4jService.initQuery();
+    query.queryParams = { ...query.queryParams, entityIds: params.entityIds };
+    query.query += `
+        MATCH (${auditLogMeta.nodeName}:${auditLogMeta.labelName})
+        WHERE ${auditLogMeta.nodeName}.company_id = $companyId
+        AND ${auditLogMeta.nodeName}.entity_id IN $entityIds
+        DETACH DELETE ${auditLogMeta.nodeName}
+    `;
+    if (params.tx) await params.tx.run(query.query, query.queryParams);
+    else await this.neo4jService.writeOne(query);
   }
 
   /**

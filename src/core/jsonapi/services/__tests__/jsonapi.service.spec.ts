@@ -157,6 +157,18 @@ describe("JsonApiService", () => {
       expect(result.data[1].id).toBe("2");
     });
 
+    it("should add the caller's meta and keep the library's own", async () => {
+      const mockBuilder = createMockBuilder("items", "/items");
+      mockSerialiserFactory.create.mockReturnValue(mockBuilder as any);
+      mockClsService.get.mockImplementation((key: string) => (key === "queryTotal" ? 1 : undefined));
+
+      const result = await service.buildList(mockModel as any, [{ id: "1", name: "Item 1" }], undefined, {
+        meta: { archived: 3, total: 99 },
+      });
+
+      expect(result.meta).toMatchObject({ archived: 3, total: 1 });
+    });
+
     it("should use requestUrl from CLS if available", async () => {
       const mockRecords = [{ id: "1", name: "Item 1", description: "Desc 1" }];
       const requestUrl = "https://api.example.com/items?filter[status]=active";

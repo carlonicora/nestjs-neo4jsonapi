@@ -127,6 +127,10 @@ export class JsonApiService implements OnApplicationBootstrap {
     model: T,
     records: any[],
     paginator?: JsonApiPaginator,
+    options?: {
+      /** Values about the whole list, added to the document's `meta`. They never replace what the library puts there. */
+      meta?: Record<string, unknown>;
+    },
   ): Promise<any> {
     const builder = this.serialiserFactory.create(model) as any;
 
@@ -134,7 +138,9 @@ export class JsonApiService implements OnApplicationBootstrap {
     const requestUrl = this.clsService?.get("requestUrl");
     const url = requestUrl || `${this.apiConfig.url}${builder.endpoint}${builder.endpointParameters}`;
 
-    return await this.serialise(records, builder.create(), url, paginator);
+    const document = await this.serialise(records, builder.create(), url, paginator);
+    if (options?.meta) document.meta = { ...options.meta, ...document.meta };
+    return document;
   }
 
   private _addToIncluded(includedElements: any[], newElements: any[], _paginator?: JsonApiPaginator) {
