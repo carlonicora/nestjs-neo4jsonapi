@@ -1,3 +1,9 @@
+## [8.66.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.65.0...v8.66.0) (2026-12-31)
+
+### 🚀 Features
+
+* **company:** only a platform administrator can change a company's credits, modules and features through the company form; values a company administrator sends for them are ignored and the rest of the form is saved; with PRIVATE_INSTALLATION or NEXT_PUBLIC_PRIVATE_INSTALLATION set to true a company administrator can still change the features ([7bd3fd8](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/7bd3fd8765072322b9260f32e52f274486e9ecd6))
+
 ## [8.65.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.64.0...v8.65.0) (2026-12-30)
 
 ### 🚀 Features
