@@ -1,3 +1,9 @@
+## [8.67.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.66.0...v8.67.0) (2026-12-31)
+
+### 🚀 Features
+
+* a list answer can carry the app's own values in its meta, given as options.meta to JsonApiService.buildList, and they never replace the library's own; AuditService.deleteByEntityIds deletes the current company's history of the given records, inside the caller's transaction when one is passed; buildDescriptorMatch takes companyAlias for a query that binds the company under another name ([cb41e24](https://github.com/carlonicora/nestjs-neo4jsonapi/commit/cb41e24f7be3aa9d94edd3fc23eaca4640f85dbc))
+
 ## [8.66.0](https://github.com/carlonicora/nestjs-neo4jsonapi/compare/v8.65.0...v8.66.0) (2026-12-31)
 
 ### 🚀 Features
